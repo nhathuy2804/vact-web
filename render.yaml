@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: vact-private-practice
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: SITE_PASSWORD
+        sync: false
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: XKIRO_API_KEY
+        sync: false
+      - key: XKIRO_BASE_URL
+        value: https://api.xkiro.com/v1
+      - key: XKIRO_MODEL
+        value: google/gemini-3.8-flash
+      - key: GEMINI_CHAT_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_CHAT_FALLBACK_MODEL
+        value: gemini-3.6-flash
+      - key: GEMINI_VISION_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_VISION_FALLBACK_MODEL
+        value: gemini-3.6-flash
+      - key: GROQ_CHAT_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_CHAT_FALLBACK_MODEL
+        value: qwen/qwen3.8-27b
+      - key: OPENROUTER_CHAT_MODEL
+        value: openai/gpt-oss-120b
+      - key: OPENROUTER_VISION_MODEL
+        value: google/gemini-3.8-flash
+      - key: AI_CHAT_CONCURRENCY
+        value: "3"
+      - key: AI_VISION_CONCURRENCY
+        value: "1"
+      - key: AI_CHAT_QUEUE_WAIT_SECONDS
+        value: "12"
+      - key: AI_VISION_QUEUE_WAIT_SECONDS
+        value: "15"

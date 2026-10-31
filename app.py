@@ -1,0 +1,1581 @@
+import os
+import asyncio
+import re
+import json
+import time
+import hmac
+import hashlib
+import secrets
+import base64
+from datetime import datetime, timezone, timedelta
+
+from dotenv import load_dotenv
+
+load_dotenv()
+from typing import List, Optional, Dict, Any
+
+import httpx
+from fastapi import FastAPI, Depends, HTTPException, Header
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import (
+    create_engine, Column, Integer, String, Text, Boolean, DateTime, ForeignKey,
+    inspect, text
+)
+from sqlalchemy.orm import declarative_base, sessionmaker, Session
+
+# ==============================================================================
+# 1. CẤU HÌNH DATABASE (SUPABASE POSTGRESQL HOẶC SQLITE LOCAL)
+# ==============================================================================
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./vact.db")
+
+# requirements.txt installs psycopg v3, so select its SQLAlchemy dialect
+# explicitly. `postgresql://` otherwise defaults to psycopg2 on SQLAlchemy 2.0.
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
+elif DATABASE_URL.startswith("postgresql+psycopg2://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql+psycopg2://", "postgresql+psycopg://", 1)
+
+if DATABASE_URL.startswith("sqlite"):
+    engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+else:
+    engine = create_engine(
+        DATABASE_URL,
+        pool_pre_ping=True,
+        pool_recycle=300,
+        pool_size=3,
+        max_overflow=2
+    )
+
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+SECRET_KEY = os.getenv("SECRET_KEY", "")
+if len(SECRET_KEY) < 32:
+    raise RuntimeError(
+        "SECRET_KEY chưa được cấu hình hoặc ngắn hơn 32 ký tự. "
+        "Hãy đặt SECRET_KEY trong biến môi trường trước khi chạy ứng dụng."
+    )
+
+GEMINI_CHAT_MODEL = os.getenv("GEMINI_CHAT_MODEL", "gemini-3.8-flash")
+GEMINI_CHAT_FALLBACK_MODEL = os.getenv("GEMINI_CHAT_FALLBACK_MODEL", "gemini-3.6-flash")
+GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "gemini-3.8-flash")
+GEMINI_VISION_FALLBACK_MODEL = os.getenv("GEMINI_VISION_FALLBACK_MODEL", "gemini-3.6-flash")
+GROQ_CHAT_MODEL = os.getenv("GROQ_CHAT_MODEL", "openai/gpt-oss-120b")
+GROQ_CHAT_FALLBACK_MODEL = os.getenv("GROQ_CHAT_FALLBACK_MODEL", "qwen/qwen3.8-27b")
+OPENROUTER_CHAT_MODEL = os.getenv("OPENROUTER_CHAT_MODEL", "openai/gpt-oss-120b")
+OPENROUTER_VISION_MODEL = os.getenv("OPENROUTER_VISION_MODEL", "google/gemini-3.8-flash")
+
+
+def bounded_env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, min(value, maximum))
+
+
+# In-process admission control for the single Render web worker.
+# Chat can run a few requests concurrently; expensive PDF Vision runs one at a time.
+AI_CHAT_SEMAPHORE = asyncio.Semaphore(bounded_env_int("AI_CHAT_CONCURRENCY", 3, 1, 8))
+AI_VISION_SEMAPHORE = asyncio.Semaphore(bounded_env_int("AI_VISION_CONCURRENCY", 1, 1, 2))
+AI_CHAT_QUEUE_WAIT_SECONDS = bounded_env_int("AI_CHAT_QUEUE_WAIT_SECONDS", 12, 1, 30)
+AI_VISION_QUEUE_WAIT_SECONDS = bounded_env_int("AI_VISION_QUEUE_WAIT_SECONDS", 15, 1, 30)
+
+
+# ==============================================================================
+# 2. ĐỊNH NGHĨA BẢNG DỮ LIỆU (MODELS)
+# ==============================================================================
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
+    key = Column(String(100), primary_key=True, index=True)
+    value = Column(Text, nullable=False, default="")
+
+
+class User(Base):
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(50), unique=True, index=True, nullable=False)
+    full_name = Column(String(100), nullable=False)
+    password_hash = Column(String(256), nullable=False)
+    role = Column(String(20), default="user")  # "admin" hoặc "user"
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Exam(Base):
+    __tablename__ = "exams"
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(255), nullable=False)
+    description = Column(Text, default="Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM (120 câu - 150 phút)")
+    duration_minutes = Column(Integer, default=150)
+    total_questions = Column(Integer, default=120)
+    questions_json = Column(Text, nullable=False)  # Lưu mảng JSON câu hỏi + ảnh WebP Base64
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Submission(Base):
+    __tablename__ = "submissions"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    exam_id = Column(Integer, ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    mode = Column(String(20), default="countdown")  # "countdown" hoặc "countup"
+    time_spent_seconds = Column(Integer, default=0)
+    total_score = Column(Integer, default=0)        # Thang điểm 1200
+    correct_count = Column(Integer, default=0)
+    total_questions = Column(Integer, default=120)
+    section_scores_json = Column(Text, default="{}")
+    answers_json = Column(Text, default="{}")       # {"1": "C", "2": "B", ...}
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class Mistake(Base):
+    __tablename__ = "mistakes"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    exam_id = Column(Integer, ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    exam_title = Column(String(255), default="")
+    question_number = Column(Integer, default=1)
+    section = Column(String(50), default="Toán học")
+    question_data_json = Column(Text, nullable=False)  # Full question object
+    user_answer = Column(String(10), default="")
+    correct_answer = Column(String(10), default="")
+    user_note = Column(Text, default="")
+    is_mastered = Column(Boolean, default=False)
+    is_bookmarked = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+Base.metadata.create_all(bind=engine)
+
+
+def migrate_schema():
+    """Small, idempotent additive migration for existing private deployments."""
+    inspector = inspect(engine)
+    if "mistakes" in inspector.get_table_names():
+        columns = {column["name"] for column in inspector.get_columns("mistakes")}
+        if "is_bookmarked" not in columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE mistakes ADD COLUMN is_bookmarked BOOLEAN NOT NULL DEFAULT FALSE"
+                ))
+
+
+migrate_schema()
+
+
+# ==============================================================================
+# 3. HÀM BẢO MẬT, MÃ HÓA MẬT KHẨU & TOKEN (KHÔNG PHỤ THUỘC BCRYPT C-EXT)
+# ==============================================================================
+PASSWORD_HASH_ITERATIONS = 260_000
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), PASSWORD_HASH_ITERATIONS
+    )
+    return f"pbkdf2_sha256${PASSWORD_HASH_ITERATIONS}${salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    try:
+        # Backward compatibility with the original `salt$hash` format.
+        parts = stored_hash.split("$")
+        if len(parts) == 2:
+            salt, hex_hash = parts
+            iterations = 100_000
+        elif len(parts) == 4 and parts[0] == "pbkdf2_sha256":
+            _, iterations_text, salt, hex_hash = parts
+            iterations = int(iterations_text)
+            if iterations < 100_000 or iterations > 2_000_000:
+                return False
+        else:
+            return False
+        dk = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations
+        )
+        return hmac.compare_digest(dk.hex(), hex_hash)
+    except Exception:
+        return False
+
+
+def verify_gate_password_value(candidate: str, db: Session) -> bool:
+    stored_hash = get_setting(db, "site_password_hash", "")
+    if stored_hash:
+        return verify_password(candidate, stored_hash)
+
+    # Upgrade a legacy plaintext setting when it is first used.
+    legacy = get_setting(db, "site_password", "")
+    if not legacy:
+        return False
+    if hmac.compare_digest(candidate, legacy):
+        set_setting(db, "site_password_hash", hash_password(legacy))
+        old_setting = db.query(SystemSetting).filter(SystemSetting.key == "site_password").first()
+        if old_setting:
+            db.delete(old_setting)
+            db.commit()
+        return True
+    return False
+
+
+def create_token(payload: dict) -> str:
+    payload_copy = payload.copy()
+    payload_copy["exp"] = int(time.time()) + 86400 * 14  # Hạn 14 ngày
+    raw_bytes = json.dumps(payload_copy).encode("utf-8")
+    b64_data = base64.urlsafe_b64encode(raw_bytes).decode("utf-8")
+    sig = hmac.new(SECRET_KEY.encode("utf-8"), b64_data.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{b64_data}.{sig}"
+
+
+def password_fingerprint(password_hash: str) -> str:
+    return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()
+
+
+def create_user_token(user: User) -> str:
+    return create_token({
+        "user_id": user.id,
+        "username": user.username,
+        "role": user.role,
+        "password_fingerprint": password_fingerprint(user.password_hash)
+    })
+
+
+def decode_token(token: str) -> Optional[dict]:
+    try:
+        b64_data, sig = token.split(".", 1)
+        expected_sig = hmac.new(SECRET_KEY.encode("utf-8"), b64_data.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        data = json.loads(base64.urlsafe_b64decode(b64_data.encode("utf-8")).decode("utf-8"))
+        if data.get("exp", 0) < time.time():
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def get_setting(db: Session, key: str, default: str = "") -> str:
+    item = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+    if item and item.value:
+        return item.value
+    return os.getenv(key.upper(), default)
+
+
+def set_setting(db: Session, key: str, value: str):
+    item = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+    if item:
+        item.value = value
+    else:
+        db.add(SystemSetting(key=key, value=value))
+    db.commit()
+
+
+SECRET_SETTING_KEYS = {
+    "gemini_api_key": "GEMINI_API_KEY",
+    "groq_api_key": "GROQ_API_KEY",
+    "openrouter_api_key": "OPENROUTER_API_KEY",
+    "xkiro_api_key": "XKIRO_API_KEY",
+}
+
+
+def _settings_cipher() -> Fernet:
+    # Stable, authenticated encryption derived from SECRET_KEY. Keep SECRET_KEY
+    # unchanged after deployment or encrypted provider keys cannot be decrypted.
+    derived = hashlib.sha256(b"VACT_SETTINGS_ENCRYPTION_V1:" + SECRET_KEY.encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(derived))
+
+
+def encrypt_secret_setting(value: str) -> str:
+    token = _settings_cipher().encrypt(value.encode("utf-8")).decode("ascii")
+    return "fernet:v1:" + token
+
+
+def get_secret_setting(db: Session, key: str) -> str:
+    item = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+    if item and item.value:
+        if item.value.startswith("fernet:v1:"):
+            try:
+                return _settings_cipher().decrypt(item.value[len("fernet:v1:"):].encode("ascii")).decode("utf-8")
+            except (InvalidToken, UnicodeDecodeError, ValueError) as exc:
+                raise RuntimeError(f"Không thể giải mã cấu hình {key}. Hãy kiểm tra SECRET_KEY đã dùng khi lưu key.") from exc
+        # Migrate API keys stored as plaintext by the previous release.
+        plaintext = item.value
+        item.value = encrypt_secret_setting(plaintext)
+        db.commit()
+        return plaintext
+    env_name = SECRET_SETTING_KEYS.get(key, key.upper())
+    return os.getenv(env_name, "")
+
+
+def set_secret_setting(db: Session, key: str, value: str):
+    set_setting(db, key, encrypt_secret_setting(value))
+
+
+def is_valid_password(password: str, minimum: int = 10) -> bool:
+    return isinstance(password, str) and len(password) >= minimum and len(password) <= 256
+
+
+def format_datetime_vn(value: datetime, include_time: bool = False) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    local_value = value.astimezone(timezone(timedelta(hours=7)))
+    return local_value.strftime("%d/%m/%Y %H:%M" if include_time else "%d/%m/%Y")
+
+
+def section_for_question(number: int) -> str:
+    if 1 <= number <= 30:
+        return "Tiếng Việt"
+    if 31 <= number <= 60:
+        return "Tiếng Anh"
+    if 61 <= number <= 90:
+        return "Toán học"
+    if 91 <= number <= 120:
+        return "Tư duy khoa học"
+    return ""
+
+
+def validate_exam_questions(questions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    if not questions:
+        raise HTTPException(status_code=400, detail="Đề thi cần có ít nhất một câu hỏi.")
+    if len(questions) > 120:
+        raise HTTPException(status_code=400, detail="Một đề không được vượt quá 120 câu.")
+
+    seen = set()
+    normalized = []
+    for item in questions:
+        try:
+            number = int(item.get("number"))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Mỗi câu hỏi phải có số câu hợp lệ.")
+        if number < 1 or number > 120 or number in seen:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Số câu {number} không hợp lệ hoặc bị trùng. Số câu phải duy nhất trong khoảng 1–120."
+            )
+        seen.add(number)
+
+        expected_section = section_for_question(number)
+        section = (item.get("section") or "").strip()
+        if section != expected_section:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Câu {number} phải thuộc phần '{expected_section}', không phải '{section}'."
+            )
+
+        options = item.get("options") or {}
+        if not isinstance(options, dict) or any(options.get(k) is None or not str(options.get(k, "")).strip() for k in "ABCD"):
+            raise HTTPException(status_code=400, detail=f"Câu {number} cần đủ bốn phương án A, B, C, D.")
+        answer = str(item.get("correct_answer", "")).strip().upper()
+        if answer not in {"A", "B", "C", "D"}:
+            raise HTTPException(status_code=400, detail=f"Đáp án đúng của câu {number} phải là A, B, C hoặc D.")
+        if not str(item.get("stem", "")).strip():
+            raise HTTPException(status_code=400, detail=f"Câu {number} chưa có nội dung câu hỏi.")
+
+        image_data = item.get("image_data")
+        if image_data and (
+            not isinstance(image_data, str)
+            or not re.match(r"^data:image/(?:webp|png|jpeg);base64,", image_data, flags=re.IGNORECASE)
+            or len(image_data) > 1_500_000
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Ảnh câu {number} chỉ nhận WebP, PNG hoặc JPEG dạng Base64 và không vượt quá giới hạn dữ liệu."
+            )
+
+        normalized_item = dict(item)
+        normalized_item["number"] = number
+        normalized_item["section"] = expected_section
+        normalized_item["correct_answer"] = answer
+        normalized_item["options"] = {key: str(options.get(key, "")).strip() for key in "ABCD"}
+        normalized.append(normalized_item)
+
+    return sorted(normalized, key=lambda item: item["number"])
+
+
+# ==============================================================================
+# 4. KHỞI TẠO DỮ LIỆU MẶC ĐỊNH & ĐỀ MẪU V-ACT SỐ 1
+# ==============================================================================
+def seed_initial_data():
+    db = SessionLocal()
+    try:
+        # 1. Initialize or upgrade the site gate password without storing it in plaintext.
+        gate_hash = db.query(SystemSetting).filter(SystemSetting.key == "site_password_hash").first()
+        legacy_gate = db.query(SystemSetting).filter(SystemSetting.key == "site_password").first()
+        configured_gate = os.getenv("SITE_PASSWORD", "")
+        if not gate_hash and legacy_gate:
+            legacy_value = legacy_gate.value
+            # Never carry the publicly documented default into a new deployment.
+            if legacy_value == "vact2026" or len(legacy_value) < 12:
+                if len(configured_gate) < 12:
+                    raise RuntimeError(
+                        "Database cũ đang dùng mật khẩu cổng yếu hoặc công khai. "
+                        "Hãy đặt SITE_PASSWORD mới (tối thiểu 12 ký tự) để tiếp tục."
+                    )
+                legacy_value = configured_gate
+            db.add(SystemSetting(key="site_password_hash", value=hash_password(legacy_value)))
+            db.delete(legacy_gate)
+            db.commit()
+        elif gate_hash:
+            # Also upgrade a hash of the old public default if one exists.
+            if verify_password("vact2026", gate_hash.value):
+                if len(configured_gate) < 12:
+                    raise RuntimeError(
+                        "Database đang dùng mật khẩu cổng công khai vact2026. "
+                        "Hãy đặt SITE_PASSWORD mới (tối thiểu 12 ký tự) để tiếp tục."
+                    )
+                gate_hash.value = hash_password(configured_gate)
+            if legacy_gate:
+                db.delete(legacy_gate)
+            db.commit()
+        else:
+            if len(configured_gate) < 12:
+                raise RuntimeError(
+                    "Database chưa có mật khẩu cổng web. Hãy đặt SITE_PASSWORD "
+                    "(tối thiểu 12 ký tự) trong biến môi trường."
+                )
+            db.add(SystemSetting(key="site_password_hash", value=hash_password(configured_gate)))
+            db.commit()
+
+        # 2. Cấu hình mặc định cho xKiro / OpenRouter
+        if not db.query(SystemSetting).filter(SystemSetting.key == "xkiro_base_url").first():
+            set_setting(db, "xkiro_base_url", os.getenv("XKIRO_BASE_URL", "https://api.xkiro.com/v1"))
+        xkiro_model_setting = db.query(SystemSetting).filter(SystemSetting.key == "xkiro_model").first()
+        if not xkiro_model_setting:
+            set_setting(db, "xkiro_model", os.getenv("XKIRO_MODEL", "google/gemini-3.8-flash"))
+        elif xkiro_model_setting.value in {"claude-3-5-sonnet-20241022", "claude-3-5-sonnet"}:
+            xkiro_model_setting.value = os.getenv("XKIRO_MODEL", "google/gemini-3.8-flash")
+            db.commit()
+
+        # 3. Bootstrap a non-default administrator account from environment variables.
+        admin_username = os.getenv("ADMIN_USERNAME", "admin").strip().lower() or "admin"
+        admin_user = db.query(User).filter(User.username == admin_username).first()
+        if not admin_user:
+            admin_password = os.getenv("ADMIN_PASSWORD", "")
+            if len(admin_password) < 12:
+                raise RuntimeError(
+                    "Chưa có tài khoản Admin. Hãy đặt ADMIN_PASSWORD "
+                    "(tối thiểu 12 ký tự) trong biến môi trường."
+                )
+            db.add(User(
+                username=admin_username,
+                full_name="Quản trị viên (Admin)",
+                password_hash=hash_password(admin_password),
+                role="admin"
+            ))
+            db.commit()
+        elif verify_password("admin123", admin_user.password_hash):
+            # A deployment created by the previous version may still have the public default.
+            admin_password = os.getenv("ADMIN_PASSWORD", "")
+            if len(admin_password) < 12:
+                raise RuntimeError(
+                    "Phát hiện mật khẩu Admin mặc định admin123 từ phiên bản cũ. "
+                    "Hãy đặt ADMIN_PASSWORD mới (tối thiểu 12 ký tự) để tiếp tục."
+                )
+            admin_user.password_hash = hash_password(admin_password)
+            db.commit()
+
+        # 4. Small demo exam for verifying the application after deployment.
+        if db.query(Exam).count() == 0:
+            sample_questions = [
+                {
+                    "number": 1,
+                    "section": "Tiếng Việt",
+                    "passage": "\"Tiếng Việt có những đặc sắc của một thứ tiếng đẹp, một thứ tiếng hay. Nói thế có nghĩa là nói rằng: tiếng Việt là một thứ tiếng hài hòa về mặt âm hưởng, thanh điệu mà cũng rất tế nhị, uyển chuyển trong cách đặt câu. Nói thế cũng có nghĩa là nói rằng: tiếng Việt có đầy đủ khả năng để diễn đạt tình cảm, tư tưởng của người Việt Nam và để thỏa mãn cho yêu cầu của đời sống văn hóa nước nhà qua các thời kỳ lịch sử.\"\n(Nguồn: Đặng Thai Mai, Tiếng Việt, một biểu hiện hùng hồn của sức sống dân tộc)",
+                    "stem": "Theo đoạn trích, đặc điểm nổi bật nào của tiếng Việt được tác giả đề cập?",
+                    "options": {
+                        "A": "Tiếng Việt là một ngôn ngữ giàu hình ảnh và dễ học.",
+                        "B": "Tiếng Việt vừa giàu cảm xúc, vừa linh hoạt trong diễn đạt.",
+                        "C": "Tiếng Việt có âm điệu hài hòa và khả năng biểu đạt sâu sắc.",
+                        "D": "Tiếng Việt vừa uyển chuyển trong cách nói, vừa dễ sử dụng trong văn chương."
+                    },
+                    "correct_answer": "C",
+                    "explanation": "Đoạn trích nhấn mạnh hai ý chính: (1) hài hòa về mặt âm hưởng, thanh điệu, tế nhị uyển chuyển trong cách đặt câu; (2) đầy đủ khả năng diễn đạt tình cảm, tư tưởng của người Việt Nam. Do đó đáp án C là chính xác nhất.",
+                    "image_data": None
+                },
+                {
+                    "number": 31,
+                    "section": "Tiếng Anh",
+                    "passage": "",
+                    "stem": "She promised she would call me once she _______ the draft from the translation team, if possible.",
+                    "options": {
+                        "A": "had received",
+                        "B": "receives",
+                        "C": "would receive",
+                        "D": "received"
+                    },
+                    "correct_answer": "A",
+                    "explanation": "Mệnh đề trạng ngữ chỉ thời gian với 'once' trong câu tường thuật ở quá khứ ('She promised she would call me...') dùng thì quá khứ hoàn thành (**had received**) hoặc quá khứ đơn để nhấn mạnh hành động hoàn tất trước một hành động khác trong quá khứ.",
+                    "image_data": None
+                },
+                {
+                    "number": 61,
+                    "section": "Toán học",
+                    "passage": "",
+                    "stem": "Phương trình $\\sqrt[3]{x+1}+\\sqrt[3]{3x+1}=\\sqrt[3]{x-1}$ có bao nhiêu nghiệm?",
+                    "options": {
+                        "A": "0.",
+                        "B": "3.",
+                        "C": "1.",
+                        "D": "2."
+                    },
+                    "correct_answer": "C",
+                    "explanation": "Lập phương hai vế của phương trình dạng $\\sqrt[3]{A}+\\sqrt[3]{B}=\\sqrt[3]{C}$:\n$$4x+2+3\\sqrt[3]{(x+1)(3x+1)}(\\sqrt[3]{x+1}+\\sqrt[3]{3x+1})=x-1$$\nThế $\\sqrt[3]{x+1}+\\sqrt[3]{3x+1}=\\sqrt[3]{x-1}$ vào, ta được:\n$$\\sqrt[3]{(x+1)(3x+1)(x-1)}=-(x+1)$$\n$$\\Leftrightarrow (x+1)[(3x+1)(x-1)+(x+1)^2]=0 \\Leftrightarrow 4x^2(x+1)=0$$\nThử lại: Với $x=-1$ không thỏa phương trình ban đầu (loại). Với $x=0$ thỏa mãn. Vậy phương trình có nghiệm duy nhất $x=0$.",
+                    "image_data": None
+                },
+                {
+                    "number": 91,
+                    "section": "Tư duy khoa học",
+                    "passage": "Dựa vào thông tin dưới đây để trả lời câu hỏi:\nCó 3 chiếc xe taxi, mỗi chiếc chỉ chở tối đa 3 người. Có 8 hành khách, trong đó có 4 nam A, S, D, F và 4 nữ H, J, K, L. Ta có những thông tin sau:\n- Không xe nào được chở số nam lớn hơn số nữ hoặc toàn nữ.\n- H và J không đi cùng nhau.\n- D và K không đi cùng nhau.\n- L và F phải đi cùng nhau.",
+                    "stem": "Cặp hành khách nào sau đây không thể đi chung xe nhau?",
+                    "options": {
+                        "A": "A và K",
+                        "B": "A và D",
+                        "C": "K và H",
+                        "D": "D và J"
+                    },
+                    "correct_answer": "D",
+                    "explanation": "Không xe nào có số nam > nữ hoặc toàn nữ nên phân bố 3 xe bắt buộc là: (1 nam, 2 nữ), (1 nam, 2 nữ) và (2 nam). Nếu D (nam) và J (nữ) chung xe thì xe đó cần thêm 1 nữ nữa. Không thể thêm H (vì H không đi cùng J), không thể thêm K (vì D không đi cùng K), nếu thêm L thì phải kèm F (vượt quá 3 người). Vậy **D và J** không thể đi chung xe.",
+                    "image_data": None
+                },
+                {
+                    "number": 106,
+                    "section": "Tư duy khoa học",
+                    "passage": "Máy biến thế (hay máy biến áp) là thiết bị dùng để tăng hoặc giảm hiệu điện thế xoay chiều. Trong điều kiện lý tưởng (tổn hao năng lượng không đáng kể), ta có: $$\\frac{U_1}{U_2} = \\frac{N_1}{N_2}$$ và $U_1 I_1 = U_2 I_2$.",
+                    "stem": "Nguyên lý hoạt động của máy biến thế dựa trên:",
+                    "options": {
+                        "A": "Hiện tượng quang điện trong.",
+                        "B": "Hiện tượng cảm ứng điện từ.",
+                        "C": "Hiện tượng điện phân.",
+                        "D": "Hiện tượng bức xạ nhiệt."
+                    },
+                    "correct_answer": "B",
+                    "explanation": "Khi từ thông biến thiên trong lõi sắt gây ra suất điện động cảm ứng ở cuộn thứ cấp, đó chính là **hiện tượng cảm ứng điện từ**.",
+                    "image_data": None
+                }
+            ]
+            db.add(Exam(
+                title="[Đề Mẫu Test Nhanh] Đề Tự Luyện ĐGNL V-ACT Số 1 (Empire Team)",
+                description="Đề mẫu trích xuất sẵn 5 câu đại diện đủ 3 phần (Tiếng Việt, Tiếng Anh, Toán học LaTeX, Tư duy khoa học) để bạn kiểm tra tính năng làm bài, chấm điểm, Sổ tay lỗi sai và AI Chat ngay lập tức.",
+                duration_minutes=15,
+                total_questions=len(sample_questions),
+                questions_json=json.dumps(sample_questions, ensure_ascii=False)
+            ))
+            db.commit()
+    finally:
+        db.close()
+
+
+seed_initial_data()
+
+
+# ==============================================================================
+# 5. BỘ ĐIỀU PHỐI AI ĐA LUỒNG & HÀNG CHỜ DỰ PHÒNG (AI ROUTER)
+# ==============================================================================
+class AIRouter:
+    """
+    Tự động chọn model tối ưu cho từng tác vụ (Đọc PDF Vision, Giải Toán/Logic, Giải Ngôn ngữ)
+    và tự động chuyển sang provider kế tiếp trong hàng chờ nếu gặp lỗi 503/429/Timeout.
+    """
+
+    @staticmethod
+    def get_keys(db: Session) -> dict:
+        return {
+            "gemini": get_secret_setting(db, "gemini_api_key"),
+            "groq": get_secret_setting(db, "groq_api_key"),
+            "openrouter": get_secret_setting(db, "openrouter_api_key"),
+            "xkiro": get_secret_setting(db, "xkiro_api_key"),
+            "xkiro_base_url": get_setting(db, "xkiro_base_url", "https://api.xkiro.com/v1").rstrip("/"),
+            "xkiro_model": get_setting(db, "xkiro_model", "google/gemini-3.8-flash"),
+        }
+
+    @staticmethod
+    async def call_gemini(api_key: str, model: str, prompt: str, images_b64: List[str] = None, json_mode: bool = False) -> str:
+        if not api_key:
+            raise ValueError("Chưa cấu hình Gemini API Key")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        parts = [{"text": prompt}]
+        if images_b64:
+            for img in images_b64:
+                clean_b64 = img.split(",", 1)[-1] if "," in img else img
+                mime = "image/jpeg"
+                if img.startswith("data:image/webp"):
+                    mime = "image/webp"
+                elif img.startswith("data:image/png"):
+                    mime = "image/png"
+                parts.append({"inline_data": {"mime_type": mime, "data": clean_b64}})
+
+        payload: Dict[str, Any] = {
+            "contents": [{"parts": parts}],
+            "generationConfig": {"temperature": 0.2}
+        }
+        if json_mode:
+            payload["generationConfig"]["responseMimeType"] = "application/json"
+
+        async with httpx.AsyncClient(timeout=httpx.Timeout(32.0, connect=8.0)) as client:
+            resp = await client.post(url, json=payload)
+            if resp.status_code != 200:
+                raise RuntimeError(f"Gemini {model} HTTP {resp.status_code}: {resp.text[:200]}")
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if not candidates:
+                feedback = data.get("promptFeedback") or {}
+                raise RuntimeError(f"Gemini không trả về candidate: {feedback}")
+            parts_out = candidates[0].get("content", {}).get("parts", [])
+            answer = "\n".join(part.get("text", "") for part in parts_out if part.get("text"))
+            if not answer.strip():
+                raise RuntimeError("Gemini trả về nội dung rỗng hoặc không phải văn bản.")
+            return answer
+
+    @staticmethod
+    async def call_openai_compatible(
+        base_url: str,
+        api_key: str,
+        model: str,
+        prompt: str,
+        images_b64: List[str] = None,
+        extra_headers: dict = None,
+        json_mode: bool = False
+    ) -> str:
+        if not api_key:
+            raise ValueError(f"Chưa cấu hình API Key cho {base_url}")
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        }
+        if extra_headers:
+            headers.update(extra_headers)
+
+        if images_b64:
+            content = [{"type": "text", "text": prompt}]
+            for img in images_b64:
+                url_str = img if img.startswith("data:") else f"data:image/jpeg;base64,{img}"
+                content.append({"type": "image_url", "image_url": {"url": url_str}})
+            messages = [{"role": "user", "content": content}]
+        else:
+            messages = [{"role": "user", "content": prompt}]
+
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": 0.2
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        async with httpx.AsyncClient(timeout=httpx.Timeout(32.0, connect=8.0)) as client:
+            resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+            if resp.status_code != 200:
+                raise RuntimeError(f"{model} HTTP {resp.status_code}: {resp.text[:200]}")
+            data = resp.json()
+            choices = data.get("choices") or []
+            if not choices:
+                raise RuntimeError(f"{model} không trả về choices hợp lệ.")
+            content = choices[0].get("message", {}).get("content")
+            if isinstance(content, list):
+                content = "\n".join(
+                    item.get("text", "") for item in content if isinstance(item, dict)
+                )
+            if not isinstance(content, str) or not content.strip():
+                raise RuntimeError(f"{model} trả về nội dung rỗng hoặc không phải văn bản.")
+            return content
+
+    @classmethod
+    async def ask_tutor(cls, db: Session, section: str, prompt: str) -> dict:
+        """
+        Điều phối AI cho Bong bóng Chat trợ giúp dựa theo phân môn:
+        - Toán học / Tư duy khoa học: ưu tiên Groq Qwen và GPT-OSS, sau đó Gemini, xKiro và OpenRouter.
+        - Tiếng Việt / Tiếng Anh: ưu tiên Groq GPT-OSS, sau đó Gemini, Qwen, xKiro và OpenRouter.
+        """
+        keys = cls.get_keys(db)
+        groq_primary = (f"Groq • {GROQ_CHAT_MODEL}", lambda: cls.call_openai_compatible(
+            "https://api.groq.com/openai/v1", keys["groq"], GROQ_CHAT_MODEL, prompt
+        ))
+        groq_fallback = (f"Groq • {GROQ_CHAT_FALLBACK_MODEL}", lambda: cls.call_openai_compatible(
+            "https://api.groq.com/openai/v1", keys["groq"], GROQ_CHAT_FALLBACK_MODEL, prompt
+        ))
+        gemini_primary = (f"Gemini • {GEMINI_CHAT_MODEL}", lambda: cls.call_gemini(
+            keys["gemini"], GEMINI_CHAT_MODEL, prompt
+        ))
+        gemini_fallback = (f"Gemini • {GEMINI_CHAT_FALLBACK_MODEL}", lambda: cls.call_gemini(
+            keys["gemini"], GEMINI_CHAT_FALLBACK_MODEL, prompt
+        ))
+        xkiro_provider = (f"xKiro • {keys['xkiro_model']}", lambda: cls.call_openai_compatible(
+            keys["xkiro_base_url"], keys["xkiro"], keys["xkiro_model"], prompt
+        ))
+        openrouter_provider = (f"OpenRouter • {OPENROUTER_CHAT_MODEL}", lambda: cls.call_openai_compatible(
+            "https://openrouter.ai/api/v1", keys["openrouter"], OPENROUTER_CHAT_MODEL, prompt
+        ))
+        if section in {"Toán học", "Tư duy khoa học"}:
+            queue = [groq_fallback, groq_primary, gemini_primary, xkiro_provider, gemini_fallback, openrouter_provider]
+        else:
+            queue = [groq_primary, gemini_primary, groq_fallback, xkiro_provider, gemini_fallback, openrouter_provider]
+
+        errors = []
+        deadline = time.monotonic() + 55.0
+        remaining = deadline - time.monotonic()
+        try:
+            await asyncio.wait_for(
+                AI_CHAT_SEMAPHORE.acquire(),
+                timeout=min(AI_CHAT_QUEUE_WAIT_SECONDS, remaining)
+            )
+        except asyncio.TimeoutError:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Hàng chờ AI đang quá tải. Hãy thử lại sau tối đa {AI_CHAT_QUEUE_WAIT_SECONDS} giây."
+            )
+
+        try:
+            for provider_label, fn in queue:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    errors.append("Đã hết ngân sách thời gian cho hàng chờ AI (55 giây).")
+                    break
+                try:
+                    # Sequential fallback is bounded globally; it is not a 0.5-second failover.
+                    answer_text = await asyncio.wait_for(fn(), timeout=min(18.0, remaining))
+                    if answer_text and answer_text.strip():
+                        return {"reply": answer_text.strip(), "provider": provider_label}
+                except Exception as e:
+                    errors.append(f"{provider_label}: {str(e)}")
+                    continue
+        finally:
+            AI_CHAT_SEMAPHORE.release()
+
+        raise HTTPException(
+            status_code=503,
+            detail="Tất cả các AI trong hàng chờ hiện đều bận hoặc chưa nhập API Key. Chi tiết: " + " | ".join(errors)
+        )
+
+    @classmethod
+    async def parse_pdf_chunk(cls, db: Session, raw_text: str, page_images_b64: List[str], page_numbers: List[int]) -> dict:
+        """
+        Tác vụ 1: Quét cụm trang PDF Đáp Án (kết hợp Ảnh trang PDF + Text Layer) để bóc câu hỏi,
+        công thức LaTeX, đáp án đúng, lời giải VÀ tọa độ hình vẽ [ymin, xmin, ymax, xmax] (0-1000).
+        """
+        keys = cls.get_keys(db)
+        prompt = f"""Bạn là hệ thống số hóa đề thi Đánh giá năng lực ĐHQG TP.HCM (V-ACT) chuyên nghiệp.
+Tôi gửi cho bạn {len(page_images_b64)} hình ảnh của các trang PDF (tương ứng trang {page_numbers}) cùng với văn bản thô trích xuất được.
+Lưu ý: Trên trang có thể có watermark 'LUYỆN THI ĐÁNH GIÁ NĂNG LỰC - TEAM EMPIRE' đè lên chữ. Hãy đối chiếu ảnh với văn bản thô; không tự suy đoán ký tự, đáp án hoặc dữ kiện bị che khuất.
+
+NHIỆM VỤ:
+Hãy trích xuất TẤT CẢ các câu hỏi trắc nghiệm xuất hiện trong các trang này và trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (không bọc ngoài bằng lời chào):
+
+{{
+  "questions": [
+    {{
+      "number": 68,
+      "section": "Tiếng Việt | Tiếng Anh | Toán học | Tư duy khoa học",
+      "passage": "Đoạn văn / thông tin chung nếu câu hỏi này thuộc chùm câu hỏi 'Dựa vào thông tin dưới đây...'. Nếu có bảng số liệu trong đoạn thông tin, hãy biểu diễn bảng bằng Markdown Table chuẩn. Nếu câu đơn lẻ thì để chuỗi rỗng ''",
+      "stem": "Nội dung câu hỏi (bỏ chữ '[EMPIRE TEAM]' ở đầu câu). MỌI công thức toán/lý/hóa phải viết ở định dạng LaTeX kẹp giữa dấu $...$ hoặc $$...$$.",
+      "options": {{
+        "A": "Nội dung đáp án A (có LaTeX nếu là công thức)",
+        "B": "Nội dung đáp án B",
+        "C": "Nội dung đáp án C",
+        "D": "Nội dung đáp án D"
+      }},
+      "correct_answer": "A hoặc B hoặc C hoặc D (Quan sát kỹ chữ cái được tô màu đỏ/vàng, gạch chân, hoặc dòng 'Đáp án: X', 'Chọn X' ở cuối lời giải)",
+      "explanation": "Toàn bộ lời giải chi tiết (nếu có trong trang). Công thức viết dạng LaTeX $...$.",
+      "has_figure": true,
+      "figure_page_index": 0,
+      "figure_box": [ymin, xmin, ymax, xmax]
+    }}
+  ]
+}}
+
+QUY TẮC QUAN TRỌNG VỀ PHÂN LOẠI PHẦN THI (section):
+- Câu 1 đến 30: "Tiếng Việt"
+- Câu 31 đến 60: "Tiếng Anh"
+- Câu 61 đến 90: "Toán học"
+- Câu 91 đến 120: "Tư duy khoa học"
+
+QUY TẮC TỰ ĐỘNG CẮT HÌNH VẼ (figure_box):
+- Chỉ đặt "has_figure": true khi câu hỏi hoặc lời giải có HÌNH VẼ HÌNH HỌC, ĐỒ THỊ HÀM SỐ, BẢNG BIẾN THIÊN VẼ TAY, BIỂU ĐỒ TRÒN/CỘT, HÌNH ỐNG ĐONG THÍ NGHIỆM, SƠ ĐỒ TIẾN HÓA (KHÔNG tính logo vương miện EMPIRE TEAM ở góc).
+- Nếu có hình vẽ, "figure_page_index" là chỉ số bức ảnh trong cụm trang gửi lên (bắt đầu từ 0, 1, 2...), và "figure_box" là tọa độ [ymin, xmin, ymax, xmax] theo thang chuẩn hóa từ 0 đến 1000 bao trọn hình vẽ đó (lấy dư lề trắng xung quanh khoảng 15 đơn vị để không mất chữ ký hiệu đỉnh A, B, C, O, x, y).
+- Nếu câu hỏi chỉ có công thức toán hoặc bảng số liệu chữ (đã chuyển sang Markdown Table), đặt "has_figure": false và "figure_box": null.
+
+VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
+{raw_text[:18000]}
+"""
+
+        # Never route a vision/OCR task to a text-only provider. Doing so would
+        # silently produce incorrect figure detection and crop coordinates.
+        queue = [
+            (f"Gemini Vision • {GEMINI_VISION_MODEL}", lambda: cls.call_gemini(
+                keys["gemini"], GEMINI_VISION_MODEL, prompt,
+                images_b64=page_images_b64, json_mode=True
+            )),
+            (f"Gemini Vision • {GEMINI_VISION_FALLBACK_MODEL}", lambda: cls.call_gemini(
+                keys["gemini"], GEMINI_VISION_FALLBACK_MODEL, prompt,
+                images_b64=page_images_b64, json_mode=True
+            )),
+            (f"OpenRouter Vision • {OPENROUTER_VISION_MODEL}", lambda: cls.call_openai_compatible(
+                "https://openrouter.ai/api/v1", keys["openrouter"], OPENROUTER_VISION_MODEL,
+                prompt, images_b64=page_images_b64, json_mode=True
+            )),
+            (f"xKiro Vision • {keys['xkiro_model']}", lambda: cls.call_openai_compatible(
+                keys["xkiro_base_url"], keys["xkiro"], keys["xkiro_model"],
+                prompt, images_b64=page_images_b64, json_mode=True
+            )),
+        ]
+
+        errors = []
+        deadline = time.monotonic() + 80.0
+        remaining = deadline - time.monotonic()
+        try:
+            await asyncio.wait_for(
+                AI_VISION_SEMAPHORE.acquire(),
+                timeout=min(AI_VISION_QUEUE_WAIT_SECONDS, remaining)
+            )
+        except asyncio.TimeoutError:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Hàng chờ quét PDF đang bận. Hãy thử lại sau tối đa {AI_VISION_QUEUE_WAIT_SECONDS} giây."
+            )
+
+        try:
+            for provider_label, fn in queue:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    errors.append("Đã hết ngân sách thời gian cho hàng chờ Vision (80 giây).")
+                    break
+                try:
+                    raw_out = await asyncio.wait_for(fn(), timeout=min(28.0, remaining))
+                    cleaned = raw_out.strip()
+                    if cleaned.startswith("```"):
+                        cleaned = cleaned.split("\n", 1)[-1]
+                        if cleaned.endswith("```"):
+                            cleaned = cleaned.rsplit("```", 1)[0]
+                    if not cleaned.startswith("{"):
+                        first_brace = cleaned.find("{")
+                        last_brace = cleaned.rfind("}")
+                        if first_brace >= 0 and last_brace > first_brace:
+                            cleaned = cleaned[first_brace:last_brace + 1]
+                    parsed = json.loads(cleaned.strip())
+                    if isinstance(parsed, list):
+                        parsed = {"questions": parsed}
+                    questions = parsed.get("questions", []) if isinstance(parsed, dict) else []
+                    if not isinstance(questions, list):
+                        raise ValueError("JSON trả về không chứa mảng questions hợp lệ.")
+                    return {"questions": questions, "provider": provider_label}
+                except Exception as e:
+                    errors.append(f"{provider_label}: {str(e)}")
+                    continue
+        finally:
+            AI_VISION_SEMAPHORE.release()
+
+        raise HTTPException(
+            status_code=503,
+            detail="Không thể phân tích cụm trang PDF qua các AI trong hàng chờ. Chi tiết: " + " | ".join(errors)
+        )
+
+
+# ==============================================================================
+# 6. KHỞI TẠO FASTAPI & MIDDLEWARE BẢO MẬT
+# ==============================================================================
+app = FastAPI(title="V-ACT Private Practice Platform")
+
+def verify_gate_password(
+    db: Session = Depends(get_db),
+    x_gate_password: Optional[str] = Header(None)
+):
+    if not x_gate_password or len(x_gate_password) > 256 or not verify_gate_password_value(x_gate_password, db):
+        raise HTTPException(status_code=403, detail="Mật khẩu truy cập Website không đúng!")
+    return True
+
+
+def get_current_user(
+    db: Session = Depends(get_db),
+    authorization: Optional[str] = Header(None),
+    _gate: bool = Depends(verify_gate_password)
+) -> User:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập tài khoản.")
+    token = authorization.split(" ", 1)[1]
+    data = decode_token(token)
+    if not data:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.")
+    user = db.query(User).filter(User.id == data.get("user_id")).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="Tài khoản không còn tồn tại.")
+    token_fingerprint = data.get("password_fingerprint")
+    if not token_fingerprint or not hmac.compare_digest(
+        str(token_fingerprint), password_fingerprint(user.password_hash)
+    ):
+        raise HTTPException(status_code=401, detail="Mật khẩu đã thay đổi. Vui lòng đăng nhập lại.")
+    return user
+
+
+def get_admin_user(current_user: User = Depends(get_current_user)) -> User:
+    if current_user.role != "admin":
+        raise HTTPException(status_code=403, detail="Chỉ tài khoản Admin mới có quyền thực hiện thao tác này.")
+    return current_user
+
+
+# ==============================================================================
+# 7. SCHEMAS DỮ LIỆU ĐẦU VÀO
+# ==============================================================================
+class GateCheckRequest(BaseModel):
+    password: str
+
+
+class AuthRequest(BaseModel):
+    username: str
+    password: str
+    full_name: Optional[str] = ""
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class SubmitExamRequest(BaseModel):
+    mode: str = "countdown"
+    time_spent_seconds: int = 0
+    answers: Dict[str, str] = Field(default_factory=dict)
+    bookmarked_numbers: List[int] = Field(default_factory=list)
+
+
+class MistakeUpdateRequest(BaseModel):
+    user_note: Optional[str] = None
+    is_mastered: Optional[bool] = None
+
+
+class ChatTutorRequest(BaseModel):
+    section: str = "Toán học"
+    question_context: str = ""
+    user_message: str
+
+
+class ParseChunkRequest(BaseModel):
+    raw_text: str = ""
+    page_images_b64: List[str] = Field(default_factory=list)
+    page_numbers: List[int] = Field(default_factory=list)
+
+
+class SaveExamRequest(BaseModel):
+    id: Optional[int] = None
+    title: str
+    description: str = ""
+    duration_minutes: int = 150
+    questions: List[Dict[str, Any]]
+
+
+class AdminSettingsRequest(BaseModel):
+    site_password: Optional[str] = None
+    gemini_api_key: Optional[str] = None
+    groq_api_key: Optional[str] = None
+    openrouter_api_key: Optional[str] = None
+    xkiro_api_key: Optional[str] = None
+    xkiro_base_url: Optional[str] = None
+    xkiro_model: Optional[str] = None
+
+
+# ==============================================================================
+# 8. CÁC API ENDPOINTS
+# ==============================================================================
+@app.get("/", response_class=HTMLResponse)
+async def serve_spa():
+    html_path = os.path.join(os.path.dirname(__file__), "templates", "index.html")
+    with open(html_path, "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
+
+
+@app.get("/healthz")
+async def health_check():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Database chưa sẵn sàng.") from exc
+    return {"ok": True, "service": "vact-private-practice", "database": "connected"}
+
+
+@app.post("/api/gate/verify")
+async def api_verify_gate(req: GateCheckRequest, db: Session = Depends(get_db)):
+    if len(req.password) > 256 or not verify_gate_password_value(req.password, db):
+        raise HTTPException(status_code=403, detail="Mật khẩu cổng Website chưa chính xác!")
+    return {"ok": True}
+
+
+@app.post("/api/auth/login")
+async def api_login(req: AuthRequest, db: Session = Depends(get_db), _gate: bool = Depends(verify_gate_password)):
+    if len(req.username) > 50 or len(req.password) > 256:
+        raise HTTPException(status_code=400, detail="Thông tin đăng nhập không hợp lệ.")
+    username = req.username.strip().lower()
+    user = db.query(User).filter(User.username == username).first()
+    if not user or not verify_password(req.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Tên đăng nhập hoặc mật khẩu không đúng.")
+    # Upgrade hashes created by the previous release after a successful login.
+    if len(user.password_hash.split("$")) == 2:
+        user.password_hash = hash_password(req.password)
+        db.commit()
+    token = create_user_token(user)
+    return {
+        "token": token,
+        "user": {"id": user.id, "username": user.username, "full_name": user.full_name, "role": user.role}
+    }
+
+
+@app.post("/api/auth/register")
+async def api_register(req: AuthRequest, db: Session = Depends(get_db), _gate: bool = Depends(verify_gate_password)):
+    username = req.username.strip().lower()
+    if not re.fullmatch(r"[a-z0-9_.-]{3,50}", username):
+        raise HTTPException(status_code=400, detail="Tên đăng nhập chỉ được gồm chữ thường, số, dấu chấm, gạch ngang hoặc gạch dưới (3–50 ký tự).")
+    if not is_valid_password(req.password):
+        raise HTTPException(status_code=400, detail="Mật khẩu phải có từ 10 đến 256 ký tự.")
+    if req.full_name and len(req.full_name.strip()) > 100:
+        raise HTTPException(status_code=400, detail="Họ tên hiển thị không được vượt quá 100 ký tự.")
+    if db.query(User).filter(User.username == username).first():
+        raise HTTPException(status_code=400, detail="Tên đăng nhập này đã tồn tại.")
+    new_user = User(
+        username=username,
+        full_name=req.full_name.strip() or username,
+        password_hash=hash_password(req.password),
+        role="user"
+    )
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    token = create_user_token(new_user)
+    return {
+        "token": token,
+        "user": {"id": new_user.id, "username": new_user.username, "full_name": new_user.full_name, "role": new_user.role}
+    }
+
+
+@app.post("/api/account/password")
+async def api_change_password(
+    req: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if not verify_password(req.current_password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác.")
+    if not is_valid_password(req.new_password):
+        raise HTTPException(status_code=400, detail="Mật khẩu mới phải có từ 10 đến 256 ký tự.")
+    if hmac.compare_digest(req.current_password, req.new_password):
+        raise HTTPException(status_code=400, detail="Mật khẩu mới phải khác mật khẩu hiện tại.")
+    current_user.password_hash = hash_password(req.new_password)
+    db.commit()
+    return {
+        "ok": True,
+        "token": create_user_token(current_user),
+        "message": "Đổi mật khẩu thành công. Các phiên đăng nhập cũ trên thiết bị khác đã bị vô hiệu hóa."
+    }
+
+
+@app.get("/api/exams")
+async def api_list_exams(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    exams = db.query(Exam).order_by(Exam.id.desc()).all()
+    subs = db.query(Submission).filter(
+        Submission.user_id == current_user.id
+    ).order_by(Submission.created_at.asc(), Submission.id.asc()).all()
+
+    sub_map: Dict[int, List[Submission]] = {}
+    for s in subs:
+        sub_map.setdefault(s.exam_id, []).append(s)
+
+    result = []
+    for ex in exams:
+        user_subs = sub_map.get(ex.id, [])
+        best_score = max((s.total_score for s in user_subs), default=None)
+        last_score = user_subs[-1].total_score if user_subs else None
+        result.append({
+            "id": ex.id,
+            "title": ex.title,
+            "description": ex.description,
+            "duration_minutes": ex.duration_minutes,
+            "total_questions": ex.total_questions,
+            "max_score": min(ex.total_questions, 120) * 10,
+            "created_at": format_datetime_vn(ex.created_at),
+            "attempt_count": len(user_subs),
+            "best_score": best_score,
+            "last_score": last_score,
+        })
+    return {"exams": result}
+
+
+@app.get("/api/exams/{exam_id}")
+async def api_get_exam(exam_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    ex = db.query(Exam).filter(Exam.id == exam_id).first()
+    if not ex:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+    questions = json.loads(ex.questions_json)
+    # Never send the answer key or explanations to the browser before submission.
+    public_questions = []
+    for question in questions:
+        public_question = dict(question)
+        public_question.pop("correct_answer", None)
+        public_question.pop("explanation", None)
+        public_questions.append(public_question)
+    return {
+        "id": ex.id,
+        "title": ex.title,
+        "description": ex.description,
+        "duration_minutes": ex.duration_minutes,
+        "total_questions": len(public_questions),
+        "questions": public_questions
+    }
+
+
+@app.get("/api/admin/exams/{exam_id}")
+async def api_admin_get_exam(
+    exam_id: int,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    ex = db.query(Exam).filter(Exam.id == exam_id).first()
+    if not ex:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+    questions = json.loads(ex.questions_json)
+    return {
+        "id": ex.id,
+        "title": ex.title,
+        "description": ex.description,
+        "duration_minutes": ex.duration_minutes,
+        "total_questions": len(questions),
+        "questions": questions
+    }
+
+
+@app.get("/api/submissions")
+async def api_list_submissions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    rows = db.query(Submission).filter(
+        Submission.user_id == current_user.id
+    ).order_by(Submission.created_at.desc(), Submission.id.desc()).limit(100).all()
+    exam_ids = {row.exam_id for row in rows}
+    exam_titles = {
+        exam.id: exam.title
+        for exam in db.query(Exam).filter(Exam.id.in_(exam_ids)).all()
+    } if exam_ids else {}
+    return {
+        "submissions": [
+            {
+                "id": row.id,
+                "exam_id": row.exam_id,
+                "exam_title": exam_titles.get(row.exam_id, "Đề thi đã bị xóa"),
+                "mode": row.mode,
+                "time_spent_seconds": row.time_spent_seconds,
+                "total_score": row.total_score,
+                "max_score": min(row.total_questions, 120) * 10,
+                "correct_count": row.correct_count,
+                "total_questions": row.total_questions,
+                "section_stats": json.loads(row.section_scores_json or "{}"),
+                "created_at": format_datetime_vn(row.created_at, include_time=True)
+            }
+            for row in rows
+        ]
+    }
+
+
+@app.post("/api/exams/{exam_id}/submit")
+async def api_submit_exam(
+    exam_id: int,
+    req: SubmitExamRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    ex = db.query(Exam).filter(Exam.id == exam_id).first()
+    if not ex:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+
+    if req.mode not in {"countdown", "countup"}:
+        raise HTTPException(status_code=400, detail="Chế độ làm bài không hợp lệ.")
+    if req.time_spent_seconds < 0 or req.time_spent_seconds > 604_800:
+        raise HTTPException(status_code=400, detail="Thời gian làm bài không hợp lệ.")
+    if req.mode == "countdown" and req.time_spent_seconds > ex.duration_minutes * 60 + 5:
+        raise HTTPException(status_code=400, detail="Thời gian nộp vượt quá thời lượng đề thi.")
+    if len(req.answers) > 120 or len(req.bookmarked_numbers) > 120:
+        raise HTTPException(status_code=400, detail="Số lượng câu trả lời hoặc câu đánh dấu vượt giới hạn.")
+
+    questions = json.loads(ex.questions_json)
+    total_q = max(len(questions), 1)
+    correct_count = 0
+    bookmarks = {int(n) for n in req.bookmarked_numbers if 1 <= int(n) <= 120}
+    normalized_answers: Dict[str, str] = {}
+    question_results = []
+
+    section_stats = {
+        "Tiếng Việt": {"correct": 0, "total": 0},
+        "Tiếng Anh": {"correct": 0, "total": 0},
+        "Toán học": {"correct": 0, "total": 0},
+        "Tư duy khoa học": {"correct": 0, "total": 0},
+    }
+
+    existing_mistakes = {
+        m.question_number: m
+        for m in db.query(Mistake).filter(
+            Mistake.user_id == current_user.id,
+            Mistake.exam_id == ex.id
+        ).all()
+    }
+
+    for q in questions:
+        q_num = int(q.get("number", 1))
+        sec = q.get("section", "Toán học")
+        if sec not in section_stats:
+            section_stats[sec] = {"correct": 0, "total": 0}
+        section_stats[sec]["total"] += 1
+
+        user_ans = (req.answers.get(str(q_num)) or "").strip().upper()
+        if user_ans not in {"A", "B", "C", "D"}:
+            user_ans = ""
+        if user_ans:
+            normalized_answers[str(q_num)] = user_ans
+        correct_ans = (q.get("correct_answer") or "").strip().upper()
+
+        is_correct = (user_ans != "" and user_ans == correct_ans)
+        is_bookmarked = q_num in bookmarks
+        if is_correct:
+            correct_count += 1
+            section_stats[sec]["correct"] += 1
+        
+        # Store missed, unanswered, and explicitly bookmarked questions.
+        if not is_correct or is_bookmarked:
+            if q_num in existing_mistakes:
+                m_obj = existing_mistakes[q_num]
+                if not is_correct:
+                    m_obj.is_mastered = False
+                m_obj.user_answer = user_ans or "Bỏ trống"
+                m_obj.correct_answer = correct_ans
+                m_obj.question_data_json = json.dumps(q, ensure_ascii=False)
+                m_obj.exam_title = ex.title
+                m_obj.section = sec
+                m_obj.is_bookmarked = is_bookmarked
+            else:
+                db.add(Mistake(
+                    user_id=current_user.id,
+                    exam_id=ex.id,
+                    exam_title=ex.title,
+                    question_number=q_num,
+                    section=sec,
+                    question_data_json=json.dumps(q, ensure_ascii=False),
+                    user_answer=user_ans or "Bỏ trống",
+                    correct_answer=correct_ans,
+                    user_note="",
+                    is_mastered=False,
+                    is_bookmarked=is_bookmarked
+                ))
+        elif q_num in existing_mistakes:
+            # The notebook represents current review items, not stale mistakes.
+            db.delete(existing_mistakes[q_num])
+
+        question_results.append({
+            "number": q_num,
+            "user_answer": user_ans,
+            "correct_answer": correct_ans,
+            "is_correct": is_correct,
+            "explanation": q.get("explanation", "")
+        })
+
+    # Each correct answer = 10 points; a full 120-question exam = 1,200 points.
+    total_score = correct_count * 10
+    for section_stat in section_stats.values():
+        section_stat["score"] = section_stat["correct"] * 10
+        section_stat["max_score"] = section_stat["total"] * 10
+
+    sub = Submission(
+        user_id=current_user.id,
+        exam_id=ex.id,
+        mode=req.mode,
+        time_spent_seconds=max(0, req.time_spent_seconds),
+        total_score=total_score,
+        correct_count=correct_count,
+        total_questions=total_q,
+        section_scores_json=json.dumps(section_stats, ensure_ascii=False),
+        answers_json=json.dumps(normalized_answers, ensure_ascii=False)
+    )
+    db.add(sub)
+    db.commit()
+    db.refresh(sub)
+
+    return {
+        "submission_id": sub.id,
+        "total_score": total_score,
+        "max_score": total_q * 10,
+        "correct_count": correct_count,
+        "total_questions": total_q,
+        "section_stats": section_stats,
+        "question_results": question_results
+    }
+
+
+@app.get("/api/mistakes")
+async def api_get_mistakes(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    items = db.query(Mistake).filter(Mistake.user_id == current_user.id).order_by(Mistake.id.desc()).all()
+    result = []
+    for m in items:
+        result.append({
+            "id": m.id,
+            "exam_id": m.exam_id,
+            "exam_title": m.exam_title,
+            "question_number": m.question_number,
+            "section": m.section,
+            "question": json.loads(m.question_data_json),
+            "user_answer": m.user_answer,
+            "correct_answer": m.correct_answer,
+            "is_bookmarked": bool(m.is_bookmarked),
+            "user_note": m.user_note,
+            "is_mastered": m.is_mastered,
+            "created_at": format_datetime_vn(m.created_at, include_time=True)
+        })
+    return {"mistakes": result}
+
+
+@app.patch("/api/mistakes/{mistake_id}")
+async def api_update_mistake(
+    mistake_id: int,
+    req: MistakeUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    m = db.query(Mistake).filter(Mistake.id == mistake_id, Mistake.user_id == current_user.id).first()
+    if not m:
+        raise HTTPException(status_code=404, detail="Không tìm thấy mục này trong sổ tay.")
+    if req.user_note is not None:
+        m.user_note = req.user_note
+    if req.is_mastered is not None:
+        m.is_mastered = req.is_mastered
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/mistakes/{mistake_id}")
+async def api_delete_mistake(
+    mistake_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    m = db.query(Mistake).filter(Mistake.id == mistake_id, Mistake.user_id == current_user.id).first()
+    if m:
+        db.delete(m)
+        db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/ai/chat")
+async def api_ai_chat(
+    req: ChatTutorRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    full_prompt = f"""Bạn là Gia sư luyện thi Đánh giá năng lực ĐHQG TP.HCM (V-ACT) xuất sắc.
+Hãy giải thích ngắn gọn, súc tích, đi thẳng vào bản chất, dùng công thức LaTeX kẹp trong dấu $...$ hoặc $$...$$.
+
+THÔNG TIN CÂU HỎI ĐANG XEM (Phân môn: {req.section}):
+{req.question_context}
+
+CÂU HỎI CỦA HỌC SINH:
+{req.user_message}
+"""
+    return await AIRouter.ask_tutor(db, req.section, full_prompt)
+
+
+# ==============================================================================
+# 9. CÁC API QUẢN TRỊ DÀNH CHO ADMIN
+# ==============================================================================
+@app.post("/api/admin/parse-pdf-chunk")
+async def api_admin_parse_pdf_chunk(
+    req: ParseChunkRequest,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    if not req.page_images_b64 or len(req.page_images_b64) > 2:
+        raise HTTPException(status_code=400, detail="Mỗi lượt quét chỉ được gửi 1–2 trang PDF.")
+    if len(req.page_numbers) != len(req.page_images_b64):
+        raise HTTPException(status_code=400, detail="Số trang PDF và số ảnh gửi lên không khớp.")
+    if sum(len(image) for image in req.page_images_b64) > 12_000_000:
+        raise HTTPException(status_code=413, detail="Ảnh PDF quá lớn. Hãy giảm độ phân giải hoặc chia nhỏ file.")
+    if any(not image.startswith("data:image/") for image in req.page_images_b64):
+        raise HTTPException(status_code=400, detail="Dữ liệu ảnh PDF không hợp lệ.")
+    return await AIRouter.parse_pdf_chunk(db, req.raw_text, req.page_images_b64, req.page_numbers)
+
+
+@app.post("/api/admin/exams")
+async def api_admin_save_exam(
+    req: SaveExamRequest,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    if not req.title.strip() or len(req.title.strip()) > 255:
+        raise HTTPException(status_code=400, detail="Tên đề thi phải có từ 1 đến 255 ký tự.")
+    if req.duration_minutes < 1 or req.duration_minutes > 300:
+        raise HTTPException(status_code=400, detail="Thời gian làm bài phải nằm trong khoảng 1–300 phút.")
+    sorted_q = validate_exam_questions(req.questions)
+    serialized_questions = json.dumps(sorted_q, ensure_ascii=False)
+    if len(serialized_questions.encode("utf-8")) > 25_000_000:
+        raise HTTPException(status_code=413, detail="Dữ liệu đề thi quá lớn (tối đa 25 MB). Hãy giảm dung lượng ảnh.")
+    if req.id:
+        ex = db.query(Exam).filter(Exam.id == req.id).first()
+        if not ex:
+            raise HTTPException(status_code=404, detail="Không tìm thấy đề để cập nhật.")
+        ex.title = req.title.strip()
+        ex.description = req.description
+        ex.duration_minutes = req.duration_minutes
+        ex.total_questions = len(sorted_q)
+        ex.questions_json = serialized_questions
+    else:
+        ex = Exam(
+            title=req.title.strip(),
+            description=req.description,
+            duration_minutes=req.duration_minutes,
+            total_questions=len(sorted_q),
+            questions_json=serialized_questions
+        )
+        db.add(ex)
+    db.commit()
+    db.refresh(ex)
+    return {"ok": True, "exam_id": ex.id}
+
+
+@app.delete("/api/admin/exams/{exam_id}")
+async def api_admin_delete_exam(
+    exam_id: int,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    db.query(Submission).filter(Submission.exam_id == exam_id).delete()
+    db.query(Mistake).filter(Mistake.exam_id == exam_id).delete()
+    db.query(Exam).filter(Exam.id == exam_id).delete()
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/admin/users")
+async def api_admin_list_users(admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
+    users = db.query(User).order_by(User.id.asc()).all()
+    subs = db.query(Submission).all()
+    mistakes = db.query(Mistake).all()
+
+    result = []
+    for u in users:
+        u_subs = [s for s in subs if s.user_id == u.id]
+        u_mistakes = [m for m in mistakes if m.user_id == u.id]
+        best_attempt = max(
+            u_subs,
+            key=lambda s: (
+                s.total_score / max(min(s.total_questions, 120) * 10, 1),
+                s.total_score
+            ),
+            default=None
+        )
+        result.append({
+            "id": u.id,
+            "username": u.username,
+            "full_name": u.full_name,
+            "role": u.role,
+            "created_at": format_datetime_vn(u.created_at),
+            "submission_count": len(u_subs),
+            "best_score": best_attempt.total_score if best_attempt else 0,
+            "best_score_max": min(best_attempt.total_questions, 120) * 10 if best_attempt else 0,
+            "mistake_count": len(u_mistakes)
+        })
+    return {"users": result}
+
+
+@app.delete("/api/admin/users/{user_id}/data")
+async def api_admin_reset_user_data(
+    user_id: int,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    """Xóa toàn bộ lịch sử làm bài và sổ tay lỗi sai của một user bất kỳ nhưng giữ lại tài khoản."""
+    db.query(Submission).filter(Submission.user_id == user_id).delete()
+    db.query(Mistake).filter(Mistake.user_id == user_id).delete()
+    db.commit()
+    return {"ok": True, "message": "Đã xóa sạch lịch sử làm bài và sổ tay lỗi sai của người dùng."}
+
+
+@app.delete("/api/admin/users/{user_id}")
+async def api_admin_delete_user(
+    user_id: int,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    """Xóa vĩnh viễn tài khoản và toàn bộ dữ liệu của người dùng."""
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="Không thể tự xóa tài khoản Admin đang đăng nhập.")
+    db.query(Submission).filter(Submission.user_id == user_id).delete()
+    db.query(Mistake).filter(Mistake.user_id == user_id).delete()
+    db.delete(target)
+    db.commit()
+    return {"ok": True, "message": "Đã xóa vĩnh viễn người dùng và toàn bộ dữ liệu liên quan."}
+
+
+@app.get("/api/admin/settings")
+async def api_admin_get_settings(admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
+    keys = AIRouter.get_keys(db)
+    return {
+        "site_password_set": bool(get_setting(db, "site_password_hash", "") or get_setting(db, "site_password", "")),
+        "gemini_api_key_set": bool(keys["gemini"]),
+        "groq_api_key_set": bool(keys["groq"]),
+        "openrouter_api_key_set": bool(keys["openrouter"]),
+        "xkiro_api_key_set": bool(keys["xkiro"]),
+        "xkiro_base_url": keys["xkiro_base_url"],
+        "xkiro_model": keys["xkiro_model"],
+    }
+
+
+@app.post("/api/admin/settings")
+async def api_admin_save_settings(
+    req: AdminSettingsRequest,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    values = req.model_dump(exclude_unset=True)
+    new_gate = values.pop("site_password", None)
+    new_gate = new_gate.strip() if isinstance(new_gate, str) else ""
+    if new_gate:
+        if len(new_gate) < 12 or len(new_gate) > 256:
+            raise HTTPException(status_code=400, detail="Mật khẩu cổng web phải có từ 12 đến 256 ký tự.")
+        set_setting(db, "site_password_hash", hash_password(new_gate))
+        legacy_gate = db.query(SystemSetting).filter(SystemSetting.key == "site_password").first()
+        if legacy_gate:
+            db.delete(legacy_gate)
+            db.commit()
+
+    # Blank API-key inputs mean "keep existing". Secrets are never returned to the browser.
+    for field, val in values.items():
+        if val is None:
+            continue
+        if field.endswith("_api_key"):
+            if not isinstance(val, str) or len(val) > 2048:
+                raise HTTPException(status_code=400, detail=f"Giá trị {field} không hợp lệ.")
+            if val.strip():
+                set_secret_setting(db, field, val.strip())
+        elif field == "xkiro_base_url":
+            if not isinstance(val, str) or len(val) > 512:
+                raise HTTPException(status_code=400, detail="xKiro Base URL quá dài hoặc không hợp lệ.")
+            normalized = val.strip().rstrip("/")
+            if normalized and not normalized.startswith("https://"):
+                raise HTTPException(status_code=400, detail="xKiro Base URL phải sử dụng HTTPS.")
+            if normalized:
+                set_setting(db, field, normalized)
+        elif field == "xkiro_model" and val.strip():
+            if len(val) > 128:
+                raise HTTPException(status_code=400, detail="Tên model xKiro không được vượt quá 128 ký tự.")
+            set_setting(db, field, val.strip())
+    return {"ok": True}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    port = int(os.getenv("PORT", 8000))
+    uvicorn.run("app:app", host="0.0.0.0", port=port, reload=True)

@@ -1,0 +1,1961 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>V-ACT Private Practice • Luyện Đề ĐGNL ĐHQG TP.HCM</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- KaTeX (Render công thức Toán/Lý/Hóa) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css" integrity="sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG" crossorigin="anonymous" />
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js" integrity="sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js" integrity="sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz" crossorigin="anonymous"></script>
+
+  <!-- Marked.js (Render bảng biểu Markdown & lời giải) -->
+  <script src="https://cdn.jsdelivr.net/npm/marked@18.1.2/lib/marked.umd.js"></script>
+
+  <!-- Sanitize Markdown/AI output before inserting it into Alpine x-html -->
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js"></script>
+
+  <!-- PDF.js v6 (module build). The importer awaits this promise before reading a PDF. -->
+  <script>
+    window.pdfjsReady = import('https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/build/pdf.mjs')
+      .then(pdfjs => {
+        pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/build/pdf.worker.mjs';
+        window.pdfjsLib = pdfjs;
+        return pdfjs;
+      })
+      .catch(error => {
+        window.pdfjsLoadError = error;
+        return null;
+      });
+  </script>
+
+  <!-- Alpine.js -->
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+
+  <style>
+    [x-cloak] { display: none !important; }
+    .prose-content table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.92rem; }
+    .prose-content th, .prose-content td { border: 1px solid #cbd5e1; padding: 0.45rem 0.65rem; text-align: center; }
+    .prose-content th { background-color: #f1f5f9; font-weight: 600; }
+    .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen font-sans" x-data="vactApp()" x-init="initApp()">
+
+  <!-- ===================================================================== -->
+  <!-- LỚP 1: CỔNG MẬT KHẨU WEBSITE (GATEKEEPER)                             -->
+  <!-- ===================================================================== -->
+  <div x-show="!gateUnlocked" x-cloak class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-4">
+    <div class="bg-white/95 backdrop-blur rounded-2xl shadow-2xl max-w-md w-full p-8 border border-slate-200">
+      <div class="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold text-2xl mx-auto mb-4 shadow-lg">
+        V
+      </div>
+      <h1 class="text-2xl font-bold text-center text-slate-900">Cổng Nội Bộ V-ACT</h1>
+      <p class="text-sm text-center text-slate-500 mt-1 mb-6">Hệ thống luyện đề ĐGNL ĐHQG TP.HCM riêng tư. Vui lòng nhập mật khẩu Website để tiếp tục.</p>
+
+      <form @submit.prevent="unlockGate()" class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Mật khẩu Website</label>
+          <input type="password" x-model="gatePasswordInput" placeholder="Nhập mật khẩu cổng web"
+            class="w-full px-4 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:outline-none" required />
+        </div>
+        <p x-show="gateError" x-text="gateError" class="text-sm text-red-600 font-medium"></p>
+        <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-md transition">
+          Mở khóa truy cập
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- LỚP 2: ĐĂNG NHẬP / ĐĂNG KÝ TÀI KHOẢN                                  -->
+  <!-- ===================================================================== -->
+  <div x-show="gateUnlocked && !currentUser" x-cloak class="min-h-screen flex items-center justify-center bg-slate-100 p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-8 border border-slate-200">
+      <div class="flex justify-between items-center mb-6">
+        <div>
+          <h2 class="text-2xl font-bold text-slate-900" x-text="authMode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'"></h2>
+          <p class="text-xs text-slate-500 mt-0.5">Lưu điểm số và Sổ tay lỗi sai riêng biệt</p>
+        </div>
+        <button @click="lockGate()" class="text-xs text-slate-400 hover:text-slate-600 underline">Khóa cổng</button>
+      </div>
+
+      <form @submit.prevent="submitAuth()" class="space-y-4">
+        <div x-show="authMode === 'register'">
+          <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Họ và tên hiển thị</label>
+          <input type="text" x-model="authForm.full_name" placeholder="VD: Nhật Huy"
+            class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Tên đăng nhập</label>
+          <input type="text" x-model="authForm.username" placeholder="VD: admin hoặc tên bạn"
+            class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:outline-none" required />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Mật khẩu</label>
+          <input type="password" x-model="authForm.password" placeholder="Tối thiểu 10 ký tự" minlength="10"
+            class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:outline-none" required />
+        </div>
+
+        <p x-show="authError" x-text="authError" class="text-sm text-red-600 font-medium"></p>
+
+        <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow transition"
+          x-text="authMode === 'login' ? 'Vào hệ thống' : 'Đăng ký ngay'"></button>
+      </form>
+
+      <div class="mt-5 pt-4 border-t border-slate-100 text-center text-sm text-slate-600">
+        <span x-show="authMode === 'login'">
+          Chưa có tài khoản? <button @click="authMode = 'register'; authError = ''" class="text-indigo-600 font-semibold hover:underline">Đăng ký</button>
+        </span>
+        <span x-show="authMode === 'register'">
+          Đã có tài khoản? <button @click="authMode = 'login'; authError = ''" class="text-indigo-600 font-semibold hover:underline">Đăng nhập</button>
+        </span>
+      </div>
+      <p class="mt-3 text-center text-xs text-slate-400">Tài khoản quản trị được khởi tạo riêng khi triển khai máy chủ.</p>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- LỚP 3: GIAO DIỆN CHÍNH KHI ĐÃ ĐĂNG NHẬP                               -->
+  <!-- ===================================================================== -->
+  <div x-show="gateUnlocked && currentUser" x-cloak class="min-h-screen flex flex-col">
+
+    <!-- Thanh điều hướng (Ẩn khi đang trong phòng thi để tập trung tối đa) -->
+    <header x-show="activeTab !== 'exam_room'" class="bg-white border-b border-slate-200 sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+        <div class="flex items-center gap-6">
+          <div class="flex items-center gap-2.5 cursor-pointer" @click="switchTab('library')">
+            <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-lg">V</div>
+            <div>
+              <span class="font-bold text-slate-900 text-lg">V-ACT Prep</span>
+              <span class="hidden sm:inline-block ml-1.5 text-xs px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full font-medium">Chuẩn 2026</span>
+            </div>
+          </div>
+
+          <nav class="flex items-center gap-1 sm:gap-2 overflow-x-auto">
+            <button @click="switchTab('library')"
+              :class="activeTab === 'library' ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
+              class="px-3.5 py-2 rounded-xl text-sm transition">
+              📚 Thư viện Đề
+            </button>
+            <button @click="switchTab('mistakes')"
+              :class="activeTab === 'mistakes' ? 'bg-rose-50 text-rose-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
+              class="px-3.5 py-2 rounded-xl text-sm transition flex items-center gap-1.5">
+              <span>📓 Sổ tay lỗi sai</span>
+              <span x-show="mistakes.filter(m => !m.is_mastered).length > 0"
+                x-text="mistakes.filter(m => !m.is_mastered).length"
+                class="px-1.5 py-0.2 bg-rose-600 text-white text-xs rounded-full"></span>
+            </button>
+            <button @click="switchTab('history')"
+              :class="activeTab === 'history' ? 'bg-sky-50 text-sky-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
+              class="px-3.5 py-2 rounded-xl text-sm transition whitespace-nowrap">
+              📈 Lịch sử
+            </button>
+            <button x-show="currentUser && currentUser.role === 'admin'" @click="switchTab('admin')"
+              :class="activeTab === 'admin' ? 'bg-amber-50 text-amber-800 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
+              class="px-3.5 py-2 rounded-xl text-sm transition">
+              ⚙️ Quản trị & Nhập Đề
+            </button>
+          </nav>
+        </div>
+
+        <div class="flex items-center gap-3">
+          <div class="text-right hidden sm:block">
+            <div class="text-sm font-semibold text-slate-800" x-text="currentUser?.full_name"></div>
+            <div class="text-xs text-slate-500" x-text="currentUser?.role === 'admin' ? 'Quản trị viên (Admin)' : 'Thành viên'"></div>
+          </div>
+          <button @click="accountModalOpen = true; passwordForm = { current_password: '', new_password: '', confirm_password: '' }; passwordMessage = ''; passwordError = ''"
+            class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100 whitespace-nowrap">
+            Đổi mật khẩu
+          </button>
+          <button @click="logout()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100">
+            Đăng xuất
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- =================================================================== -->
+    <!-- TAB 1: THƯ VIỆN ĐỀ THI                                              -->
+    <!-- =================================================================== -->
+    <main x-show="activeTab === 'library'" class="max-w-7xl w-full mx-auto px-4 py-8 flex-1">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+        <div>
+          <h1 class="text-2xl font-bold text-slate-900">Thư viện Đề thi V-ACT</h1>
+          <p class="text-sm text-slate-500">Cấu trúc mới ĐHQG TP.HCM: Ngôn ngữ (60 câu) • Toán học (30 câu) • Tư duy Khoa học (30 câu) — Thang điểm 1200</p>
+        </div>
+        <button x-show="currentUser?.role === 'admin'" @click="openNewExamImporter()"
+          class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition self-start">
+          + Nhập đề mới từ PDF
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <template x-for="ex in exams" :key="ex.id">
+          <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm hover:shadow-md transition flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700"
+                  x-text="ex.total_questions + ' câu • ' + ex.duration_minutes + ' phút'"></span>
+
+                <!-- TAG ĐÃ LÀM KÈM ĐIỂM SỐ -->
+                <span x-show="ex.attempt_count > 0"
+                  class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300"
+                  x-text="'✓ Đã làm • ' + ex.best_score + '/' + ex.max_score + 'đ'"></span>
+                <span x-show="ex.attempt_count === 0"
+                  class="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-50 text-amber-700">Chưa làm</span>
+              </div>
+
+              <h3 class="font-bold text-lg text-slate-900 mb-1.5" x-text="ex.title"></h3>
+              <p class="text-xs text-slate-500 line-clamp-2 mb-4" x-text="ex.description"></p>
+            </div>
+
+            <div class="pt-4 border-t border-slate-100 space-y-2.5">
+              <div x-show="ex.attempt_count > 0" class="text-xs text-slate-500 flex justify-between">
+                <span x-text="'Số lần làm: ' + ex.attempt_count"></span>
+                <span x-text="'Lần gần nhất: ' + ex.last_score + '/' + ex.max_score + 'đ'"></span>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <button @click="startExam(ex.id, 'countdown')"
+                  class="py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold text-center transition">
+                  ⏳ Thi Đếm Ngược
+                </button>
+                <button @click="startExam(ex.id, 'countup')"
+                  class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold text-center transition">
+                  ♾️ Luyện Đếm Lên
+                </button>
+              </div>
+
+              <div x-show="currentUser?.role === 'admin'" class="flex justify-end gap-3 pt-1">
+                <button @click="editExistingExam(ex.id)" class="text-xs text-indigo-600 hover:underline font-medium">Sửa đề / Cắt lại ảnh</button>
+                <button @click="deleteExam(ex.id)" class="text-xs text-red-600 hover:underline font-medium">Xóa đề</button>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+    </main>
+
+    <!-- TAB: LỊCH SỬ CÁC LẦN LÀM BÀI -->
+    <main x-show="activeTab === 'history'" class="max-w-7xl w-full mx-auto px-4 py-8 flex-1">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div>
+          <h1 class="text-2xl font-bold text-slate-900">📈 Lịch sử làm bài</h1>
+          <p class="text-sm text-slate-500">Tối đa 100 lần nộp gần nhất của tài khoản này.</p>
+        </div>
+        <button @click="loadSubmissions()" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold hover:bg-slate-50">↻ Làm mới</button>
+      </div>
+
+      <div x-show="submissions.length === 0" class="bg-white rounded-2xl p-12 text-center border border-slate-200">
+        <div class="text-4xl mb-2">📝</div>
+        <h3 class="font-bold text-slate-800">Chưa có lịch sử làm bài</h3>
+        <p class="text-xs text-slate-500 mt-1">Kết quả sẽ xuất hiện tại đây sau khi bạn nộp đề.</p>
+      </div>
+
+      <div class="space-y-3">
+        <template x-for="attempt in submissions" :key="attempt.id">
+          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h3 class="font-bold text-slate-900" x-text="attempt.exam_title"></h3>
+                <p class="text-xs text-slate-500 mt-1" x-text="attempt.created_at + ' • ' + (attempt.mode === 'countdown' ? 'Thi đếm ngược' : 'Luyện đếm lên') + ' • ' + formatTime(attempt.time_spent_seconds)"></p>
+              </div>
+              <div class="text-left md:text-right">
+                <div class="text-2xl font-extrabold text-indigo-700 tabular-nums" x-text="attempt.total_score + ' / ' + attempt.max_score"></div>
+                <div class="text-xs text-slate-500" x-text="attempt.correct_count + '/' + attempt.total_questions + ' câu đúng'"></div>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4">
+              <template x-for="(stat, sectionName) in attempt.section_stats" :key="sectionName">
+                <div class="rounded-xl bg-slate-50 border border-slate-100 p-2.5">
+                  <div class="text-[11px] text-slate-500" x-text="sectionName"></div>
+                  <div class="text-sm font-bold text-slate-800" x-text="stat.score + '/' + stat.max_score + ' điểm'"></div>
+                <div class="text-[10px] text-slate-500" x-text="stat.correct + '/' + stat.total + ' câu đúng'"></div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
+      </div>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- TAB 2: PHÒNG LÀM BÀI & XEM ĐÁP ÁN CHI TIẾT                          -->
+    <!-- =================================================================== -->
+    <div x-show="activeTab === 'exam_room'" class="flex-1 flex flex-col bg-slate-100">
+      <!-- Top Bar Phòng Thi -->
+      <div class="bg-white border-b border-slate-200 sticky top-0 z-30 px-4 py-3 shadow-sm">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <button @click="exitExamRoom()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100">
+              ← Thoát
+            </button>
+            <div>
+              <h2 class="font-bold text-slate-900 text-sm sm:text-base line-clamp-1" x-text="currentExam?.title"></h2>
+              <p class="text-xs text-slate-500">
+                <span x-text="examMode === 'countdown' ? 'Chế độ: Đếm ngược chuẩn phòng thi' : 'Chế độ: Đếm lên không giới hạn'"></span>
+                • Đã chọn: <strong class="text-indigo-600" x-text="Object.keys(userAnswers).length + '/' + (currentExam?.questions?.length || 0)"></strong>
+              </p>
+            </div>
+          </div>
+
+          <!-- Bộ lọc 3 Phần chuẩn cấu trúc V-ACT -->
+          <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+            <button @click="sectionFilter = 'ALL'"
+              :class="sectionFilter === 'ALL' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'"
+              class="px-2.5 py-1.5 rounded-lg transition">Tất cả</button>
+            <button @click="sectionFilter = 'LANG'"
+              :class="sectionFilter === 'LANG' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'"
+              class="px-2.5 py-1.5 rounded-lg transition">P1: Ngôn ngữ</button>
+            <button @click="sectionFilter = 'MATH'"
+              :class="sectionFilter === 'MATH' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'"
+              class="px-2.5 py-1.5 rounded-lg transition">P2: Toán học</button>
+            <button @click="sectionFilter = 'SCI'"
+              :class="sectionFilter === 'SCI' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'"
+              class="px-2.5 py-1.5 rounded-lg transition">P3: Tư duy KH</button>
+          </div>
+
+          <!-- Đồng hồ & Nút nộp bài -->
+          <div class="flex items-center gap-3">
+            <div class="px-3.5 py-1.5 rounded-xl font-mono font-bold text-base border"
+              :class="examSubmitted ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (examMode === 'countdown' && timerSeconds < 300 ? 'bg-red-50 text-red-600 border-red-300 animate-pulse' : 'bg-slate-900 text-white border-slate-900')"
+              x-text="formatTime(timerSeconds)">
+            </div>
+            <button x-show="!examSubmitted" @click="submitExam()"
+              class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow transition">
+              Nộp bài & Chấm điểm
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Khung Kết quả sau khi nộp bài -->
+      <div x-show="examSubmitted && submissionResult" class="max-w-7xl w-full mx-auto px-4 pt-6">
+        <div class="bg-gradient-to-r from-indigo-900 via-indigo-800 to-slate-900 text-white rounded-2xl p-6 shadow-lg flex flex-col md:flex-row items-center justify-between gap-6">
+          <div>
+            <span class="text-xs uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/15 font-semibold">Kết quả bài làm V-ACT</span>
+            <h3 class="text-3xl font-extrabold mt-2" x-text="submissionResult?.total_score + ' / ' + submissionResult?.max_score + ' điểm'"></h3>
+            <p class="text-sm text-indigo-200 mt-1">
+              Số câu đúng: <strong class="text-white" x-text="submissionResult?.correct_count + '/' + submissionResult?.total_questions"></strong>
+              • Câu sai, bỏ trống và câu đánh dấu phân vân đã được lưu vào <strong>Sổ tay lỗi sai</strong>!
+            </p>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full md:w-auto">
+            <template x-for="(st, secName) in (submissionResult?.section_stats || {})" :key="secName">
+              <div class="bg-white/10 backdrop-blur rounded-xl p-3 text-center border border-white/10">
+                <div class="text-xs text-indigo-200" x-text="secName"></div>
+                <div class="text-lg font-bold mt-0.5" x-text="st.score + '/' + st.max_score + 'đ'"></div>
+                <div class="text-[10px] text-indigo-200" x-text="st.correct + '/' + st.total + ' câu đúng'"></div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bố cục 2 cột: Danh sách Câu hỏi (Trái) + Bảng Palette 120 câu (Phải) -->
+      <div class="max-w-7xl w-full mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
+        <!-- Cột Câu hỏi (8/12) -->
+        <div class="lg:col-span-8 space-y-6" id="exam-questions-container">
+          <template x-for="(q, idx) in filteredExamQuestions()" :key="q.number">
+            <div :id="'q-card-' + q.number" class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+
+              <!-- Đoạn thông tin / Đọc hiểu dùng chung (nếu có) -->
+              <div x-show="q.passage && shouldShowPassage(q, idx)"
+                class="p-4 rounded-xl bg-amber-50/70 border border-amber-200 text-slate-800 text-sm prose-content overflow-x-auto">
+                <div class="text-xs font-bold uppercase tracking-wider text-amber-800 mb-1.5">📖 Thông tin / Đoạn văn dùng chung</div>
+                <div x-html="renderRichText(q.passage)"></div>
+              </div>
+
+              <!-- Header Câu hỏi -->
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="px-3 py-1 rounded-lg bg-indigo-600 text-white font-bold text-sm" x-text="'Câu ' + q.number"></span>
+                  <span class="text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-600" x-text="q.section"></span>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <button @click="toggleBookmark(q.number)"
+                    :class="bookmarkedQuestions.includes(q.number) ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-slate-50 text-slate-500 border-slate-200'"
+                    class="px-2.5 py-1 rounded-lg border text-xs font-medium transition">
+                    🚩 Phân vân
+                  </button>
+                  <button @click="openAiForQuestion(q)"
+                    class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold transition">
+                    🤖 Hỏi AI câu này
+                  </button>
+                </div>
+              </div>
+
+              <!-- Đề bài (Stem) -->
+              <div class="text-slate-900 font-medium leading-relaxed prose-content" x-html="renderRichText(q.stem)"></div>
+
+              <!-- Hình vẽ minh họa (WebP Base64 tự động cắt từ PDF) -->
+              <div x-show="q.image_data" class="my-3 flex justify-center">
+                <img :src="q.image_data" alt="Hình minh họa" class="max-h-72 rounded-xl border border-slate-200 shadow-sm object-contain bg-white p-2" />
+              </div>
+
+              <!-- 4 Phương án A, B, C, D -->
+              <div class="grid grid-cols-1 gap-2.5 pt-1">
+                <template x-for="optKey in ['A', 'B', 'C', 'D']" :key="optKey">
+                  <button type="button"
+                    @click="selectAnswer(q.number, optKey)"
+                    :disabled="examSubmitted"
+                    :class="getOptionStyle(q, optKey)"
+                    class="w-full text-left p-3.5 rounded-xl border transition flex items-start gap-3">
+                    <span class="w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 mt-0.5"
+                      :class="getOptionBadgeStyle(q, optKey)"
+                      x-text="optKey"></span>
+                    <span class="text-sm leading-relaxed prose-content flex-1" x-html="renderRichText(q.options?.[optKey] || '')"></span>
+                  </button>
+                </template>
+              </div>
+
+              <!-- Khung Đáp án & Lời giải chi tiết (Hiện ngay sau khi bấm Nộp bài) -->
+              <div x-show="examSubmitted" class="mt-4 pt-4 border-t border-slate-200 bg-slate-50 rounded-xl p-4 space-y-2">
+                <div class="flex items-center justify-between text-sm font-bold">
+                  <div>
+                    <span x-show="userAnswers[q.number] === q.correct_answer" class="text-emerald-600">✓ Chính xác!</span>
+                    <span x-show="userAnswers[q.number] !== q.correct_answer" class="text-rose-600"
+                      x-text="'✗ Sai (Bạn chọn: ' + (userAnswers[q.number] || 'Bỏ trống') + ')'"></span>
+                  </div>
+                  <span class="text-emerald-700" x-text="'Đáp án đúng: ' + q.correct_answer"></span>
+                </div>
+                <div x-show="q.explanation" class="text-sm text-slate-700 prose-content pt-1 border-t border-slate-200/70">
+                  <div class="text-xs font-bold uppercase text-slate-500 mb-1">Lời giải chi tiết:</div>
+                  <div x-html="renderRichText(q.explanation)"></div>
+                </div>
+              </div>
+
+            </div>
+          </template>
+        </div>
+
+        <!-- Cột Bảng câu hỏi (Palette 4/12) -->
+        <div class="lg:col-span-4">
+          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm sticky top-20">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="font-bold text-sm text-slate-900">Phiếu trả lời (<span x-text="currentExam?.questions?.length || 0"></span> câu)</h3>
+              <span class="text-xs text-slate-500">Bấm số câu để cuộn nhanh</span>
+            </div>
+
+            <div class="grid grid-cols-6 sm:grid-cols-8 lg:grid-cols-6 gap-1.5 max-h-[65vh] overflow-y-auto pr-1">
+              <template x-for="q in (currentExam?.questions || [])" :key="q.number">
+                <button @click="scrollToQuestion(q.number)"
+                  :class="getPaletteButtonStyle(q)"
+                  class="h-9 rounded-lg text-xs font-bold border transition flex items-center justify-center relative">
+                  <span x-text="q.number"></span>
+                  <span x-show="bookmarkedQuestions.includes(q.number)" class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                </button>
+              </template>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- TAB 3: SỔ TAY LỖI SAI TỰ ĐỘNG (MISTAKE NOTEBOOK)                    -->
+    <!-- =================================================================== -->
+    <main x-show="activeTab === 'mistakes'" class="max-w-7xl w-full mx-auto px-4 py-8 flex-1">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+        <div>
+          <h1 class="text-2xl font-bold text-slate-900">📓 Sổ Tay Lỗi Sai Tự Động</h1>
+          <p class="text-sm text-slate-500">Câu sai, bỏ trống hoặc được đánh dấu phân vân khi nộp bài sẽ được lưu tại đây để bạn ôn tập và làm lại.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Nút Bật/Tắt Chế độ Làm lại câu sai -->
+          <button @click="mistakeRetryMode = !mistakeRetryMode; mistakeRetryAnswers = {}"
+            :class="mistakeRetryMode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 border border-slate-300'"
+            class="px-3.5 py-2 rounded-xl text-xs font-bold shadow-sm transition">
+            <span x-text="mistakeRetryMode ? '🎯 Đang bật: Ẩn đáp án để làm lại' : '🔄 Chế độ: Ẩn đáp án để tự giải lại'"></span>
+          </button>
+
+          <select x-model="mistakeSectionFilter" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold">
+            <option value="ALL">Tất cả phân môn</option>
+            <option value="Tiếng Việt">Tiếng Việt</option>
+            <option value="Tiếng Anh">Tiếng Anh</option>
+            <option value="Toán học">Toán học</option>
+            <option value="Tư duy khoa học">Tư duy khoa học</option>
+          </select>
+
+          <select x-model="mistakeStatusFilter" class="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold">
+            <option value="unmastered">Cần ôn tập (Chưa nắm vững)</option>
+            <option value="all">Tất cả mục ôn tập</option>
+            <option value="mastered">Đã nắm vững</option>
+          </select>
+        </div>
+      </div>
+
+      <div x-show="filteredMistakes().length === 0" class="bg-white rounded-2xl p-12 text-center border border-slate-200">
+        <div class="text-4xl mb-2">🎉</div>
+        <h3 class="font-bold text-slate-800">Không có câu hỏi nào trong mục này!</h3>
+        <p class="text-xs text-slate-500 mt-1">Hãy vào Thư viện đề làm bài, các câu sai sẽ tự động được tổng hợp về đây.</p>
+      </div>
+
+      <div class="space-y-5">
+        <template x-for="m in filteredMistakes()" :key="m.id">
+          <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 font-bold text-xs" x-text="'Câu ' + m.question_number"></span>
+                <span x-show="m.is_bookmarked" class="px-2 py-1 rounded-lg bg-amber-100 text-amber-800 font-bold text-[10px]">🚩 Phân vân</span>
+                <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold text-xs" x-text="m.section"></span>
+                <span class="text-xs text-slate-500 font-medium" x-text="m.exam_title"></span>
+              </div>
+              <div class="flex items-center gap-2">
+                <button @click="openAiForQuestion(m.question)"
+                  class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold">🤖 Hỏi AI</button>
+                <button @click="toggleMistakeMastered(m)"
+                  :class="m.is_mastered ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'"
+                  class="px-2.5 py-1 rounded-lg text-xs font-semibold">
+                  <span x-text="m.is_mastered ? '✓ Đã nắm vững' : 'Đánh dấu Đã nắm vững'"></span>
+                </button>
+                <button @click="removeMistake(m.id)" class="text-xs text-red-500 hover:underline ml-1">Xóa</button>
+              </div>
+            </div>
+
+            <div x-show="m.question.passage" class="p-3.5 rounded-xl bg-amber-50/60 border border-amber-200 text-xs prose-content"
+              x-html="renderRichText(m.question.passage)"></div>
+
+            <div class="text-slate-900 font-medium prose-content" x-html="renderRichText(m.question.stem)"></div>
+
+            <div x-show="m.question.image_data" class="flex justify-center">
+              <img :src="m.question.image_data" class="max-h-64 rounded-xl border border-slate-200 p-2 bg-white" />
+            </div>
+
+            <!-- Các đáp án A, B, C, D -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <template x-for="optKey in ['A', 'B', 'C', 'D']" :key="optKey">
+                <button type="button"
+                  @click="if (mistakeRetryMode) { mistakeRetryAnswers[m.id] = optKey; $nextTick(() => renderAllMath()); }"
+                  :class="getMistakeOptionStyle(m, optKey)"
+                  class="p-3 rounded-xl border text-left text-sm flex items-start gap-2.5 transition">
+                  <span class="font-bold" x-text="optKey + '.'"></span>
+                  <span class="prose-content flex-1" x-html="renderRichText(m.question.options?.[optKey] || '')"></span>
+                </button>
+              </template>
+            </div>
+
+            <!-- Lời giải & Ghi chú cá nhân -->
+            <div x-show="!mistakeRetryMode || mistakeRetryAnswers[m.id]" class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-sm">
+              <div class="flex flex-wrap justify-between gap-2 font-semibold">
+                <span class="text-rose-600" x-text="'Lần làm đề bạn chọn: ' + m.user_answer"></span>
+                <span class="text-emerald-700" x-text="'Đáp án đúng: ' + m.correct_answer"></span>
+              </div>
+              <div x-show="m.question.explanation" class="prose-content text-slate-700 pt-2 border-t border-slate-200"
+                x-html="renderRichText(m.question.explanation)"></div>
+            </div>
+
+            <!-- Ô ghi chú kinh nghiệm cá nhân -->
+            <div class="flex gap-2 items-center pt-1">
+              <input type="text" x-model="m.user_note" placeholder="✍️ Ghi chú lỗi sai của bạn (VD: Quên điều kiện xác định của logarit...)"
+                class="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+              <button @click="saveMistakeNote(m)" class="px-3.5 py-2 rounded-xl bg-slate-800 text-white text-xs font-semibold hover:bg-slate-900">
+                Lưu ghi chú
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- TAB 4: QUẢN TRỊ ADMIN (NHẬP ĐỀ AI, CÀI ĐẶT API, QUẢN LÝ USER)       -->
+    <!-- =================================================================== -->
+    <main x-show="activeTab === 'admin'" class="max-w-7xl w-full mx-auto px-4 py-8 flex-1 space-y-8">
+      <div class="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+        <button @click="adminSubTab = 'importer'"
+          :class="adminSubTab === 'importer' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 border border-slate-200'"
+          class="px-4 py-2 rounded-xl text-sm font-semibold transition">
+          📄 1. Nhập / Chỉnh sửa Đề từ PDF (AI Vision + Tự Cắt Ảnh)
+        </button>
+        <button @click="adminSubTab = 'users'; loadAdminUsers()"
+          :class="adminSubTab === 'users' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 border border-slate-200'"
+          class="px-4 py-2 rounded-xl text-sm font-semibold transition">
+          👥 2. Quản lý & Xóa Dữ liệu Người dùng
+        </button>
+        <button @click="adminSubTab = 'settings'; loadAdminSettings()"
+          :class="adminSubTab === 'settings' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 border border-slate-200'"
+          class="px-4 py-2 rounded-xl text-sm font-semibold transition">
+          🔑 3. Đổi Mật khẩu Web & Hàng chờ API Keys
+        </button>
+      </div>
+
+      <!-- SUBTAB 4.1: TRÌNH NHẬP ĐỀ TỪ PDF BẰNG AI + TỰ ĐỘNG CẮT ẢNH -->
+      <div x-show="adminSubTab === 'importer'" class="space-y-6">
+        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+          <h2 class="text-lg font-bold text-slate-900">Nhập Đề V-ACT Tự Động Từ File PDF</h2>
+          <p class="text-xs text-slate-500">
+            Mẹo tối ưu: Bạn chỉ cần chọn <strong>File Đáp Án PDF</strong> (vì trong file Đáp án của Empire Team đã có đầy đủ cả Đề bài, Đáp án tô màu và Lời giải chi tiết). Trình duyệt sẽ chia từng cụm 2 trang gửi qua <strong>AI Vision</strong> để chuyển công thức sang LaTeX và <strong>tự động cắt hình vẽ/biểu đồ</strong> thành ảnh WebP gắn vào câu hỏi!
+          </p>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Tên Đề Thi</label>
+              <input type="text" x-model="editorExam.title" placeholder="VD: Đề Tự Luyện ĐGNL V-ACT Số 1 (2025)"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Thời gian làm bài (Phút)</label>
+              <input type="number" x-model="editorExam.duration_minutes"
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+          </div>
+
+          <div class="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div class="space-y-1">
+              <label class="block text-xs font-bold uppercase text-indigo-900">Chọn File PDF Đáp Án (hoặc Đề):</label>
+              <input type="file" accept="application/pdf" @change="handlePdfUpload($event)"
+                class="text-xs text-slate-700 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700" />
+              <p x-show="pdfTotalPages > 0" class="text-xs text-indigo-700 font-medium"
+                x-text="'Đã nạp PDF: ' + pdfTotalPages + ' trang. Bạn có thể quét toàn bộ hoặc chọn khoảng trang bên cạnh.'"></p>
+            </div>
+
+            <div x-show="pdfTotalPages > 0" class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-1 text-xs">
+                <span>Từ trang:</span>
+                <input type="number" x-model.number="pdfStartPage" min="1" :max="pdfTotalPages" class="w-16 px-2 py-1.5 rounded-lg border border-slate-300 text-center font-bold" />
+                <span>đến:</span>
+                <input type="number" x-model.number="pdfEndPage" min="1" :max="pdfTotalPages" class="w-16 px-2 py-1.5 rounded-lg border border-slate-300 text-center font-bold" />
+              </div>
+              <button @click="runAiPdfExtraction()" :disabled="isParsingPdf"
+                class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white text-xs font-bold shadow transition">
+                <span x-text="isParsingPdf ? '⏳ Đang quét & cắt ảnh...' : '🚀 Bắt đầu Quét AI & Tự Cắt Ảnh'"></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Thanh tiến trình quét AI -->
+          <div x-show="parseStatusText" class="p-3 rounded-xl bg-slate-900 text-emerald-400 font-mono text-xs flex items-center justify-between">
+            <span x-text="parseStatusText"></span>
+            <span x-show="isParsingPdf" class="animate-spin">⚙️</span>
+          </div>
+
+          <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+            <div class="text-sm font-bold text-slate-700">
+              Tổng số câu hiện có trong đề: <span class="text-indigo-600" x-text="editorExam.questions.length"></span> câu
+            </div>
+            <div class="flex gap-2">
+              <button @click="addBlankQuestion()" class="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold hover:bg-slate-100">
+                + Thêm 1 câu thủ công
+              </button>
+              <button @click="saveEditorExam()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow">
+                💾 Lưu Đề Thi Vào Thư Viện
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Danh sách câu hỏi đã bóc để Admin kiểm duyệt / sửa nhanh -->
+        <div class="space-y-4">
+          <template x-for="(q, idx) in editorExam.questions" :key="idx">
+            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-bold text-slate-500">Câu số:</span>
+                  <input type="number" x-model.number="q.number" class="w-20 px-2.5 py-1 rounded-lg border border-slate-300 font-bold text-sm" />
+                  <select x-model="q.section" class="px-3 py-1 rounded-lg border border-slate-300 text-xs font-semibold">
+                    <option value="">Chưa xác định phân môn</option>
+                    <option value="Tiếng Việt">Tiếng Việt</option>
+                    <option value="Tiếng Anh">Tiếng Anh</option>
+                    <option value="Toán học">Toán học</option>
+                    <option value="Tư duy khoa học">Tư duy khoa học</option>
+                  </select>
+                  <span class="text-xs font-bold text-emerald-700 ml-2">Đáp án đúng:</span>
+                  <select x-model="q.correct_answer" class="px-2.5 py-1 rounded-lg border border-emerald-400 bg-emerald-50 text-emerald-800 font-bold text-xs">
+                    <option value="">Chưa xác định</option>
+                    <option value="A">A</option>
+                    <option value="B">B</option>
+                    <option value="C">C</option>
+                    <option value="D">D</option>
+                  </select>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <button @click="openManualCropper(q)" x-show="pdfTotalPages > 0"
+                    class="px-3 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-semibold">
+                    ✂️ Cắt / Chỉnh lại hình từ PDF
+                  </button>
+                  <button x-show="q.image_data" @click="q.image_data = null" class="text-xs text-rose-600 hover:underline">Xóa ảnh</button>
+                  <button @click="editorExam.questions.splice(idx, 1)" class="text-xs text-red-600 hover:underline ml-2">Xóa câu</button>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Đoạn văn / Bảng dữ liệu dùng chung (Nếu có):</label>
+                <textarea x-model="q.passage" rows="2" class="w-full p-2.5 rounded-xl border border-slate-200 text-xs font-mono"></textarea>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Nội dung câu hỏi (Công thức kẹp trong $...$):</label>
+                <textarea x-model="q.stem" rows="2" class="w-full p-2.5 rounded-xl border border-slate-300 text-sm"></textarea>
+              </div>
+
+              <div x-show="q.image_data" class="flex items-center gap-4 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <img :src="q.image_data" class="max-h-40 rounded-lg border bg-white p-1" />
+                <span class="text-xs text-emerald-700 font-medium">✓ Đã đính kèm ảnh WebP Base64 (lưu cùng dữ liệu đề thi trên Supabase)</span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <template x-for="optKey in ['A', 'B', 'C', 'D']" :key="optKey">
+                  <div class="flex items-center gap-2">
+                    <span class="font-bold text-xs w-5" x-text="optKey + ':'"></span>
+                    <input type="text" x-model="q.options[optKey]" class="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs" />
+                  </div>
+                </template>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Lời giải chi tiết:</label>
+                <textarea x-model="q.explanation" rows="2" class="w-full p-2.5 rounded-xl border border-slate-200 text-xs"></textarea>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- SUBTAB 4.2: QUẢN LÝ NGƯỜI DÙNG & XÓA DỮ LIỆU BẤT KỲ -->
+      <div x-show="adminSubTab === 'users'" class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Danh sách Tài khoản Người dùng</h2>
+          <p class="text-xs text-slate-500">Bạn có thể xóa trắng lịch sử làm bài/sổ tay lỗi sai của bất kỳ người dùng nào hoặc xóa hẳn tài khoản đó.</p>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="border-b border-slate-200 text-xs uppercase text-slate-500 bg-slate-50">
+                <th class="p-3">ID</th>
+                <th class="p-3">Tài khoản</th>
+                <th class="p-3">Họ tên</th>
+                <th class="p-3">Vai trò</th>
+                <th class="p-3">Số đề đã nộp</th>
+                <th class="p-3">Kết quả tốt nhất (theo tỷ lệ)</th>
+                <th class="p-3">Số câu trong Sổ tay</th>
+                <th class="p-3 text-right">Thao tác xóa dữ liệu</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-for="u in adminUsers" :key="u.id">
+                <tr class="border-b border-slate-100 hover:bg-slate-50">
+                  <td class="p-3 font-mono text-xs" x-text="u.id"></td>
+                  <td class="p-3 font-semibold" x-text="u.username"></td>
+                  <td class="p-3" x-text="u.full_name"></td>
+                  <td class="p-3">
+                    <span class="px-2 py-0.5 rounded-full text-xs font-semibold"
+                      :class="u.role === 'admin' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'"
+                      x-text="u.role"></span>
+                  </td>
+                  <td class="p-3" x-text="u.submission_count"></td>
+                  <td class="p-3 font-bold text-indigo-600" x-text="u.best_score + '/' + u.best_score_max"></td>
+                  <td class="p-3 text-rose-600 font-semibold" x-text="u.mistake_count"></td>
+                  <td class="p-3 text-right space-x-2">
+                    <button @click="resetUserData(u)"
+                      class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold">
+                      🧹 Xóa dữ liệu làm bài
+                    </button>
+                    <button x-show="u.id !== currentUser?.id" @click="deleteUserAccount(u)"
+                      class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold">
+                      🗑️ Xóa tài khoản
+                    </button>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- SUBTAB 4.3: CÀI ĐẶT MẬT KHẨU CỔNG WEB & HÀNG CHỜ API KEYS -->
+      <div x-show="adminSubTab === 'settings'" class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm max-w-2xl space-y-5">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Bảo mật Cổng Web & Cấu hình Hàng chờ AI</h2>
+          <p class="text-xs text-slate-500">Mọi thông số lưu tại đây được ghi trực tiếp vào Database Supabase, không bị mất khi Render ngủ dậy.</p>
+        </div>
+
+        <div class="space-y-4">
+          <div>
+            <label class="block text-xs font-bold uppercase text-indigo-700 mb-1">🔒 Mật khẩu Cổng vào Website (Gatekeeper Password)</label>
+            <input type="password" x-model="adminSettings.site_password" placeholder="Để trống nếu không đổi"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono" />
+            <p class="text-[11px] text-slate-500 mt-1" x-text="adminSettingsStatus.site_password_set ? 'Mật khẩu đã được thiết lập; hệ thống không hiển thị lại mật khẩu hiện tại.' : 'Chưa thiết lập mật khẩu cổng web.'"></p>
+          </div>
+
+          <hr class="border-slate-200" />
+
+          <div>
+            <label class="block text-xs font-bold uppercase text-slate-700 mb-1">1. Gemini API Key (Ưu tiên #1 cho Đọc PDF Vision & Cắt ảnh)</label>
+            <input type="password" x-model="adminSettings.gemini_api_key" placeholder="Để trống nếu giữ API Key hiện tại"
+              class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+            <p class="text-[11px] text-slate-500 mt-1" x-text="adminSettingsStatus.gemini_api_key_set ? 'Đã cấu hình API Key.' : 'Chưa cấu hình API Key.'"></p>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold uppercase text-slate-700 mb-1">2. Groq API Key (Gia sư AI)</label>
+            <input type="password" x-model="adminSettings.groq_api_key" placeholder="Để trống nếu giữ API Key hiện tại"
+              class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+            <p class="text-[11px] text-slate-500 mt-1" x-text="adminSettingsStatus.groq_api_key_set ? 'Đã cấu hình API Key.' : 'Chưa cấu hình API Key.'"></p>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold uppercase text-slate-700 mb-1">3. OpenRouter API Key (Hàng chờ dự phòng chống lỗi 503)</label>
+            <input type="password" x-model="adminSettings.openrouter_api_key" placeholder="Để trống nếu giữ API Key hiện tại"
+              class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+            <p class="text-[11px] text-slate-500 mt-1" x-text="adminSettingsStatus.openrouter_api_key_set ? 'Đã cấu hình API Key.' : 'Chưa cấu hình API Key.'"></p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-bold uppercase text-slate-700 mb-1">4. xKiro API Key</label>
+              <input type="password" x-model="adminSettings.xkiro_api_key" placeholder="Để trống nếu giữ API Key hiện tại"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-mono" />
+              <p class="text-[11px] text-slate-500 mt-1" x-text="adminSettingsStatus.xkiro_api_key_set ? 'Đã cấu hình API Key.' : 'Chưa cấu hình API Key.'"></p>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">xKiro Base URL</label>
+              <input type="text" x-model="adminSettings.xkiro_base_url"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">xKiro Model Name</label>
+              <input type="text" x-model="adminSettings.xkiro_model"
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono" />
+            </div>
+          </div>
+
+          <button @click="saveAdminSettings()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow">
+            Lưu Cấu Hình Hệ Thống
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- MODAL CẮT ẢNH TRỰC QUAN TỪ TRANG PDF (LƯỚI AN TOÀN CHO ADMIN)       -->
+    <!-- =================================================================== -->
+    <div x-show="cropModalOpen" x-cloak class="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+        <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+          <div class="flex items-center gap-3">
+            <span class="font-bold text-sm text-slate-900" x-text="'✂️ Cắt hình cho Câu ' + (cropTargetQuestion?.number || '')"></span>
+            <div class="flex items-center gap-1 text-xs">
+              <button @click="changeCropPage(-1)" class="px-2 py-1 rounded bg-white border">◀</button>
+              <span class="px-2 font-semibold" x-text="'Trang ' + cropPageNum + '/' + pdfTotalPages"></span>
+              <button @click="changeCropPage(1)" class="px-2 py-1 rounded bg-white border">▶</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-slate-500">Kéo chuột trên trang PDF để khoanh vùng hình cần cắt</span>
+            <button @click="cropModalOpen = false" class="px-3 py-1 rounded-lg bg-slate-200 text-xs font-bold">Đóng</button>
+          </div>
+        </div>
+        <div class="flex-1 overflow-auto p-4 bg-slate-800 flex justify-center">
+          <div class="relative inline-block select-none">
+            <canvas id="manual-crop-canvas"
+              @mousedown="startManualCrop($event)"
+              @mousemove="moveManualCrop($event)"
+              @mouseup="finishManualCrop($event)"
+              class="cursor-crosshair shadow-lg bg-white"></canvas>
+            <div x-show="cropRect.active"
+              :style="`left:${cropRect.x}px; top:${cropRect.y}px; width:${cropRect.w}px; height:${cropRect.h}px;`"
+              class="absolute border-2 border-indigo-600 bg-indigo-500/20 pointer-events-none"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- BONG BÓNG CHAT AI TRỢ GIÚP (FLOATING AI TUTOR)                      -->
+    <!-- =================================================================== -->
+    <div class="fixed bottom-5 right-5 z-40">
+      <!-- Nút mở bong bóng -->
+      <button x-show="!aiChatOpen" @click="aiChatOpen = true"
+        class="flex items-center gap-2 px-4 py-3 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-xl transition transform hover:scale-105">
+        <span>🤖 Gia sư AI V-ACT</span>
+      </button>
+
+      <!-- Khung cửa sổ Chat -->
+      <div x-show="aiChatOpen" x-cloak
+        class="w-[92vw] sm:w-[420px] h-[540px] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+        <div class="px-4 py-3 bg-gradient-to-r from-indigo-600 to-indigo-800 text-white flex items-center justify-between">
+          <div>
+            <div class="font-bold text-sm flex items-center gap-1.5">
+              <span>🤖 Trợ lý AI Giải Đề V-ACT</span>
+            </div>
+            <div class="text-[11px] text-indigo-200" x-text="aiActiveSection ? 'Đang nạp ngữ cảnh: ' + aiActiveLabel : 'Sẵn sàng hỗ trợ Toán, Khoa học, Anh, Việt'"></div>
+          </div>
+          <button @click="aiChatOpen = false" class="text-white/80 hover:text-white text-lg font-bold px-2">✕</button>
+        </div>
+
+        <!-- Danh sách tin nhắn -->
+        <div class="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50" id="ai-chat-messages">
+          <template x-for="(msg, i) in aiMessages" :key="i">
+            <div :class="msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'">
+              <div :class="msg.role === 'user' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-800 border border-slate-200'"
+                class="max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm shadow-sm space-y-1">
+                <div x-show="msg.provider" class="text-[10px] font-bold text-indigo-600 uppercase tracking-wider" x-text="msg.provider"></div>
+                <div class="prose-content leading-relaxed" x-html="renderRichText(msg.content)"></div>
+              </div>
+            </div>
+          </template>
+          <div x-show="aiLoading" class="flex justify-start">
+            <div class="bg-white border border-slate-200 rounded-2xl px-4 py-2.5 text-xs text-slate-500 animate-pulse">
+              Đang suy luận qua hàng chờ AI...
+            </div>
+          </div>
+        </div>
+
+        <!-- Ô nhập câu hỏi -->
+        <form @submit.prevent="sendAiMessage()" class="p-3 bg-white border-t border-slate-200 flex gap-2">
+          <input type="text" x-model="aiInput" placeholder="Hỏi cách giải nhanh, bản chất công thức..."
+            class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+          <button type="submit" :disabled="aiLoading"
+            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white text-xs font-bold">
+            Gửi
+          </button>
+        </form>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- MODAL ĐỔI MẬT KHẨU TÀI KHOẢN -->
+  <div x-show="accountModalOpen" x-cloak class="fixed inset-0 z-[60] bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-bold text-slate-900">Đổi mật khẩu tài khoản</h2>
+        <button @click="accountModalOpen = false" class="text-slate-400 hover:text-slate-700 text-xl">×</button>
+      </div>
+      <form @submit.prevent="changeAccountPassword()" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Mật khẩu hiện tại</label>
+          <input type="password" x-model="passwordForm.current_password" required autocomplete="current-password"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Mật khẩu mới (tối thiểu 10 ký tự)</label>
+          <input type="password" x-model="passwordForm.new_password" required minlength="10" autocomplete="new-password"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Nhập lại mật khẩu mới</label>
+          <input type="password" x-model="passwordForm.confirm_password" required minlength="10" autocomplete="new-password"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+        </div>
+        <p x-show="passwordError" x-text="passwordError" class="text-sm text-rose-600"></p>
+        <p x-show="passwordMessage" x-text="passwordMessage" class="text-sm text-emerald-700"></p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="accountModalOpen = false" class="px-4 py-2 rounded-xl border border-slate-300 text-sm">Hủy</button>
+          <button type="submit" :disabled="passwordChanging" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold disabled:opacity-50"
+            x-text="passwordChanging ? 'Đang lưu...' : 'Cập nhật mật khẩu'"></button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- LOGIC ỨNG DỤNG (ALPINE.JS + PDF.JS AUTO-CROP + KATEX)                 -->
+  <!-- ===================================================================== -->
+  <script>
+    function vactApp() {
+      return {
+        gateUnlocked: false,
+        gatePasswordInput: '',
+        gatePassword: '',
+        gateError: '',
+
+        authMode: 'login',
+        authForm: { username: '', password: '', full_name: '' },
+        authError: '',
+        token: '',
+        currentUser: null,
+
+        activeTab: 'library',
+        adminSubTab: 'importer',
+
+        exams: [],
+        currentExam: null,
+        examMode: 'countdown',
+        sectionFilter: 'ALL',
+        userAnswers: {},
+        bookmarkedQuestions: [],
+        timerSeconds: 0,
+        timerInterval: null,
+        examSubmitted: false,
+        isSubmitting: false,
+        autoSubmitFailed: false,
+        submissionResult: null,
+
+        mistakes: [],
+        submissions: [],
+        mistakeSectionFilter: 'ALL',
+        mistakeStatusFilter: 'unmastered',
+        mistakeRetryMode: false,
+        mistakeRetryAnswers: {},
+
+        // AI Chat Bubble
+        aiChatOpen: false,
+        aiActiveSection: 'Toán học',
+        aiActiveLabel: '',
+        aiQuestionContext: '',
+        aiInput: '',
+        aiLoading: false,
+        aiMessages: [
+          { role: 'assistant', content: 'Chào bạn! Khi đang làm bài hoặc xem Sổ tay lỗi sai, hãy bấm nút **🤖 Hỏi AI câu này** ở bất kỳ câu nào — mình sẽ tự động đọc đề và lời giải gốc của câu đó để giải thích chi tiết cho bạn!' }
+        ],
+
+        // Admin Importer & PDF.js
+        editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, questions: [] },
+        pdfDoc: null,
+        pdfTotalPages: 0,
+        pdfStartPage: 1,
+        pdfEndPage: 1,
+        isParsingPdf: false,
+        parseStatusText: '',
+
+        // Manual Crop Modal
+        cropModalOpen: false,
+        cropTargetQuestion: null,
+        cropPageNum: 1,
+        cropRect: { active: false, startX: 0, startY: 0, x: 0, y: 0, w: 0, h: 0 },
+
+        // Admin Users & Settings
+        adminUsers: [],
+        adminSettings: {
+          site_password: '',
+          gemini_api_key: '',
+          groq_api_key: '',
+          openrouter_api_key: '',
+          xkiro_api_key: '',
+          xkiro_base_url: '',
+          xkiro_model: ''
+        },
+        adminSettingsStatus: {
+          site_password_set: false,
+          gemini_api_key_set: false,
+          groq_api_key_set: false,
+          openrouter_api_key_set: false,
+          xkiro_api_key_set: false
+        },
+
+        // Account password modal
+        accountModalOpen: false,
+        passwordForm: { current_password: '', new_password: '', confirm_password: '' },
+        passwordChanging: false,
+        passwordMessage: '',
+        passwordError: '',
+
+        async initApp() {
+          const savedGate = localStorage.getItem('vact_gate_pwd');
+          if (savedGate) {
+            this.gatePasswordInput = savedGate;
+            await this.unlockGate(true);
+          }
+          const savedToken = localStorage.getItem('vact_token');
+          const savedUser = localStorage.getItem('vact_user');
+          if (savedToken && savedUser && this.gateUnlocked) {
+            try {
+              this.token = savedToken;
+              this.currentUser = JSON.parse(savedUser);
+              await this.loadLibrary();
+              await this.loadMistakes();
+            } catch (e) {
+              this.logout();
+            }
+          }
+        },
+
+        headers() {
+          const h = {
+            'Content-Type': 'application/json',
+            'X-Gate-Password': this.gatePassword
+          };
+          if (this.token) h['Authorization'] = 'Bearer ' + this.token;
+          return h;
+        },
+
+        async unlockGate(silent = false) {
+          this.gateError = '';
+          try {
+            const resp = await fetch('/api/gate/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ password: this.gatePasswordInput })
+            });
+            if (!resp.ok) {
+              const err = await resp.json();
+              if (silent) localStorage.removeItem('vact_gate_pwd');
+              if (!silent) this.gateError = err.detail || 'Sai mật khẩu Website';
+              return;
+            }
+            this.gatePassword = this.gatePasswordInput;
+            this.gateUnlocked = true;
+            localStorage.setItem('vact_gate_pwd', this.gatePassword);
+          } catch (e) {
+            if (!silent) this.gateError = 'Lỗi kết nối tới máy chủ.';
+          }
+        },
+
+        lockGate() {
+          localStorage.removeItem('vact_gate_pwd');
+          this.gateUnlocked = false;
+          this.gatePassword = '';
+          this.gatePasswordInput = '';
+        },
+
+        async submitAuth() {
+          this.authError = '';
+          const url = this.authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
+          try {
+            const resp = await fetch(url, {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify(this.authForm)
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+              this.authError = data.detail || 'Đăng nhập thất bại';
+              return;
+            }
+            this.token = data.token;
+            this.currentUser = data.user;
+            localStorage.setItem('vact_token', this.token);
+            localStorage.setItem('vact_user', JSON.stringify(this.currentUser));
+            await this.loadLibrary();
+            await this.loadMistakes();
+          } catch (e) {
+            this.authError = 'Không thể kết nối máy chủ.';
+          }
+        },
+
+        logout() {
+          if (this.timerInterval) clearInterval(this.timerInterval);
+          this.timerInterval = null;
+          localStorage.removeItem('vact_token');
+          localStorage.removeItem('vact_user');
+          this.token = '';
+          this.currentUser = null;
+          this.currentExam = null;
+          this.activeTab = 'library';
+        },
+
+        async switchTab(tab) {
+          this.activeTab = tab;
+          if (tab === 'library') await this.loadLibrary();
+          if (tab === 'mistakes') await this.loadMistakes();
+          if (tab === 'history') await this.loadSubmissions();
+          this.$nextTick(() => this.renderAllMath());
+        },
+
+        async loadSubmissions() {
+          const resp = await fetch('/api/submissions', { headers: this.headers() });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          this.submissions = data.submissions || [];
+        },
+
+        async loadLibrary() {
+          const resp = await fetch('/api/exams', { headers: this.headers() });
+          if (resp.status === 401) return this.logout();
+          if (resp.status === 403) return this.lockGate();
+          const data = await resp.json();
+          this.exams = data.exams || [];
+        },
+
+        async startExam(examId, mode) {
+          const resp = await fetch(`/api/exams/${examId}`, { headers: this.headers() });
+          if (!resp.ok) return alert('Không thể tải đề thi.');
+          this.currentExam = await resp.json();
+          this.examMode = mode;
+          this.sectionFilter = 'ALL';
+          this.examSubmitted = false;
+          this.isSubmitting = false;
+          this.autoSubmitFailed = false;
+          this.submissionResult = null;
+
+          // Khôi phục bài đang làm dở nếu có trong localStorage
+          const draftKey = `vact_draft_${this.currentUser.id}_${examId}`;
+          const savedDraft = localStorage.getItem(draftKey);
+          let restoredTimer = null;
+          if (savedDraft) {
+            try {
+              const parsed = JSON.parse(savedDraft);
+              this.userAnswers = parsed.answers || {};
+              this.bookmarkedQuestions = parsed.bookmarks || [];
+              if (parsed.mode === mode && Number.isFinite(parsed.timerSeconds) && parsed.savedAt) {
+                const elapsedWhileAway = Math.max(0, Math.floor((Date.now() - parsed.savedAt) / 1000));
+                restoredTimer = mode === 'countdown'
+                  ? Math.max(0, parsed.timerSeconds - elapsedWhileAway)
+                  : parsed.timerSeconds + elapsedWhileAway;
+              }
+            } catch (e) {
+              localStorage.removeItem(draftKey);
+              this.userAnswers = {};
+              this.bookmarkedQuestions = [];
+            }
+          } else {
+            this.userAnswers = {};
+            this.bookmarkedQuestions = [];
+          }
+
+          this.timerSeconds = restoredTimer !== null
+            ? restoredTimer
+            : (mode === 'countdown' ? (this.currentExam.duration_minutes * 60) : 0);
+          this.startTimerLoop();
+          this.saveExamDraft();
+
+          this.activeTab = 'exam_room';
+          this.$nextTick(() => this.renderAllMath());
+        },
+
+        startTimerLoop() {
+          if (this.timerInterval) clearInterval(this.timerInterval);
+          this.timerInterval = setInterval(() => {
+            if (this.examSubmitted || this.isSubmitting) return;
+            if (this.examMode === 'countdown') {
+              if (this.timerSeconds > 0) {
+                this.timerSeconds--;
+              } else if (!this.autoSubmitFailed) {
+                this.submitExam(true);
+                return;
+              }
+            } else {
+              this.timerSeconds++;
+            }
+            if (this.timerSeconds % 5 === 0) this.saveExamDraft();
+          }, 1000);
+        },
+
+        filteredExamQuestions() {
+          if (!this.currentExam || !this.currentExam.questions) return [];
+          return this.currentExam.questions.filter(q => {
+            if (this.sectionFilter === 'ALL') return true;
+            if (this.sectionFilter === 'LANG') return q.section === 'Tiếng Việt' || q.section === 'Tiếng Anh';
+            if (this.sectionFilter === 'MATH') return q.section === 'Toán học';
+            if (this.sectionFilter === 'SCI') return q.section === 'Tư duy khoa học';
+            return true;
+          });
+        },
+
+        shouldShowPassage(q, idxInFiltered) {
+          if (!q.passage) return false;
+          const list = this.filteredExamQuestions();
+          if (idxInFiltered === 0) return true;
+          return list[idxInFiltered - 1].passage !== q.passage;
+        },
+
+        selectAnswer(qNum, optKey) {
+          if (this.examSubmitted) return;
+          this.userAnswers[qNum] = optKey;
+          this.saveExamDraft();
+        },
+
+        toggleBookmark(qNum) {
+          const i = this.bookmarkedQuestions.indexOf(qNum);
+          if (i >= 0) this.bookmarkedQuestions.splice(i, 1);
+          else this.bookmarkedQuestions.push(qNum);
+          this.saveExamDraft();
+        },
+
+        saveExamDraft() {
+          if (!this.currentExam || !this.currentUser) return;
+          const draftKey = `vact_draft_${this.currentUser.id}_${this.currentExam.id}`;
+          localStorage.setItem(draftKey, JSON.stringify({
+            answers: this.userAnswers,
+            bookmarks: this.bookmarkedQuestions,
+            mode: this.examMode,
+            timerSeconds: this.timerSeconds,
+            savedAt: Date.now()
+          }));
+        },
+
+        async submitExam(auto = false) {
+          if (this.isSubmitting || this.examSubmitted) return;
+          if (!auto && !confirm('Bạn có chắc chắn muốn nộp bài và chấm điểm ngay?')) return;
+          if (this.timerInterval) clearInterval(this.timerInterval);
+          this.isSubmitting = true;
+          this.autoSubmitFailed = false;
+
+          const totalDurationSec = this.currentExam.duration_minutes * 60;
+          const spent = this.examMode === 'countdown' ? (totalDurationSec - this.timerSeconds) : this.timerSeconds;
+          try {
+            const resp = await fetch(`/api/exams/${this.currentExam.id}/submit`, {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({
+                mode: this.examMode,
+                time_spent_seconds: Math.max(spent, 0),
+                answers: this.userAnswers,
+                bookmarked_numbers: this.bookmarkedQuestions
+              })
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || 'Không thể nộp bài.');
+            this.submissionResult = data;
+            const resultByNumber = new Map((data.question_results || []).map(item => [item.number, item]));
+            for (const question of this.currentExam.questions) {
+              const result = resultByNumber.get(question.number);
+              if (result) {
+                question.correct_answer = result.correct_answer;
+                question.explanation = result.explanation;
+              }
+            }
+            this.examSubmitted = true;
+            const draftKey = `vact_draft_${this.currentUser.id}_${this.currentExam.id}`;
+            localStorage.removeItem(draftKey);
+            await Promise.all([this.loadMistakes(), this.loadSubmissions(), this.loadLibrary()]);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            this.$nextTick(() => this.renderAllMath());
+          } catch (e) {
+            this.autoSubmitFailed = auto;
+            alert('Lỗi khi nộp bài: ' + e.message + '\nBài làm vẫn được giữ trong bản nháp. Bạn có thể thử nộp lại.');
+            this.startTimerLoop();
+          } finally {
+            this.isSubmitting = false;
+          }
+        },
+
+        exitExamRoom() {
+          if (!this.examSubmitted && !confirm('Bài làm của bạn đã được lưu nháp tự động. Bạn muốn rời phòng thi?')) return;
+          if (this.timerInterval) clearInterval(this.timerInterval);
+          this.switchTab('library');
+        },
+
+        scrollToQuestion(qNum) {
+          this.sectionFilter = 'ALL';
+          this.$nextTick(() => {
+            const el = document.getElementById('q-card-' + qNum);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          });
+        },
+
+        getOptionStyle(q, optKey) {
+          const chosen = this.userAnswers[q.number];
+          if (!this.examSubmitted) {
+            return chosen === optKey
+              ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600'
+              : 'border-slate-200 hover:bg-slate-50';
+          }
+          if (optKey === q.correct_answer) {
+            return 'border-emerald-500 bg-emerald-50 ring-1 ring-emerald-500';
+          }
+          if (chosen === optKey && chosen !== q.correct_answer) {
+            return 'border-rose-400 bg-rose-50';
+          }
+          return 'border-slate-200 opacity-75';
+        },
+
+        getOptionBadgeStyle(q, optKey) {
+          const chosen = this.userAnswers[q.number];
+          if (!this.examSubmitted) {
+            return chosen === optKey ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700';
+          }
+          if (optKey === q.correct_answer) return 'bg-emerald-600 text-white';
+          if (chosen === optKey && chosen !== q.correct_answer) return 'bg-rose-600 text-white';
+          return 'bg-slate-100 text-slate-600';
+        },
+
+        getPaletteButtonStyle(q) {
+          const chosen = this.userAnswers[q.number];
+          if (!this.examSubmitted) {
+            return chosen
+              ? 'bg-indigo-600 text-white border-indigo-600'
+              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100';
+          }
+          return chosen === q.correct_answer
+            ? 'bg-emerald-600 text-white border-emerald-600'
+            : 'bg-rose-600 text-white border-rose-600';
+        },
+
+        // ===================================================================
+        // SỔ TAY LỖI SAI
+        // ===================================================================
+        async loadMistakes() {
+          const resp = await fetch('/api/mistakes', { headers: this.headers() });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          this.mistakes = data.mistakes || [];
+          this.$nextTick(() => this.renderAllMath());
+        },
+
+        filteredMistakes() {
+          return this.mistakes.filter(m => {
+            if (this.mistakeSectionFilter !== 'ALL' && m.section !== this.mistakeSectionFilter) return false;
+            if (this.mistakeStatusFilter === 'unmastered' && m.is_mastered) return false;
+            if (this.mistakeStatusFilter === 'mastered' && !m.is_mastered) return false;
+            return true;
+          });
+        },
+
+        getMistakeOptionStyle(m, optKey) {
+          if (this.mistakeRetryMode) {
+            const retryAns = this.mistakeRetryAnswers[m.id];
+            if (!retryAns) return 'border-slate-200 hover:bg-indigo-50/40';
+            if (optKey === m.correct_answer) return 'border-emerald-500 bg-emerald-50 font-semibold';
+            if (retryAns === optKey && retryAns !== m.correct_answer) return 'border-rose-500 bg-rose-50';
+            return 'border-slate-200 opacity-60';
+          }
+          if (optKey === m.correct_answer) return 'border-emerald-500 bg-emerald-50 font-semibold';
+          if (optKey === m.user_answer && m.user_answer !== m.correct_answer) return 'border-rose-400 bg-rose-50';
+          return 'border-slate-200';
+        },
+
+        async toggleMistakeMastered(m) {
+          m.is_mastered = !m.is_mastered;
+          await fetch(`/api/mistakes/${m.id}`, {
+            method: 'PATCH',
+            headers: this.headers(),
+            body: JSON.stringify({ is_mastered: m.is_mastered })
+          });
+        },
+
+        async saveMistakeNote(m) {
+          await fetch(`/api/mistakes/${m.id}`, {
+            method: 'PATCH',
+            headers: this.headers(),
+            body: JSON.stringify({ user_note: m.user_note })
+          });
+          alert('Đã lưu ghi chú vào sổ tay!');
+        },
+
+        async removeMistake(id) {
+          await fetch(`/api/mistakes/${id}`, { method: 'DELETE', headers: this.headers() });
+          this.mistakes = this.mistakes.filter(x => x.id !== id);
+        },
+
+        // ===================================================================
+        // BONG BÓNG CHAT AI TRỢ GIÚP
+        // ===================================================================
+        openAiForQuestion(q) {
+          this.aiChatOpen = true;
+          this.aiActiveSection = q.section || 'Toán học';
+          this.aiActiveLabel = `Câu ${q.number} (${this.aiActiveSection})`;
+          this.aiQuestionContext = [
+            q.passage ? `Đoạn thông tin: ${q.passage}` : '',
+            `Câu ${q.number}: ${q.stem}`,
+            `A. ${q.options?.A || ''} | B. ${q.options?.B || ''} | C. ${q.options?.C || ''} | D. ${q.options?.D || ''}`,
+            `Đáp án đúng: ${q.correct_answer}`,
+            q.explanation ? `Lời giải gốc trong đề: ${q.explanation}` : ''
+          ].filter(Boolean).join('\n');
+
+          this.aiMessages.push({
+            role: 'assistant',
+            content: `Mình đã nạp đề và lời giải gốc của **Câu ${q.number} (${this.aiActiveSection})**. Bạn muốn mình giải thích chi tiết bước nào hay giải nhanh câu này?`
+          });
+          this.$nextTick(() => this.renderAllMath());
+        },
+
+        async sendAiMessage() {
+          const text = this.aiInput.trim();
+          if (!text || this.aiLoading) return;
+          this.aiMessages.push({ role: 'user', content: text });
+          this.aiInput = '';
+          this.aiLoading = true;
+
+          try {
+            const resp = await fetch('/api/ai/chat', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({
+                section: this.aiActiveSection,
+                question_context: this.aiQuestionContext,
+                user_message: text
+              })
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+              this.aiMessages.push({ role: 'assistant', content: '⚠️ ' + (data.detail || 'Lỗi gọi AI') });
+            } else {
+              this.aiMessages.push({
+                role: 'assistant',
+                provider: data.provider,
+                content: data.reply
+              });
+            }
+          } catch (e) {
+            this.aiMessages.push({ role: 'assistant', content: '⚠️ Lỗi kết nối tới máy chủ.' });
+          } finally {
+            this.aiLoading = false;
+            this.$nextTick(() => {
+              this.renderAllMath();
+              const box = document.getElementById('ai-chat-messages');
+              if (box) box.scrollTop = box.scrollHeight;
+            });
+          }
+        },
+
+        // ===================================================================
+        // TRÌNH NHẬP ĐỀ TỪ PDF BẰNG AI + TỰ ĐỘNG CẮT ẢNH BOUNDING BOX
+        // ===================================================================
+        openNewExamImporter() {
+          this.editorExam = {
+            id: null,
+            title: '',
+            description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM (120 câu - 150 phút)',
+            duration_minutes: 150,
+            questions: []
+          };
+          this.activeTab = 'admin';
+          this.adminSubTab = 'importer';
+        },
+
+        async editExistingExam(examId) {
+          const resp = await fetch(`/api/admin/exams/${examId}`, { headers: this.headers() });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          this.editorExam = {
+            id: data.id,
+            title: data.title,
+            description: data.description,
+            duration_minutes: data.duration_minutes,
+            questions: data.questions || []
+          };
+          this.activeTab = 'admin';
+          this.adminSubTab = 'importer';
+        },
+
+        async deleteExam(examId) {
+          if (!confirm('Xóa vĩnh viễn đề thi này cùng lịch sử làm bài của đề?')) return;
+          await fetch(`/api/admin/exams/${examId}`, { method: 'DELETE', headers: this.headers() });
+          await this.loadLibrary();
+        },
+
+        async handlePdfUpload(event) {
+          const file = event.target.files[0];
+          if (!file) return;
+          if (file.size > 50 * 1024 * 1024) return alert('File PDF vượt quá 50 MB. Hãy nén hoặc chia nhỏ file trước khi tải.');
+          if (!this.editorExam.title) {
+            this.editorExam.title = file.name.replace(/\.pdf$/i, '');
+          }
+          try {
+            const pdfjs = window.pdfjsLib || (window.pdfjsReady ? await window.pdfjsReady : null);
+            if (!pdfjs) throw new Error('Không tải được PDF.js. Kiểm tra kết nối CDN rồi tải lại trang.');
+            const arrayBuffer = await file.arrayBuffer();
+            this.pdfDoc = await pdfjs.getDocument({ data: arrayBuffer }).promise;
+            this.pdfTotalPages = this.pdfDoc.numPages;
+            this.pdfStartPage = 1;
+            this.pdfEndPage = this.pdfTotalPages;
+            if (this.pdfTotalPages > 300) alert('PDF có hơn 300 trang. Nên chọn từng khoảng trang nhỏ để tránh quá tải trình duyệt.');
+          } catch (e) {
+            this.pdfDoc = null;
+            this.pdfTotalPages = 0;
+            alert('Không thể đọc PDF: ' + e.message);
+          }
+        },
+
+        async renderPdfPageToCanvas(pageNum, scale = 1.6) {
+          const page = await this.pdfDoc.getPage(pageNum);
+          const viewport = page.getViewport({ scale });
+          const canvas = document.createElement('canvas');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          const ctx = canvas.getContext('2d');
+          await page.render({ canvasContext: ctx, viewport }).promise;
+
+          const textContent = await page.getTextContent();
+          const pageText = textContent.items.map(it => it.str).join(' ');
+          return { canvas, pageText };
+        },
+
+        cropCanvasBoundingBoxToWebp(sourceCanvas, box) {
+          if (!box || box.length !== 4) return null;
+          let [ymin, xmin, ymax, xmax] = box.map(Number);
+          if (![ymin, xmin, ymax, xmax].every(Number.isFinite)) return null;
+          ymin = Math.max(0, Math.min(1000, ymin));
+          xmin = Math.max(0, Math.min(1000, xmin));
+          ymax = Math.max(0, Math.min(1000, ymax));
+          xmax = Math.max(0, Math.min(1000, xmax));
+          if (ymax <= ymin || xmax <= xmin) return null;
+          // Chuẩn hóa tọa độ 0..1000 của Gemini Vision
+          const pad = 12;
+          ymin = Math.max(0, ymin - pad);
+          xmin = Math.max(0, xmin - pad);
+          ymax = Math.min(1000, ymax + pad);
+          xmax = Math.min(1000, xmax + pad);
+
+          const sx = Math.floor((xmin / 1000) * sourceCanvas.width);
+          const sy = Math.floor((ymin / 1000) * sourceCanvas.height);
+          const sw = Math.floor(((xmax - xmin) / 1000) * sourceCanvas.width);
+          const sh = Math.floor(((ymax - ymin) / 1000) * sourceCanvas.height);
+          if (sw < 20 || sh < 20) return null;
+
+          const out = document.createElement('canvas');
+          out.width = sw;
+          out.height = sh;
+          out.getContext('2d').drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+          return out.toDataURL('image/webp', 0.82);
+        },
+
+        async runAiPdfExtraction() {
+          if (!this.pdfDoc) return alert('Vui lòng chọn file PDF trước.');
+          this.isParsingPdf = true;
+          const start = Math.max(1, Math.min(this.pdfTotalPages, Number(this.pdfStartPage) || 1));
+          const end = Math.max(start, Math.min(this.pdfTotalPages, Number(this.pdfEndPage) || start));
+          const chunkSize = 2; // Quét 2 trang/lần để tránh Timeout trên Render Free và đạt độ chính xác cao nhất
+
+          try {
+            for (let p = start; p <= end; p += chunkSize) {
+              const pEnd = Math.min(end, p + chunkSize - 1);
+              const pageNums = [];
+              const canvases = [];
+              const imagesB64 = [];
+              let combinedText = '';
+
+              for (let cur = p; cur <= pEnd; cur++) {
+                pageNums.push(cur);
+                this.parseStatusText = `Đang đọc & dựng ảnh trang ${cur}/${end}...`;
+                const { canvas, pageText } = await this.renderPdfPageToCanvas(cur, 1.5);
+                canvases.push(canvas);
+                imagesB64.push(canvas.toDataURL('image/jpeg', 0.78));
+                combinedText += `\n--- TRANG ${cur} ---\n` + pageText;
+              }
+
+              this.parseStatusText = `Đang gọi AI Vision phân tích câu hỏi & cắt hình trang ${pageNums.join(', ')}...`;
+              const resp = await fetch('/api/admin/parse-pdf-chunk', {
+                method: 'POST',
+                headers: this.headers(),
+                body: JSON.stringify({
+                  raw_text: combinedText,
+                  page_images_b64: imagesB64,
+                  page_numbers: pageNums
+                })
+              });
+
+              const responseText = await resp.text();
+              let data;
+              try { data = JSON.parse(responseText); }
+              catch (_) { throw new Error('Máy chủ trả về dữ liệu không hợp lệ: ' + responseText.slice(0, 180)); }
+              if (!resp.ok) {
+                throw new Error(`Lỗi ở trang ${pageNums.join('-')}: ${data.detail || resp.statusText}`);
+              }
+
+              const newQuestions = data.questions || [];
+              for (const q of newQuestions) {
+                let croppedWebp = null;
+                if (q.has_figure && Array.isArray(q.figure_box) && q.figure_box.length === 4) {
+                  const pageIdx = Math.min(Math.max(0, q.figure_page_index || 0), canvases.length - 1);
+                  croppedWebp = this.cropCanvasBoundingBoxToWebp(canvases[pageIdx], q.figure_box);
+                }
+
+                const normalizedQ = {
+                  number: Number(q.number ?? 0),
+                  section: String(q.section || '').trim(),
+                  passage: String(q.passage ?? ''),
+                  stem: String(q.stem ?? ''),
+                  options: {
+                    A: String(q.options?.A ?? ''),
+                    B: String(q.options?.B ?? ''),
+                    C: String(q.options?.C ?? ''),
+                    D: String(q.options?.D ?? '')
+                  },
+                  correct_answer: String(q.correct_answer || '').trim().toUpperCase(),
+                  explanation: q.explanation || '',
+                  image_data: croppedWebp
+                };
+
+                const existingIdx = this.editorExam.questions.findIndex(x => x.number === normalizedQ.number);
+                if (existingIdx >= 0) {
+                  this.editorExam.questions[existingIdx] = normalizedQ;
+                } else {
+                  this.editorExam.questions.push(normalizedQ);
+                }
+              }
+
+              this.editorExam.questions.sort((a, b) => a.number - b.number);
+              const needsReview = this.editorExam.questions.filter(q => {
+                const n = Number(q.number);
+                const expectedSection = n >= 1 && n <= 30 ? 'Tiếng Việt' : (n <= 60 && n >= 31 ? 'Tiếng Anh' : (n <= 90 && n >= 61 ? 'Toán học' : (n <= 120 && n >= 91 ? 'Tư duy khoa học' : '')));
+                const optionsMissing = ['A', 'B', 'C', 'D'].some(k => !String(q.options?.[k] ?? '').trim());
+                return !Number.isInteger(n) || !expectedSection || q.section !== expectedSection || !['A', 'B', 'C', 'D'].includes(q.correct_answer) || !String(q.stem || '').trim() || optionsMissing;
+              }).length;
+              this.parseStatusText = `Đã bóc xong trang ${pageNums.join(', ')} qua [${data.provider}] — Tổng: ${this.editorExam.questions.length} câu. ${needsReview ? `CẦN KIỂM TRA ${needsReview} câu thiếu số câu/phân môn/đáp án; hệ thống không tự đoán đáp án.` : 'Hãy rà lại nội dung, đáp án và hình trước khi lưu.'}`;
+            }
+          } catch (err) {
+            alert('Có lỗi xảy ra khi quét PDF: ' + err.message);
+          } finally {
+            this.isParsingPdf = false;
+            this.$nextTick(() => this.renderAllMath());
+          }
+        },
+
+        // Công cụ cắt ảnh trực quan (Lưới an toàn 2 giây)
+        async openManualCropper(q) {
+          this.cropTargetQuestion = q;
+          this.cropModalOpen = true;
+          this.cropPageNum = this.pdfStartPage || 1;
+          await this.$nextTick();
+          await this.renderManualCropPage();
+        },
+
+        async changeCropPage(delta) {
+          const next = this.cropPageNum + delta;
+          if (next < 1 || next > this.pdfTotalPages) return;
+          this.cropPageNum = next;
+          await this.renderManualCropPage();
+        },
+
+        async renderManualCropPage() {
+          if (!this.pdfDoc) return;
+          const page = await this.pdfDoc.getPage(this.cropPageNum);
+          const viewport = page.getViewport({ scale: 1.5 });
+          const canvas = document.getElementById('manual-crop-canvas');
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+        },
+
+        startManualCrop(e) {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+          const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+          this.cropRect = { active: true, startX: x, startY: y, x, y, w: 0, h: 0 };
+        },
+
+        moveManualCrop(e) {
+          if (!this.cropRect.active) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const curX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+          const curY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+          this.cropRect.x = Math.min(this.cropRect.startX, curX);
+          this.cropRect.y = Math.min(this.cropRect.startY, curY);
+          this.cropRect.w = Math.abs(curX - this.cropRect.startX);
+          this.cropRect.h = Math.abs(curY - this.cropRect.startY);
+        },
+
+        finishManualCrop(e) {
+          if (!this.cropRect.active) return;
+          this.cropRect.active = false;
+          if (this.cropRect.w < 15 || this.cropRect.h < 15) return;
+
+          const sourceCanvas = document.getElementById('manual-crop-canvas');
+          const rect = sourceCanvas.getBoundingClientRect();
+          const scaleX = sourceCanvas.width / rect.width;
+          const scaleY = sourceCanvas.height / rect.height;
+          const sx = Math.max(0, Math.floor(this.cropRect.x * scaleX));
+          const sy = Math.max(0, Math.floor(this.cropRect.y * scaleY));
+          const sw = Math.min(sourceCanvas.width - sx, Math.ceil(this.cropRect.w * scaleX));
+          const sh = Math.min(sourceCanvas.height - sy, Math.ceil(this.cropRect.h * scaleY));
+          if (sw <= 0 || sh <= 0) return;
+          const out = document.createElement('canvas');
+          out.width = sw;
+          out.height = sh;
+          out.getContext('2d').drawImage(
+            sourceCanvas,
+            sx, sy, sw, sh,
+            0, 0, sw, sh
+          );
+          if (this.cropTargetQuestion) {
+            this.cropTargetQuestion.image_data = out.toDataURL('image/webp', 0.85);
+          }
+          this.cropModalOpen = false;
+        },
+
+        addBlankQuestion() {
+          const usedNumbers = new Set(this.editorExam.questions.map(q => Number(q.number)).filter(n => Number.isInteger(n)));
+          const nextNum = Array.from({ length: 120 }, (_, i) => i + 1).find(n => !usedNumbers.has(n));
+          if (!nextNum) return alert('Đề đã đủ 120 số câu.');
+          this.editorExam.questions.push({
+            number: nextNum,
+            section: nextNum <= 30 ? 'Tiếng Việt' : (nextNum <= 60 ? 'Tiếng Anh' : (nextNum <= 90 ? 'Toán học' : 'Tư duy khoa học')),
+            passage: '',
+            stem: '',
+            options: { A: '', B: '', C: '', D: '' },
+            correct_answer: '',
+            explanation: '',
+            image_data: null
+          });
+        },
+
+        async saveEditorExam() {
+          if (!this.editorExam.title.trim()) return alert('Vui lòng nhập tên đề thi.');
+          if (this.editorExam.questions.length === 0) return alert('Đề thi cần có ít nhất 1 câu hỏi.');
+          if (this.editorExam.questions.length > 120) return alert('Một đề thi không được vượt quá 120 câu.');
+          const resp = await fetch('/api/admin/exams', {
+            method: 'POST',
+            headers: this.headers(),
+            body: JSON.stringify(this.editorExam)
+          });
+          if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            return alert(err.detail || 'Lỗi khi lưu đề thi.');
+          }
+          alert('Đã lưu đề thi vào Thư viện thành công!');
+          await this.loadLibrary();
+          this.switchTab('library');
+        },
+
+        // ===================================================================
+        // QUẢN TRỊ NGƯỜI DÙNG & CÀI ĐẶT HỆ THỐNG
+        // ===================================================================
+        async loadAdminUsers() {
+          const resp = await fetch('/api/admin/users', { headers: this.headers() });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          this.adminUsers = data.users || [];
+        },
+
+        async resetUserData(u) {
+          if (!confirm(`Xóa toàn bộ lịch sử làm bài và Sổ tay lỗi sai của [${u.username}]?`)) return;
+          const resp = await fetch(`/api/admin/users/${u.id}/data`, { method: 'DELETE', headers: this.headers() });
+          if (resp.ok) {
+            alert('Đã xóa sạch dữ liệu làm bài của người dùng.');
+            await this.loadAdminUsers();
+          }
+        },
+
+        async deleteUserAccount(u) {
+          if (!confirm(`XÓA VĨNH VIỄN tài khoản [${u.username}] và mọi dữ liệu liên quan?`)) return;
+          const resp = await fetch(`/api/admin/users/${u.id}`, { method: 'DELETE', headers: this.headers() });
+          if (resp.ok) {
+            await this.loadAdminUsers();
+          } else {
+            const err = await resp.json();
+            alert(err.detail || 'Không thể xóa tài khoản.');
+          }
+        },
+
+        async loadAdminSettings() {
+          const resp = await fetch('/api/admin/settings', { headers: this.headers() });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          this.adminSettingsStatus = {
+            site_password_set: !!data.site_password_set,
+            gemini_api_key_set: !!data.gemini_api_key_set,
+            groq_api_key_set: !!data.groq_api_key_set,
+            openrouter_api_key_set: !!data.openrouter_api_key_set,
+            xkiro_api_key_set: !!data.xkiro_api_key_set
+          };
+          this.adminSettings = {
+            site_password: '',
+            gemini_api_key: '',
+            groq_api_key: '',
+            openrouter_api_key: '',
+            xkiro_api_key: '',
+            xkiro_base_url: data.xkiro_base_url || 'https://api.xkiro.com/v1',
+            xkiro_model: data.xkiro_model || ''
+          };
+        },
+
+        async saveAdminSettings() {
+          const newGate = this.adminSettings.site_password.trim();
+          const payload = { ...this.adminSettings };
+          const resp = await fetch('/api/admin/settings', {
+            method: 'POST',
+            headers: this.headers(),
+            body: JSON.stringify(payload)
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) return alert(data.detail || 'Không thể lưu cấu hình.');
+          if (newGate) {
+            this.gatePassword = newGate;
+            localStorage.setItem('vact_gate_pwd', newGate);
+          }
+          this.adminSettings.site_password = '';
+          this.adminSettings.gemini_api_key = '';
+          this.adminSettings.groq_api_key = '';
+          this.adminSettings.openrouter_api_key = '';
+          this.adminSettings.xkiro_api_key = '';
+          await this.loadAdminSettings();
+          alert('Đã lưu cấu hình. Các API Key được giữ kín và không hiển thị lại.');
+        },
+
+        async changeAccountPassword() {
+          this.passwordError = '';
+          this.passwordMessage = '';
+          if (this.passwordForm.new_password !== this.passwordForm.confirm_password) {
+            this.passwordError = 'Mật khẩu xác nhận không khớp.';
+            return;
+          }
+          this.passwordChanging = true;
+          try {
+            const resp = await fetch('/api/account/password', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({
+                current_password: this.passwordForm.current_password,
+                new_password: this.passwordForm.new_password
+              })
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || 'Không thể đổi mật khẩu.');
+            if (data.token) {
+              this.token = data.token;
+              localStorage.setItem('vact_token', this.token);
+            }
+            this.passwordMessage = data.message || 'Đổi mật khẩu thành công.';
+            this.passwordForm = { current_password: '', new_password: '', confirm_password: '' };
+          } catch (e) {
+            this.passwordError = e.message;
+          } finally {
+            this.passwordChanging = false;
+          }
+        },
+
+        // ===================================================================
+        // TIỆN ÍCH HIỂN THỊ TOÁN (KATEX), BẢNG MARKDOWN & ĐỒNG HỒ
+        // ===================================================================
+        formatTime(sec) {
+          const h = Math.floor(sec / 3600);
+          const m = Math.floor((sec % 3600) / 60);
+          const s = sec % 60;
+          const pad = n => String(n).padStart(2, '0');
+          return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+        },
+
+        renderRichText(raw) {
+          if (!raw) return '';
+          try {
+            // Bảo vệ các cụm công thức LaTeX trước khi chạy Marked.js để dấu _ và * trong công thức không bị biến thành in nghiêng
+            const mathBlocks = [];
+            let protectedText = String(raw).replace(/(\$\$[\s\S]*?\$\$|\$[^\$\n]+?\$)/g, match => {
+              mathBlocks.push(match);
+              return `@@MATH_BLOCK_${mathBlocks.length - 1}@@`;
+            });
+
+            let html = window.marked ? window.marked.parse(protectedText) : protectedText;
+            html = html.replace(/@@MATH_BLOCK_(\d+)@@/g, (_, idx) => mathBlocks[Number(idx)]);
+            if (window.DOMPurify) {
+              return window.DOMPurify.sanitize(html, {
+                USE_PROFILES: { html: true },
+                FORBID_TAGS: ['img', 'iframe', 'style', 'video', 'audio'],
+                FORBID_ATTR: ['style']
+              });
+            }
+            // Fail closed: never inject unsanitized Markdown/HTML if the CDN is unavailable.
+            return String(raw).replace(/[&<>\"']/g, char => ({
+              '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;'
+            })[char]);
+          } catch (e) {
+            return String(raw).replace(/[&<>\"']/g, char => ({
+              '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;'
+            })[char]);
+          }
+        },
+
+        renderAllMath() {
+          if (!window.renderMathInElement) return;
+          document.querySelectorAll('.prose-content').forEach(el => {
+            try {
+              window.renderMathInElement(el, {
+                delimiters: [
+                  { left: '$$', right: '$$', display: true },
+                  { left: '$', right: '$', display: false },
+                  { left: '\\(', right: '\\)', display: false },
+                  { left: '\\[', right: '\\]', display: true }
+                ],
+                throwOnError: false
+              });
+            } catch (_) {}
+          });
+        }
+      };
+    }
+  </script>
+</body>
+</html>
