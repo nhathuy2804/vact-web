@@ -122,6 +122,9 @@
   <style>
     [x-cloak] { display: none !important; }
     .prose-content table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.92rem; }
+    .vact-math-source, .vact-math-rendered { display: inline-block; max-width: 100%; vertical-align: middle; }
+    .vact-math-display { display: block; overflow-x: auto; overflow-y: hidden; text-align: center; padding: .2rem 0; }
+    .vact-math-rendered mjx-container { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
     .prose-content th, .prose-content td { border: 1px solid #cbd5e1; padding: 0.45rem 0.65rem; text-align: center; }
     .prose-content th { background-color: #f1f5f9; font-weight: 600; }
     .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }
@@ -2484,48 +2487,59 @@
           const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
           })[char]);
+
           try {
-            // Decode common whitespace/dollar entities introduced by PDF/OCR/JSON exporters.
+            // Normalize common entities emitted by PDF/OCR/JSON export paths.
             let source = String(raw)
-              // Some export paths HTML-encode the backslash before TeX delimiters.
               .replace(/&amp;(#(?:x[0-9a-f]+|\d+)|bsol|dollar);/gi, '&$1;')
               .replace(/&#92;|&#x5c;|&bsol;/gi, '\\')
               .replace(/&#36;|&dollar;/gi, '$')
               .replace(/&#x20;|&#32;|&nbsp;/gi, ' ');
 
-            // Repair a narrowly identifiable legacy case: a parenthesized inline
-            // expression contains TeX commands but lost only its \( \) delimiters.
-            // We do not guess for ordinary algebraic parentheses without TeX commands.
-            source = source.replace(/(^|[^A-Za-z\\])\(([^()\n]{2,180})\)(?=$|[\s,.;!?])/g, (whole, prefix, inner) => {
-              if (/\\(?:mathrm|text|frac|dfrac|tfrac|times|cdot|sqrt|log|sin|cos|tan|lim|theta|pi|Delta|alpha|beta)\b/.test(inner)) {
+            // Repair only a narrow, recognizable legacy case where TeX commands
+            // survive but the \( and \) delimiters were removed by an old renderer.
+            source = source.replace(/(^|[^A-Za-z\\])\(([^()\n]{2,240})\)(?=$|[\s,.;!?])/g, (whole, prefix, inner) => {
+              if (/\\(?:mathrm|text|frac|dfrac|tfrac|times|cdot|sqrt|log|sin|cos|tan|lim|theta|pi|Delta|alpha|beta|kg|mg|cm|gam|Pa|N|L)\b/.test(inner)) {
                 return `${prefix}\\(${inner}\\)`;
               }
               return whole;
             });
 
-            // Protect TeX before Markdown. The original delimiters are restored as text
-            // after Markdown parsing, then KaTeX or local MathJax renders them.
+            // Convert TeX to inert tokens BEFORE Markdown parsing. Each token is
+            // restored as our own fixed span with escaped data attributes, so
+            // Markdown cannot consume the backslashes in \(...\) or \[...\].
             const mathBlocks = [];
-            const mathPattern = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\]|(?<!\\)\$(?!\$)[^\n$]+?(?<!\\)\$)/g;
+            const mathPattern = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\\)\$(?!\$)[^\n$]+?(?<!\\)\$)/g;
             const protectedText = source.replace(mathPattern, match => {
-              const index = mathBlocks.push(match) - 1;
+              const display = match.startsWith('$$') || match.startsWith('\\[');
+              let tex = match;
+              if (match.startsWith('$$')) tex = match.slice(2, -2);
+              else if (match.startsWith('\\[')) tex = match.slice(2, -2);
+              else if (match.startsWith('\\(')) tex = match.slice(2, -2);
+              else tex = match.slice(1, -1);
+              const index = mathBlocks.push({ tex, display, original: match }) - 1;
               return `VACTMATHPLACEHOLDER${index}ENDVACTMATH`;
             });
 
-            let html;
+            const restoreMath = html => html.replace(/VACTMATHPLACEHOLDER(\d+)ENDVACTMATH/g, (_, rawIndex) => {
+              const item = mathBlocks[Number(rawIndex)];
+              if (!item) return '';
+              const className = item.display ? 'vact-math-source vact-math-display' : 'vact-math-source';
+              return `<span class="${className}" data-vact-tex="${escapeHtml(item.tex)}" data-vact-display="${item.display ? '1' : '0'}"></span>`;
+            });
+
             if (window.marked && window.DOMPurify) {
-              html = window.marked.parse(protectedText);
-              html = html.replace(/VACTMATHPLACEHOLDER(\d+)ENDVACTMATH/g, (_, idx) => mathBlocks[Number(idx)] || '');
-              return window.DOMPurify.sanitize(html, {
+              let html = window.marked.parse(protectedText);
+              html = window.DOMPurify.sanitize(html, {
                 USE_PROFILES: { html: true },
                 FORBID_TAGS: ['img', 'iframe', 'style', 'video', 'audio'],
                 FORBID_ATTR: ['style']
               });
+              // The spans are generated by this function, not supplied HTML.
+              return restoreMath(html);
             }
 
-            // CDN-independent, safe Markdown fallback. Escape all source HTML first;
-            // only our own fixed formatting tags are introduced. This keeps bold text
-            // and entities readable even when Marked/DOMPurify cannot be downloaded.
+            // Safe Markdown fallback when public Marked/DOMPurify CDNs are unavailable.
             let fallback = escapeHtml(protectedText);
             fallback = fallback.replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>');
             fallback = fallback.replace(/~~([\s\S]+?)~~/g, '<del>$1</del>');
@@ -2533,11 +2547,10 @@
             fallback = fallback.replace(/`([^`\n]+)`/g, '<code>$1</code>');
             fallback = fallback.replace(/^###\s+(.+)$/gm, '<strong>$1</strong>');
             fallback = fallback.replace(/\r?\n/g, '<br>\n');
-            fallback = fallback.replace(/VACTMATHPLACEHOLDER(\d+)ENDVACTMATH/g, (_, idx) => escapeHtml(mathBlocks[Number(idx)] || ''));
-            return fallback;
-          } catch (e) {
-            // Last-resort text-only output. Math delimiters remain visible for debugging;
-            // no untrusted HTML is inserted.
+            return restoreMath(fallback);
+          } catch (error) {
+            console.warn('V-ACT rich-text normalization failed:', error);
+            // Preserve visible source text rather than silently dropping formulas.
             return escapeHtml(String(raw).replace(/&#x20;|&#32;|&nbsp;/gi, ' ')).replace(/\r?\n/g, '<br>');
           }
         },
@@ -2547,7 +2560,7 @@
           const shouldRenderMutation = mutation => {
             const isRich = element => {
               if (!element || element.nodeType !== 1) return false;
-              if (element.closest('.katex, .katex-display, .vact-katex-rendered, mjx-container, .MathJax')) return false;
+              if (element.closest('.katex, .katex-display, .vact-katex-rendered, .vact-math-source, .vact-math-rendered, mjx-container, .MathJax')) return false;
               return Boolean(element.matches('.prose-content') || element.closest('.prose-content') || element.querySelector('.prose-content'));
             };
             if (mutation.type === 'characterData') {
@@ -2556,8 +2569,8 @@
             const added = Array.from(mutation.addedNodes || []);
             const onlyMathOutput = added.length > 0 && added.every(node => {
               const element = node.nodeType === 1 ? node : node.parentElement;
-              return element && (element.matches('mjx-container, .MathJax, .katex, .katex-display, .vact-katex-rendered') ||
-                element.closest('mjx-container, .MathJax, .katex, .katex-display, .vact-katex-rendered'));
+              return element && (element.matches('mjx-container, .MathJax, .katex, .katex-display, .vact-katex-rendered, .vact-math-source, .vact-math-rendered') ||
+                element.closest('mjx-container, .MathJax, .katex, .katex-display, .vact-katex-rendered, .vact-math-source, .vact-math-rendered'));
             });
             if (onlyMathOutput) return false;
             if (isRich(mutation.target)) return true;
@@ -2591,99 +2604,91 @@
           });
         },
 
-        renderMathFallback(root) {
-          if (!window.katex || !root) return;
-          // Renderer dự phòng khi auto-render extension không tải được.
-          const delimiter = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<!\\)\$([^\n$]+?)(?<!\\)\$/g;
-          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-            acceptNode(node) {
-              const parent = node.parentElement;
-              if (!parent || parent.closest('pre, script, style, textarea, .katex, .vact-katex-rendered')) return NodeFilter.FILTER_REJECT;
-              delimiter.lastIndex = 0;
-              return delimiter.test(node.nodeValue || '') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-            }
-          });
-          const nodes = [];
-          while (walker.nextNode()) nodes.push(walker.currentNode);
-          nodes.forEach(node => {
-            const value = node.nodeValue || '';
-            delimiter.lastIndex = 0;
-            let match, last = 0, found = false;
-            const fragment = document.createDocumentFragment();
-            while ((match = delimiter.exec(value)) !== null) {
-              const tex = match[1] ?? match[2] ?? match[3] ?? match[4] ?? '';
-              if (!tex.trim()) continue;
-              found = true;
-              if (match.index > last) fragment.appendChild(document.createTextNode(value.slice(last, match.index)));
-              const displayMode = match[1] !== undefined || match[2] !== undefined;
-              const wrapper = document.createElement(displayMode ? 'div' : 'span');
-              wrapper.className = 'vact-katex-rendered';
-              if (displayMode) wrapper.style.cssText = 'display:block;overflow-x:auto;overflow-y:hidden;padding:.25rem 0;text-align:center;';
+        renderAllMath() {
+          const roots = Array.from(document.querySelectorAll('.prose-content'));
+          if (!roots.length) return;
+          const markers = roots.flatMap(root => Array.from(root.querySelectorAll('.vact-math-source')))
+            .filter(el => el.dataset.vactMathDone !== '1' && el.dataset.vactMathBusy !== '1');
+          if (!markers.length) return;
+
+          // Fast path: render each TeX marker directly with KaTeX. We deliberately
+          // do not run delimiter-scanning over Markdown HTML anymore.
+          if (window.katex && typeof window.katex.renderToString === 'function') {
+            markers.forEach(el => {
+              const tex = el.getAttribute('data-vact-tex') || '';
+              const displayMode = el.getAttribute('data-vact-display') === '1';
               try {
-                wrapper.innerHTML = window.katex.renderToString(tex, {
+                el.innerHTML = window.katex.renderToString(tex, {
                   displayMode,
                   throwOnError: false,
                   strict: 'ignore',
                   trust: false
                 });
-              } catch (_) {
-                wrapper.textContent = match[0];
-              }
-              fragment.appendChild(wrapper);
-              last = match.index + match[0].length;
-            }
-            if (found) {
-              if (last < value.length) fragment.appendChild(document.createTextNode(value.slice(last)));
-              node.parentNode?.replaceChild(fragment, node);
-            }
-          });
-        },
-
-        renderAllMath() {
-          const roots = Array.from(document.querySelectorAll('.prose-content'));
-          if (!roots.length) return;
-
-          // Prefer KaTeX when its core is available; use the locally hosted MathJax
-          // bundle as a reliable offline/CDN fallback. Both process the same delimiters.
-          if (window.katex) {
-            roots.forEach(el => {
-              try {
-                if (window.renderMathInElement) {
-                  window.renderMathInElement(el, {
-                    delimiters: [
-                      { left: '$$', right: '$$', display: true },
-                      { left: '\\[', right: '\\]', display: true },
-                      { left: '\\(', right: '\\)', display: false },
-                      { left: '$', right: '$', display: false }
-                    ],
-                    ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'option'],
-                    ignoredClasses: ['katex', 'vact-katex-rendered'],
-                    throwOnError: false,
-                    strict: 'ignore'
-                  });
-                }
-                this.renderMathFallback(el);
+                el.dataset.vactMathDone = '1';
+                el.classList.remove('vact-math-source');
+                el.classList.add('vact-math-rendered');
               } catch (error) {
-                console.warn('V-ACT KaTeX renderer fallback:', error);
-                this.renderMathFallback(el);
+                console.warn('V-ACT KaTeX render failed:', error);
+                el.textContent = displayMode ? `\\[${tex}\\]` : `\\(${tex}\\)`;
+                el.dataset.vactMathFallbackText = '1';
               }
             });
             return;
           }
 
-          // MathJax is served locally under /static/mathjax, so a blocked public CDN
-          // cannot leave formulas as raw TeX. Serialize typesetting to avoid races
-          // when Alpine replaces question, explanation, or chat nodes quickly.
-          if (window.MathJax && window.MathJax.typesetPromise) {
+          // Offline fallback: typeset the same explicit TeX payload using the local
+          // MathJax bundle. tex2chtmlPromise avoids reparsing Markdown delimiters.
+          if (window.MathJax && typeof window.MathJax.tex2chtmlPromise === 'function') {
+            markers.forEach(el => { el.dataset.vactMathBusy = '1'; });
             this._vactMathJaxQueue = (this._vactMathJaxQueue || Promise.resolve())
               .then(async () => {
                 await (window.MathJax.startup?.promise || Promise.resolve());
-                window.MathJax.typesetClear?.(roots);
-                await window.MathJax.typesetPromise(roots);
+                for (const el of markers) {
+                  if (!el.isConnected) continue;
+                  const tex = el.getAttribute('data-vact-tex') || '';
+                  const display = el.getAttribute('data-vact-display') === '1';
+                  try {
+                    const renderedNode = await window.MathJax.tex2chtmlPromise(tex, { display });
+                    if (!el.isConnected) continue;
+                    el.replaceChildren(renderedNode);
+                    el.dataset.vactMathDone = '1';
+                    el.classList.remove('vact-math-source');
+                    el.classList.add('vact-math-rendered');
+                  } catch (error) {
+                    console.warn('V-ACT MathJax render failed:', error);
+                    el.textContent = display ? `\\[${tex}\\]` : `\\(${tex}\\)`;
+                    el.dataset.vactMathFallbackText = '1';
+                    delete el.dataset.vactMathBusy;
+                  }
+                }
               })
-              .catch(error => console.warn('V-ACT local MathJax error:', error));
+              .catch(error => {
+                console.warn('V-ACT local MathJax queue failed:', error);
+                markers.forEach(el => {
+                  delete el.dataset.vactMathBusy;
+                  if (!el.dataset.vactMathFallbackText) {
+                    const tex = el.getAttribute('data-vact-tex') || '';
+                    const display = el.getAttribute('data-vact-display') === '1';
+                    el.textContent = display ? `\\[${tex}\\]` : `\\(${tex}\\)`;
+                    el.dataset.vactMathFallbackText = '1';
+                  }
+                });
+              });
+            return;
           }
+
+          // Assets have not finished loading yet. Keep a readable TeX fallback;
+          // the asset-ready events will retry the still-marked spans.
+          markers.forEach(el => {
+            if (!el.dataset.vactMathFallbackText) {
+              const tex = el.getAttribute('data-vact-tex') || '';
+              const display = el.getAttribute('data-vact-display') === '1';
+              el.textContent = display ? `\\[${tex}\\]` : `\\(${tex}\\)`;
+              el.dataset.vactMathFallbackText = '1';
+            }
+          });
         }
+
       };
     }
   </script>
