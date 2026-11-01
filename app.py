@@ -401,6 +401,72 @@ def validate_exam_questions(questions: List[Dict[str, Any]]) -> List[Dict[str, A
         if not str(item.get("stem", "")).strip():
             raise HTTPException(status_code=400, detail=f"Câu {number} chưa có nội dung câu hỏi.")
 
+        # Permanent content-quality gate for PDF/OCR imports and manual edits.
+        # Private-use glyphs are common artifacts from embedded mathematical fonts
+        # (e.g. , , ) and must never silently enter the live question bank.
+        text_fields = {
+            "stem": str(item.get("stem", "")),
+            "passage": str(item.get("passage", "") or ""),
+            "explanation": str(item.get("explanation", "") or ""),
+        }
+        text_fields.update({f"option_{key}": str(options.get(key, "")) for key in "ABCD"})
+        for field_name, field_value in text_fields.items():
+            if any("\ue000" <= char <= "\uf8ff" for char in field_value):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Câu {number}, trường {field_name} chứa ký tự lỗi font/OCR (Private Use Area). Hãy dựng lại từ ảnh PDF gốc; không dùng nguyên văn text parser."
+                )
+
+        # Reject solution/passage text accidentally appended to a choice.
+        for key in "ABCD":
+            option_text = str(options.get(key, ""))
+            if re.search(r"(?i)(?:lời\s*giải|lời\s*giải\s*gốc|đáp\s*án\s*(?:đúng)?\s*:|dựa\s*vào\s*thông\s*tin\s*dưới\s*đây)", option_text):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Câu {number}, phương án {key} có dấu hiệu bị dính lời giải/đoạn dẫn. Hãy kiểm tra ranh giới câu hỏi trong PDF."
+                )
+
+        # For Mathematics, formula-like content must be inside KaTeX delimiters.
+        # Inspect text left outside already-delimited math, not just whether one
+        # delimiter exists somewhere in the field. This catches flattened OCR such
+        # as "log3 x", "x 2", "x = 3" even when another formula is formatted.
+        explanation_text = text_fields["explanation"]
+        if expected_section == "Toán học":
+            math_pattern = re.compile(
+                r"(?i)(?:\b(?:log|sin|cos|tan|lim|sqrt)(?![A-Za-z])\s*\d*\s*[A-Za-z(]"
+                r"|\b[A-Za-z]\d{1,3}\b|\b[A-Za-z]\s*[_^]"
+                r"|[=≤≥→↔∫∑√]|\d\s*/\s*\d)"
+            )
+            for field_name, field_value in text_fields.items():
+                dollar_count = len(re.findall(r"(?<!\\)\$", field_value))
+                if dollar_count % 2:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Câu Toán {number}, trường {field_name} có dấu $ mở/đóng không cân bằng. Hãy kiểm tra lại LaTeX trước khi lưu."
+                    )
+                if field_value.count(r"\[") != field_value.count(r"\]"):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Câu Toán {number}, trường {field_name} có cặp \\[ \\] không cân bằng. Hãy kiểm tra lại LaTeX trước khi lưu."
+                    )
+                if field_value.count(r"\(") != field_value.count(r"\)"):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Câu Toán {number}, trường {field_name} có cặp \\( \\) không cân bằng. Hãy kiểm tra lại LaTeX trước khi lưu."
+                    )
+                unwrapped = re.sub(r"\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)", "", field_value)
+                if math_pattern.search(unwrapped):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Câu Toán {number}, trường {field_name} có biểu thức chưa được chuẩn hóa LaTeX. Hãy dựng lại từ ảnh PDF gốc và đặt biểu thức trong $...$ hoặc $$...$$."
+                    )
+
+        if re.search(r"(?i)dựa\s*vào\s*thông\s*tin\s*dưới\s*đây\s*để\s*trả\s*lời", explanation_text):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Lời giải câu {number} có dấu hiệu dính sang đoạn dẫn của câu tiếp theo. Hãy kiểm tra lại ranh giới trang/câu trong PDF."
+            )
+
         image_data = item.get("image_data")
         if image_data and (
             not isinstance(image_data, str)
@@ -1907,17 +1973,22 @@ async def api_ai_chat(
         if question.get("passage"):
             context_parts.insert(2, f"Đoạn thông tin dùng chung: {question.get('passage')}")
 
-        # Reveal official key/explanation only if this user has already submitted
-        # this exam at least once; during a first attempt the tutor must solve it.
-        has_submitted_before = db.query(Submission.id).filter(
-            Submission.user_id == current_user.id,
-            Submission.exam_id == exam.id
-        ).first() is not None
-        if has_submitted_before:
-            if question.get("correct_answer"):
-                context_parts.append(f"Đáp án chính thức: {question.get('correct_answer')}")
-            if question.get("explanation"):
-                context_parts.append(f"Lời giải gốc trong đề: {question.get('explanation')}")
+        # The tutor receives the answer key and source explanation server-side for
+        # accurate tutoring, even before the first submission. These fields are
+        # never sent to the browser by the regular exam-reading API.
+        if question.get("correct_answer"):
+            context_parts.append(
+                f"ĐÁP ÁN CHÍNH THỨC (nguồn đề): {question.get('correct_answer')}"
+            )
+        if question.get("explanation"):
+            context_parts.append(
+                f"LỜI GIẢI GỐC/THAM CHIẾU (nguồn đề): {question.get('explanation')}"
+            )
+        else:
+            context_parts.append(
+                "Nguồn đề không có lời giải chi tiết cho câu này; hãy dùng đáp án chính thức làm mốc, "
+                "tự trình bày lập luận độc lập và không khẳng định đó là lời giải gốc."
+            )
         if question.get("image_data"):
             context_parts.append(
                 "Câu hỏi có hình minh họa lưu trong đề, nhưng hình không được gửi cho trợ lý ở chế độ chat văn bản. "
@@ -1941,7 +2012,11 @@ QUY TẮC QUAN TRỌNG:
 - Nếu đã có nội dung câu hỏi trong ngữ cảnh, hãy tự giải câu đó; không yêu cầu học sinh chép lại đề.
 - Dùng đoạn dẫn, dữ kiện và bốn phương án được cung cấp; không tự tạo thêm dữ kiện.
 - Không có hình ảnh gửi kèm trong chat. Nếu câu phụ thuộc hình vẽ chưa được mô tả bằng chữ, phải nói rõ cần mô tả hình; không được đoán.
-- Nếu chưa có đáp án chính thức, hãy tự giải độc lập và nêu lập luận; không bịa rằng đã xem đáp án gốc.
+- Khi ngữ cảnh có nhãn “ĐÁP ÁN CHÍNH THỨC”, bắt buộc dùng đó làm đáp án chuẩn để kiểm tra và hướng dẫn; không tự chọn đáp án khác chỉ vì suy luận riêng.
+- Khi có “LỜI GIẢI GỐC/THAM CHIẾU”, ưu tiên giải thích theo nội dung nguồn, có thể diễn đạt lại cho dễ hiểu nhưng không làm sai dữ kiện hoặc công thức.
+- Nếu đáp án chính thức và lời giải gốc mâu thuẫn nhau, nêu rõ mâu thuẫn và không âm thầm tự sửa nguồn.
+- Nếu câu có đáp án chính thức nhưng không có lời giải, hãy tự dựng lời giải độc lập, đối chiếu để kết quả cuối cùng khớp đáp án; không gọi đó là lời giải gốc.
+- Nếu câu có hình nhưng chat không gửi ảnh, chỉ giải phần văn bản có đủ dữ kiện; phải yêu cầu mô tả hình khi hình là dữ kiện quyết định.
 
 THÔNG TIN CÂU HỎI ĐANG XEM (Phân môn: {section}):
 {question_context or 'Chưa có câu hỏi cụ thể được chọn.'}

@@ -291,3 +291,11 @@ Use `GET https://<your-render-service>.onrender.com/cron/ping` (or `/ping`) for 
 **Đánh đổi của chế độ PDF chồng lấn:** một file N trang sẽ cần tối đa N−1 lượt Vision cho khoảng N trang liên tiếp (thay vì khoảng N/2 lượt trước đây), nên số lượt gọi và chi phí token có thể tăng gần gấp đôi. Đổi lại, giảm nguy cơ bỏ sót câu hỏi bị chia giữa hai trang. Nếu ngân sách API hạn chế, nên quét theo từng khoảng nhỏ hoặc dùng phương án nhập ZIP offline.
 
 Bản quét chồng lấn cũng đánh dấu cảnh báo `answer_conflict` nếu hai batch trả về đáp án khác nhau cho cùng một số câu. Câu đó được tính vào số câu cần Admin rà soát và hiển thị nhãn cảnh báo trong trình biên tập; không được xem là đáp án đã xác thực.
+
+
+## Update V6 — kiểm soát chất lượng OCR/LaTeX và đáp án cho AI tutor
+
+- Mọi luồng nhập ZIP và lưu/chỉnh đề trong Admin đều chạy qua `validate_exam_questions`. Backend từ chối ký tự Private Use Area (thường là lỗi font/OCR), phương án có dấu hiệu bị dính lời giải/đoạn dẫn, lời giải dính nội dung câu kế tiếp và lời giải Toán có biểu thức nhưng thiếu delimiter LaTeX. Các lỗi này bị chặn trước khi ghi vào PostgreSQL.
+- Dùng `/static/VACT_ZIP_AI_PROMPT_V2_VI.txt` để yêu cầu AI tạo gói ZIP. Prompt V2 buộc AI dựng lại lời giải Toán từ ảnh trang PDF, tách riêng nguồn PDF đề và PDF đáp án, tạo `IMAGE_AUDIT.csv`, contact sheet và kiểm tra OCR trước khi đóng gói.
+- Khi học sinh hỏi một câu trong đề đang mở (ví dụ “Giải câu 64”), backend tra đáp án chính thức và lời giải gốc từ database rồi gửi vào ngữ cảnh chat server-side, kể cả trước lần nộp đầu tiên. API đọc đề thông thường vẫn không trả đáp án/lời giải cho trình duyệt.
+- Trợ lý được chỉ dẫn xem đáp án chính thức làm mốc, ưu tiên lời giải nguồn; nếu hai nguồn mâu thuẫn thì phải nêu rõ, không tự ý đổi đáp án. Nếu lời giải nguồn trống thì AI tự giải nhưng phải nói rõ đó là lời giải tự dựng.
