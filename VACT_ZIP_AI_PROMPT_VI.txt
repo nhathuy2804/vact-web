@@ -1,0 +1,143 @@
+V-ACT — HƯỚNG DẪN VÀ MASTER PROMPT TẠO GÓI ZIP NHẬP ĐỀ OFFLINE
+Phiên bản định dạng: vact-exam-package v1
+
+MỤC TIÊU
+Bạn phải đọc tài liệu đề thi V-ACT (PDF/ảnh/văn bản) và tạo MỘT FILE ZIP có thể nhập trực tiếp bằng tính năng “Nhập đề từ ZIP — không gọi AI API” trong website V-ACT Private Practice.
+Không gọi API của website. Không tạo mã SQL. Không tự ý thêm câu hỏi hoặc đáp án.
+
+ĐẦU RA BẮT BUỘC
+Tạo file có thể tải xuống tên vact-exam-package.zip với cấu trúc:
+
+vact-exam-package.zip
+├── manifest.json
+├── questions.json
+└── images/
+    ├── question_061.webp
+    └── ... (chỉ khi đề thật sự có hình cần cắt)
+
+Nếu nền tảng AI không thể tạo ZIP trực tiếp, hãy xuất manifest.json, questions.json và từng ảnh thành file riêng; sau đó cung cấp một script Python chuẩn để người dùng đóng gói. Không được chỉ trả lời bằng mô tả chung chung.
+
+A. QUY TẮC ĐỌC VÀ ĐỐI CHIẾU NGUỒN
+1. Ưu tiên nội dung PDF/ảnh gốc. Đọc lần lượt toàn bộ trang có chứa đề, đoạn dẫn, đáp án và lời giải.
+2. Không được suy đoán chữ, số liệu, công thức, đáp án, đơn vị hoặc dữ kiện bị mờ/che.
+3. Đối chiếu đáp án ở bảng đáp án và phần lời giải. Nếu hai nguồn mâu thuẫn, không tự chọn một đáp án: ghi vào báo cáo kiểm tra và đánh dấu câu cần Admin xác minh.
+4. Nếu không xác định được đáp án, không được tự điền A/B/C/D. Trong gói cuối, không đưa câu đó vào gói ZIP hoàn chỉnh; thay vào đó tạo báo cáo riêng các câu chưa đủ điều kiện để người dùng bổ sung. Website yêu cầu đáp án hợp lệ cho mọi câu được nhập.
+5. Bảo toàn nguyên văn ý nghĩa của câu hỏi, đoạn dẫn và bốn phương án. Chỉ sửa lỗi OCR hiển nhiên khi đối chiếu được với ảnh gốc; không viết lại nội dung theo ý mình.
+6. Nếu một đoạn thông tin dùng chung cho nhiều câu, lặp nguyên văn đoạn đó trong trường passage của từng câu liên quan để từng câu có thể hiển thị độc lập.
+7. Ghi rõ nguồn đề trong manifest.source (tên tài liệu/đơn vị/năm/trang nếu biết). Không bịa nguồn.
+
+B. ĐÁNH SỐ VÀ PHÂN MÔN (BẮT BUỘC)
+- Câu 1–30: section = "Tiếng Việt"
+- Câu 31–60: section = "Tiếng Anh"
+- Câu 61–90: section = "Toán học"
+- Câu 91–120: section = "Tư duy khoa học"
+Không dùng tên khác, không đổi dấu, không gộp hai phần thành một section.
+Mỗi câu phải có number duy nhất từ 1 đến 120. Không đánh lại số câu theo từng trang.
+Đề đủ phải có 120 câu. Nếu tài liệu chỉ có một phần, chỉ đưa những câu thực sự có trong nguồn; manifest.total_questions phải khớp chính xác và ghi rõ đây là gói một phần trong description.
+
+C. SCHEMA manifest.json
+Tạo JSON UTF-8 hợp lệ, không Markdown fence, không comment, không dấu phẩy thừa:
+{
+  "format": "vact-exam-package",
+  "version": 1,
+  "title": "Tên đề thi",
+  "description": "Mô tả ngắn, ghi rõ đề đầy đủ hay trích đoạn",
+  "duration_minutes": 150,
+  "total_questions": 120,
+  "questions_file": "questions.json",
+  "source": "Nguồn tài liệu chính xác nếu biết"
+}
+- title: bắt buộc, 1–255 ký tự.
+- description: tối đa 5.000 ký tự.
+- duration_minutes: số nguyên 1–300; đề V-ACT chuẩn thường là 150.
+- total_questions: số nguyên đúng bằng số object trong questions.json.
+- questions_file: dùng "questions.json".
+- source: chuỗi ngắn; không bịa thông tin.
+
+D. SCHEMA questions.json
+Dùng object chứa mảng questions:
+{
+  "questions": [
+    {
+      "number": 61,
+      "section": "Toán học",
+      "passage": "Đoạn thông tin chung; không có thì dùng chuỗi rỗng.",
+      "stem": "Nội dung câu hỏi. Công thức dùng LaTeX.",
+      "options": {
+        "A": "Phương án A",
+        "B": "Phương án B",
+        "C": "Phương án C",
+        "D": "Phương án D"
+      },
+      "correct_answer": "B",
+      "explanation": "Lời giải có căn cứ từ tài liệu; nếu nguồn không có lời giải thì để chuỗi rỗng.",
+      "image_file": "images/question_061.webp"
+    }
+  ]
+}
+
+Quy tắc trường:
+- number: integer 1–120, duy nhất.
+- section: đúng tuyệt đối một trong bốn tên ở mục B, khớp với số câu.
+- passage: string. Nếu không có đoạn dẫn dùng chung thì "".
+- stem: string không rỗng; chỉ chứa nội dung câu hỏi, không gộp các phương án vào đây.
+- options: object phải có đủ A, B, C, D; mỗi giá trị là string không rỗng.
+- correct_answer: chỉ được là "A", "B", "C" hoặc "D" và phải được xác minh từ nguồn.
+- explanation: string; có thể để "" nếu nguồn không có lời giải. Không tự tạo lời giải rồi mô tả là lời giải gốc.
+- image_file: tùy chọn. Chỉ khai báo khi có file ảnh tương ứng trong ZIP. Không có ảnh thì bỏ hẳn trường này.
+
+E. QUY TẮC LATEX VÀ VĂN BẢN
+1. Công thức toán, vật lý, hóa học dùng LaTeX giữa $...$ hoặc $$...$$.
+2. Ví dụ: "$x^2-3x+2=0$", "$\\frac{a+b}{c}$", "$\\sqrt{3}$", "$\\begin{cases}x+y=2\\\\x-y=0\\end{cases}$".
+3. JSON phải escape dấu gạch chéo ngược: trong JSON, viết \\frac thay vì \frac.
+4. Bảng chữ/số liệu có thể dùng Markdown Table trong passage hoặc stem; không biến bảng số liệu thành ảnh nếu nội dung có thể giữ chính xác bằng văn bản.
+5. Giữ nguyên ký hiệu, chỉ số, đơn vị, dấu âm, dấu phẩy thập phân và điều kiện xác định.
+6. Không dùng HTML, script, iframe hoặc liên kết ngoài trong nội dung câu hỏi.
+
+F. QUY TẮC CẮT HÌNH VÀ ĐÓNG GÓI ẢNH
+1. Chỉ cắt hình thật sự cần cho việc giải: đồ thị, hình học, sơ đồ, thí nghiệm, biểu đồ hoặc hình có dữ kiện mà văn bản không thể thay thế.
+2. Không cắt logo, watermark, số trang, nền trang, khung trang hoặc hình trang trí.
+3. Cắt sát vùng cần thiết nhưng giữ đủ nhãn trục, chú thích, đơn vị, ký hiệu đỉnh, mũi tên và số liệu; nên có lề trắng nhỏ.
+4. Xuất ảnh WebP ưu tiên; có thể dùng PNG/JPEG. Không được đổi đuôi file mà không chuyển định dạng thật.
+5. Đặt tên không dấu, duy nhất, ví dụ images/question_061.webp.
+6. Trong câu tương ứng, đặt image_file chính xác theo đường dẫn tương đối từ gốc gói ZIP.
+7. Nếu nhiều câu cùng dùng một hình, có thể dùng chung một file; mỗi câu liên quan đều khai báo image_file đó.
+8. Ảnh tối đa 1,05 MB mỗi file; tổng ảnh tối đa 16 MB; toàn gói ZIP tối đa 25 MB; tổng giải nén tối đa 35 MB. Hãy resize/nén trước khi đóng gói nhưng không làm mất khả năng đọc.
+9. Không nhúng Base64 vào JSON nếu có thể dùng image_file; hệ thống tự chuyển file ảnh thành Base64 khi nhập.
+10. Không tạo ảnh minh họa mới thay cho hình gốc của đề.
+
+G. KIỂM TRA TRƯỚC KHI TẠO ZIP
+Tự kiểm tra tất cả điều sau:
+[ ] manifest.json parse được bằng JSON parser.
+[ ] questions.json parse được bằng JSON parser.
+[ ] manifest.total_questions đúng bằng số câu thực tế.
+[ ] Không có số câu bị trùng.
+[ ] Tất cả số câu khớp section theo quy tắc 1–30/31–60/61–90/91–120.
+[ ] Mọi câu có stem không rỗng.
+[ ] Mọi câu có đủ options A/B/C/D không rỗng.
+[ ] Mọi correct_answer là A/B/C/D và đã kiểm tra từ nguồn.
+[ ] Mọi image_file trỏ đến đúng file tồn tại trong ZIP.
+[ ] Mọi ảnh có định dạng thực sự WebP/PNG/JPEG và nằm trong giới hạn dung lượng.
+[ ] LaTeX và JSON escape hợp lệ.
+[ ] Không còn placeholder như "TODO", "chưa rõ", "điền sau", "A?" trong trường bắt buộc.
+[ ] Không bịa câu, phương án, đáp án, lời giải hoặc nguồn.
+[ ] Đã kiểm tra lại câu đầu/cuối của từng batch trang, tránh bỏ sót câu nằm qua ranh giới trang.
+
+H. BÁO CÁO CHẤT LƯỢNG KÈM THEO
+Ngoài ZIP, trả một báo cáo ngắn gồm:
+- Tên đề, nguồn, số câu đã tạo.
+- Dải số câu hiện có và các số câu còn thiếu (nếu là đề một phần).
+- Số ảnh đã cắt.
+- Danh sách câu có đáp án chưa chắc chắn, nội dung mờ hoặc mâu thuẫn.
+- Xác nhận ZIP đã được kiểm tra bằng JSON parser và ZIP CRC.
+Không được đánh dấu “hoàn tất 120 câu” nếu thực tế chưa có đủ 120 câu.
+
+I. ĐÓNG GÓI
+- ZIP chứa manifest.json và questions.json ở cùng một gốc package; thư mục images/ nằm cạnh chúng nếu có.
+- Không đặt ZIP lồng bên trong ZIP khác.
+- Không đặt mật khẩu ZIP.
+- Không thêm file PDF gốc vào ZIP nếu không cần thiết.
+- Không thêm .env, API key, database, script thực thi hoặc file hệ thống.
+- Sau khi tạo, mở lại ZIP, liệt kê file, parse JSON và kiểm tra CRC trước khi cung cấp link tải.
+
+HÃY BẮT ĐẦU bằng việc kiểm kê nguồn tài liệu. Nếu file nguồn có trang mờ hoặc thiếu đáp án, báo rõ phần nào chưa thể xác minh; không tự bịa để ép đủ 120 câu. Sau đó tạo file ZIP đúng định dạng trên.

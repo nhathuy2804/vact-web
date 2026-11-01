@@ -17,7 +17,10 @@ vact-web/
 │   ├── favicon-32x32.png
 │   ├── apple-touch-icon.png
 │   ├── og-image.png
-│   └── site.webmanifest
+│   ├── site.webmanifest
+│   ├── vact-exam-package-template.zip
+│   └── vact-zip-ai-prompt-vi.txt
+├── VACT_ZIP_AI_PROMPT_VI.txt
 └── templates/
     └── index.html
 ```
@@ -244,3 +247,23 @@ git push origin main
 ```
 
 Render Auto-Deploy sẽ deploy commit mới. Biến `VISION_MAX_OUTPUT_TOKENS` trong code mặc định là 8192 nên không cần tự tạo biến môi trường thủ công; Blueprint có khai báo giá trị này để đồng bộ rõ ràng. Giữ nguyên `DATABASE_URL`, `SECRET_KEY`, `SITE_PASSWORD`, `ADMIN_PASSWORD` và các API key hiện có.
+
+
+## Update 2026-11-01 v3
+
+- Cron monitor: dùng `GET https://<service>.onrender.com/cron/ping` (hoặc `/ping`) để nhận body `ok` rất nhỏ; `/healthz` vẫn dùng khi cần kiểm tra kết nối database. Không dùng homepage `/` cho cron monitor vì endpoint này trả HTML giao diện lớn.
+- PDF Vision: ngân sách mặc định 300 giây mỗi batch; timeout từng provider 60 giây; nếu hết một vòng model mà còn thời gian, hệ thống lặp lại vòng tiếp theo. Lỗi cấu hình/credit/model vĩnh viễn (400/401/402/403/404/413/422) sẽ loại provider đó khỏi các vòng còn lại; timeout, lỗi mạng, 429, 5xx và output không hợp lệ được thử lại.
+- Dashboard: `/api/dashboard` trả radar accuracy theo Tiếng Việt, Tiếng Anh, Toán học, Tư duy khoa học và bảng xếp hạng trung bình chuẩn hóa theo % của các lần nộp.
+- AI tutor: khi đang làm một đề, nhập “giải câu 61”; frontend gửi exam ID + question number, backend tra câu từ PostgreSQL và chỉ gửi văn bản/đoạn dẫn/phương án cho model chat. Không gửi ảnh và không dùng Vision.
+- Prompt tạo ZIP offline: `VACT_ZIP_AI_PROMPT_VI.txt` và `/static/vact-zip-ai-prompt-vi.txt`.
+
+
+### Cron monitor endpoint
+
+Use `GET https://<your-render-service>.onrender.com/cron/ping` (or `/ping`) for an external monitor that only needs a small response. It returns plain text `ok` (2 bytes) and does not query PostgreSQL. Use `/healthz` instead when the monitor should also verify the database connection. Do not configure a body-heavy route such as `/` as a cron health probe.
+
+### Dashboard and tutor context
+
+- The Dashboard tab is available to authenticated members. The spider chart aggregates correct/total counts for each of the four V-ACT sections across all their submitted attempts.
+- The common leaderboard averages each user's normalized attempt percentages, so short sample exams and full 120-question exams are comparable; the score equivalent is also shown on a 1,200-point scale. It returns display names and aggregates only, not account identifiers or per-attempt answers.
+- While a user is in the exam room, entering a message such as `Giải câu 61` lets the backend load that question's text, passage, and A/B/C/D options from PostgreSQL. The tutor request is text-only and does not include the question's image or call Vision. If a figure is essential, the tutor must say so rather than guess.

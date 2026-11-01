@@ -59,3 +59,10 @@ services:
         value: "12"
       - key: AI_VISION_QUEUE_WAIT_SECONDS
         value: "15"
+
+      - key: VISION_TOTAL_BUDGET_SECONDS
+        value: "300"
+      - key: VISION_PROVIDER_TIMEOUT_SECONDS
+        value: "60"
+      - key: VISION_HTTP_TIMEOUT_SECONDS
+        value: "65"

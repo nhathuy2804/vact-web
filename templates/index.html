@@ -165,6 +165,11 @@
               class="px-3.5 py-2 rounded-xl text-sm transition">
               📚 Thư viện Đề
             </button>
+            <button @click="switchTab('dashboard')"
+              :class="activeTab === 'dashboard' ? 'bg-violet-50 text-violet-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
+              class="px-3.5 py-2 rounded-xl text-sm transition whitespace-nowrap">
+              📊 Dashboard
+            </button>
             <button @click="switchTab('mistakes')"
               :class="activeTab === 'mistakes' ? 'bg-rose-50 text-rose-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
               class="px-3.5 py-2 rounded-xl text-sm transition flex items-center gap-1.5">
@@ -262,6 +267,123 @@
           </div>
         </template>
       </div>
+    </main>
+
+    <!-- TAB: DASHBOARD THỐNG KÊ & XẾP HẠNG -->
+    <main x-show="activeTab === 'dashboard'" class="max-w-7xl w-full mx-auto px-4 py-8 flex-1 space-y-6">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 class="text-2xl font-bold text-slate-900">📊 Dashboard học tập</h1>
+          <p class="text-sm text-slate-500">Tổng hợp độ chính xác theo từng phân môn và bảng xếp hạng chung.</p>
+        </div>
+        <button @click="loadDashboard()" :disabled="dashboardLoading" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold hover:bg-slate-50 disabled:opacity-50">
+          ↻ <span x-text="dashboardLoading ? 'Đang cập nhật…' : 'Làm mới' "></span>
+        </button>
+      </div>
+
+      <div x-show="dashboardLoading && !dashboardData" class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">Đang tổng hợp kết quả làm bài…</div>
+      <div x-show="dashboardError" x-text="dashboardError" class="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"></div>
+
+      <template x-if="dashboardData && dashboardData.personal">
+        <div class="space-y-6">
+          <div class="grid grid-cols-2 xl:grid-cols-4 gap-3">
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+              <div class="text-xs text-slate-500">Số lần nộp bài</div>
+              <div class="text-2xl font-extrabold text-slate-900 mt-1 tabular-nums" x-text="dashboardData.personal.attempt_count"></div>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+              <div class="text-xs text-slate-500">Điểm trung bình quy đổi</div>
+              <div class="text-2xl font-extrabold text-indigo-700 mt-1 tabular-nums" x-text="dashboardData.personal.average_score_1200 + '/1200'"></div>
+              <div class="text-[11px] text-slate-400" x-text="dashboardData.personal.average_percent + '% trung bình mỗi đề'"></div>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+              <div class="text-xs text-slate-500">Tỷ lệ đúng toàn bộ câu đã làm</div>
+              <div class="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums" x-text="dashboardData.personal.overall_question_accuracy + '%' "></div>
+              <div class="text-[11px] text-slate-400" x-text="dashboardData.personal.correct_questions + '/' + dashboardData.personal.answered_questions + ' câu đúng'"></div>
+            </div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+              <div class="text-xs text-slate-500">Thứ hạng hiện tại</div>
+              <div class="text-2xl font-extrabold text-amber-600 mt-1 tabular-nums" x-text="dashboardData.personal.rank ? '#' + dashboardData.personal.rank : '—'"></div>
+              <div class="text-[11px] text-slate-400" x-text="dashboardData.leaderboard_total + ' thành viên có kết quả'"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 xl:grid-cols-5 gap-5">
+            <section class="xl:col-span-3 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+              <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
+                <div>
+                  <h2 class="font-bold text-slate-900">Biểu đồ nhện – Độ chính xác theo phân môn</h2>
+                  <p class="text-xs text-slate-500 mt-1">Tổng số câu đúng chia tổng số câu đã làm ở tất cả đề.</p>
+                </div>
+                <span class="text-[11px] rounded-full bg-violet-50 text-violet-700 px-2.5 py-1 font-semibold">Tỷ lệ đúng (%)</span>
+              </div>
+              <div class="w-full flex justify-center overflow-hidden">
+                <svg viewBox="0 0 480 360" role="img" aria-label="Biểu đồ nhện tỷ lệ câu đúng theo bốn phân môn" class="w-full max-w-[560px] h-auto">
+                  <g fill="none" stroke="#e2e8f0" stroke-width="1.5">
+                    <polygon points="230,55 335,160 230,265 125,160" />
+                    <polygon points="230,81.25 308.75,160 230,238.75 151.25,160" />
+                    <polygon points="230,107.5 282.5,160 230,212.5 177.5,160" />
+                    <polygon points="230,133.75 256.25,160 230,186.25 203.75,160" />
+                    <line x1="230" y1="55" x2="230" y2="265" />
+                    <line x1="125" y1="160" x2="335" y2="160" />
+                  </g>
+                  <g fill="#94a3b8" font-size="10">
+                    <text x="239" y="57">100%</text><text x="239" y="83">75%</text><text x="239" y="110">50%</text><text x="239" y="136">25%</text>
+                  </g>
+                  <polygon :points="dashboardRadarPoints()" fill="rgba(99,102,241,0.20)" stroke="#6366f1" stroke-width="3" stroke-linejoin="round"></polygon>
+                  <template x-for="point in dashboardRadarDots()" :key="point.section">
+                    <circle :cx="point.x" :cy="point.y" r="5" fill="#4f46e5" stroke="white" stroke-width="2"></circle>
+                  </template>
+                  <g fill="#334155" font-size="12" font-weight="600">
+                    <text x="230" y="25" text-anchor="middle">Tiếng Việt</text>
+                    <text x="355" y="164" text-anchor="start">Tiếng Anh</text>
+                    <text x="230" y="293" text-anchor="middle">Toán học</text>
+                    <text x="105" y="164" text-anchor="end">Tư duy khoa học</text>
+                  </g>
+                </svg>
+              </div>
+              <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mt-1">
+                <template x-for="section in dashboardData.personal.sections" :key="section.section">
+                  <div class="rounded-xl bg-slate-50 border border-slate-100 p-3">
+                    <div class="text-[11px] text-slate-500" x-text="section.section"></div>
+                    <div class="text-lg font-extrabold text-indigo-700 tabular-nums" x-text="section.has_data ? section.percent + '%' : '—'"></div>
+                    <div class="text-[10px] text-slate-400" x-text="section.correct + '/' + section.total + ' câu đúng'"></div>
+                  </div>
+                </template>
+              </div>
+              <p x-show="dashboardData.personal.attempt_count === 0" class="text-center text-xs text-slate-500 mt-3">Nộp ít nhất một đề để biểu đồ có dữ liệu.</p>
+            </section>
+
+            <section class="xl:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+              <div class="flex items-start justify-between gap-2 mb-3">
+                <div>
+                  <h2 class="font-bold text-slate-900">🏆 Bảng xếp hạng chung</h2>
+                  <p class="text-xs text-slate-500 mt-1">Xếp theo điểm trung bình của các lần nộp.</p>
+                </div>
+                <span class="text-[11px] rounded-full bg-amber-50 text-amber-700 px-2.5 py-1 font-semibold" x-text="dashboardData.leaderboard_total + ' người'"></span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs">
+                  <thead><tr class="text-slate-500 border-b border-slate-100"><th class="py-2 pr-2">#</th><th class="py-2 pr-2">Thành viên</th><th class="py-2 pr-2 text-right">TB %</th><th class="py-2 pr-2 text-right">TB /1200</th><th class="py-2 text-right">Số đề</th></tr></thead>
+                  <tbody>
+                    <template x-for="person in dashboardData.leaderboard" :key="person.rank + '-' + person.display_name">
+                      <tr class="border-b border-slate-50" :class="person.is_current_user ? 'bg-indigo-50 font-semibold' : ''">
+                        <td class="py-2.5 pr-2 tabular-nums" x-text="person.rank"></td>
+                        <td class="py-2.5 pr-2 max-w-[150px] truncate" x-text="person.display_name"></td>
+                        <td class="py-2.5 pr-2 text-right tabular-nums" x-text="person.average_percent.toFixed(1) + '%' "></td>
+                        <td class="py-2.5 pr-2 text-right tabular-nums" x-text="person.average_score_1200 + '/1200'"></td>
+                        <td class="py-2.5 text-right tabular-nums" x-text="person.attempts"></td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+              <p x-show="dashboardData.leaderboard.length === 0" class="text-center text-xs text-slate-500 py-8">Chưa có thành viên nào nộp bài.</p>
+              <p class="text-[10px] text-slate-400 mt-3" x-text="dashboardData.leaderboard_note"></p>
+            </section>
+          </div>
+        </div>
+      </template>
     </main>
 
     <!-- TAB: LỊCH SỬ CÁC LẦN LÀM BÀI -->
@@ -619,6 +741,7 @@
               <p class="text-xs text-emerald-900 mt-1">Dùng khi AI không đọc được PDF hoặc bạn đã chuẩn hóa đề bằng ChatGPT/công cụ khác. ZIP được kiểm tra và nạp vào trình biên tập; website không tự lưu đề cho đến khi bạn bấm “Lưu Đề Thi Vào Thư Viện”.</p>
             </div>
             <a href="/static/vact-exam-package-template.zip" download class="px-3 py-2 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100">Tải ZIP mẫu + JSON mẫu</a>
+            <a href="/static/vact-zip-ai-prompt-vi.txt" download class="px-3 py-2 rounded-lg bg-white border border-indigo-300 text-indigo-800 text-xs font-bold hover:bg-indigo-100">Tải Master Prompt cho AI khác</a>
           </div>
           <div class="flex flex-wrap items-center gap-3">
             <input type="file" accept=".zip,application/zip,application/x-zip-compressed" @change="handlePackageUpload($event)" :disabled="isImportingPackage" class="text-xs text-slate-700 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-700 file:text-white" />
@@ -929,7 +1052,7 @@
     <!-- =================================================================== -->
     <div class="fixed bottom-5 right-5 z-40">
       <!-- Nút mở bong bóng -->
-      <button x-show="!aiChatOpen" @click="aiChatOpen = true"
+      <button x-show="!aiChatOpen" @click="openAiChat()"
         class="flex items-center gap-2 px-4 py-3 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-xl transition transform hover:scale-105">
         <span>🤖 Gia sư AI V-ACT</span>
       </button>
@@ -942,7 +1065,7 @@
             <div class="font-bold text-sm flex items-center gap-1.5">
               <span>🤖 Trợ lý AI Giải Đề V-ACT</span>
             </div>
-            <div class="text-[11px] text-indigo-200" x-text="aiActiveSection ? 'Đang nạp ngữ cảnh: ' + aiActiveLabel : 'Sẵn sàng hỗ trợ Toán, Khoa học, Anh, Việt'"></div>
+            <div class="text-[11px] text-indigo-200" x-text="aiActiveLabel || (currentExam ? 'Đang làm: ' + currentExam.title + ' • nhập “giải câu 61” để tra câu' : 'Sẵn sàng hỗ trợ Toán, Khoa học, Anh, Việt')"></div>
           </div>
           <button @click="aiChatOpen = false" class="text-white/80 hover:text-white text-lg font-bold px-2">✕</button>
         </div>
@@ -967,7 +1090,7 @@
 
         <!-- Ô nhập câu hỏi -->
         <form @submit.prevent="sendAiMessage()" class="p-3 bg-white border-t border-slate-200 flex gap-2">
-          <input type="text" x-model="aiInput" placeholder="Hỏi cách giải nhanh, bản chất công thức..."
+          <input type="text" x-model="aiInput" placeholder="Ví dụ: Giải câu 61, vì sao chọn B?..."
             class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
           <button type="submit" :disabled="aiLoading"
             class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white text-xs font-bold">
@@ -1048,6 +1171,9 @@
 
         mistakes: [],
         submissions: [],
+        dashboardData: null,
+        dashboardLoading: false,
+        dashboardError: '',
         mistakeSectionFilter: 'ALL',
         mistakeStatusFilter: 'unmastered',
         mistakeRetryMode: false,
@@ -1058,10 +1184,12 @@
         aiActiveSection: 'Toán học',
         aiActiveLabel: '',
         aiQuestionContext: '',
+        aiExamId: null,
+        aiQuestionNumber: null,
         aiInput: '',
         aiLoading: false,
         aiMessages: [
-          { role: 'assistant', content: 'Chào bạn! Khi đang làm bài hoặc xem Sổ tay lỗi sai, hãy bấm nút **🤖 Hỏi AI câu này** ở bất kỳ câu nào — mình sẽ tự động đọc đề và lời giải gốc của câu đó để giải thích chi tiết cho bạn!' }
+          { role: 'assistant', content: 'Chào bạn! Khi đang làm đề, bạn có thể mở trợ lý và hỏi trực tiếp **“giải câu 61”**. Mình sẽ tự lấy phần chữ, đoạn dẫn và phương án từ đề đang mở — không gửi hình ảnh và không dùng Vision. Bạn cũng có thể bấm “Hỏi AI câu này” ngay trên từng câu.' }
         ],
 
         // Admin Importer & PDF.js
@@ -1210,7 +1338,54 @@
           if (tab === 'library') await this.loadLibrary();
           if (tab === 'mistakes') await this.loadMistakes();
           if (tab === 'history') await this.loadSubmissions();
+          if (tab === 'dashboard') await this.loadDashboard();
           this.$nextTick(() => this.renderAllMath());
+        },
+
+        async loadDashboard() {
+          this.dashboardLoading = true;
+          this.dashboardError = '';
+          try {
+            const resp = await fetch('/api/dashboard', { headers: this.headers() });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || 'Không tải được dashboard.');
+            this.dashboardData = data;
+          } catch (error) {
+            this.dashboardError = error.message || 'Không thể tải dữ liệu dashboard.';
+          } finally {
+            this.dashboardLoading = false;
+          }
+        },
+
+        dashboardSectionValue(sectionName) {
+          return this.dashboardData?.personal?.sections?.find(s => s.section === sectionName)?.percent || 0;
+        },
+
+        dashboardRadarPoints() {
+          const centerX = 230, centerY = 160, radius = 105;
+          const values = [
+            this.dashboardSectionValue('Tiếng Việt'),
+            this.dashboardSectionValue('Tiếng Anh'),
+            this.dashboardSectionValue('Toán học'),
+            this.dashboardSectionValue('Tư duy khoa học')
+          ];
+          const angles = [-90, 0, 90, 180];
+          return values.map((value, index) => {
+            const angle = angles[index] * Math.PI / 180;
+            const r = radius * Math.max(0, Math.min(100, value)) / 100;
+            return `${centerX + Math.cos(angle) * r},${centerY + Math.sin(angle) * r}`;
+          }).join(' ');
+        },
+
+        dashboardRadarDots() {
+          const centerX = 230, centerY = 160, radius = 105;
+          const sections = this.dashboardData?.personal?.sections || [];
+          const angleBySection = { 'Tiếng Việt': -90, 'Tiếng Anh': 0, 'Toán học': 90, 'Tư duy khoa học': 180 };
+          return sections.map(section => {
+            const angle = (angleBySection[section.section] ?? 0) * Math.PI / 180;
+            const r = radius * Math.max(0, Math.min(100, section.percent || 0)) / 100;
+            return { section: section.section, x: centerX + Math.cos(angle) * r, y: centerY + Math.sin(angle) * r };
+          });
         },
 
         async loadSubmissions() {
@@ -1232,6 +1407,12 @@
           const resp = await fetch(`/api/exams/${examId}`, { headers: this.headers() });
           if (!resp.ok) return alert('Không thể tải đề thi.');
           this.currentExam = await resp.json();
+          // Reset tutor context when switching to a different exam.
+          this.aiExamId = null;
+          this.aiQuestionNumber = null;
+          this.aiQuestionContext = '';
+          this.aiActiveSection = '';
+          this.aiActiveLabel = `Đang làm: ${this.currentExam.title} • nhập “giải câu 61” để tra câu`;
           this.examMode = mode;
           this.sectionFilter = 'ALL';
           this.examSubmitted = false;
@@ -1492,21 +1673,32 @@
         // ===================================================================
         // BONG BÓNG CHAT AI TRỢ GIÚP
         // ===================================================================
+        openAiChat() {
+          this.aiChatOpen = true;
+          if (this.currentExam && !this.aiActiveLabel) {
+            this.aiActiveLabel = `Đang làm: ${this.currentExam.title} • có thể hỏi “giải câu 61”`;
+          }
+          this.$nextTick(() => this.renderAllMath());
+        },
+
         openAiForQuestion(q) {
           this.aiChatOpen = true;
           this.aiActiveSection = q.section || 'Toán học';
           this.aiActiveLabel = `Câu ${q.number} (${this.aiActiveSection})`;
+          this.aiExamId = this.activeTab === 'exam_room' ? (this.currentExam?.id || null) : null;
+          this.aiQuestionNumber = this.aiExamId ? (Number(q.number) || null) : null;
           this.aiQuestionContext = [
             q.passage ? `Đoạn thông tin: ${q.passage}` : '',
             `Câu ${q.number}: ${q.stem}`,
             `A. ${q.options?.A || ''} | B. ${q.options?.B || ''} | C. ${q.options?.C || ''} | D. ${q.options?.D || ''}`,
-            `Đáp án đúng: ${q.correct_answer}`,
-            q.explanation ? `Lời giải gốc trong đề: ${q.explanation}` : ''
+            q.correct_answer ? `Đáp án đúng: ${q.correct_answer}` : '',
+            q.explanation ? `Lời giải gốc trong đề: ${q.explanation}` : '',
+            q.image_data && !this.examSubmitted ? 'Câu có hình minh họa; chế độ chat không gửi ảnh.' : ''
           ].filter(Boolean).join('\n');
 
           this.aiMessages.push({
             role: 'assistant',
-            content: `Mình đã nạp đề và lời giải gốc của **Câu ${q.number} (${this.aiActiveSection})**. Bạn muốn mình giải thích chi tiết bước nào hay giải nhanh câu này?`
+            content: `Mình đã nạp **Câu ${q.number} (${this.aiActiveSection})**. Bạn có thể hỏi trực tiếp cách giải, bản chất công thức hoặc vì sao chọn một phương án.`
           });
           this.$nextTick(() => this.renderAllMath());
         },
@@ -1519,12 +1711,30 @@
           this.aiLoading = true;
 
           try {
+            // Infer a question number from natural language while an exam is open.
+            // The backend then loads the text/options from PostgreSQL; no image/Vision.
+            const numberMatch = text.match(/(?:câu|question)\s*(?:số\s*)?#?\s*(\d{1,3})/i);
+            if (numberMatch && this.currentExam && this.activeTab === 'exam_room') {
+              const parsedNumber = Number(numberMatch[1]);
+              const matched = this.currentExam.questions?.find(q => Number(q.number) === parsedNumber);
+              this.aiExamId = this.currentExam.id;
+              this.aiQuestionNumber = parsedNumber;
+              this.aiQuestionContext = '';
+              if (matched) {
+                this.aiActiveSection = matched.section || this.aiActiveSection;
+                this.aiActiveLabel = `Câu ${parsedNumber} (${this.aiActiveSection})`;
+              } else {
+                this.aiActiveLabel = `Đang tra câu ${parsedNumber} trong ${this.currentExam.title}`;
+              }
+            }
             const resp = await fetch('/api/ai/chat', {
               method: 'POST',
               headers: this.headers(),
               body: JSON.stringify({
                 section: this.aiActiveSection,
                 question_context: this.aiQuestionContext,
+                exam_id: this.aiExamId,
+                question_number: this.aiQuestionNumber,
                 user_message: text
               })
             });

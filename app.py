@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import (
     create_engine, Column, Integer, String, Text, Boolean, DateTime, ForeignKey,
-    inspect, text
+    inspect, text, func
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 
@@ -94,6 +94,11 @@ AI_VISION_QUEUE_WAIT_SECONDS = bounded_env_int("AI_VISION_QUEUE_WAIT_SECONDS", 1
 # Bound generated output so OpenRouter does not reserve a model-wide 65k token
 # allowance when the account has a much smaller credit balance.
 VISION_MAX_OUTPUT_TOKENS = bounded_env_int("VISION_MAX_OUTPUT_TOKENS", 8192, 1024, 12000)
+# A full provider round can exceed the previous 80-second ceiling. Render web
+# services support long-running HTTP responses; this budget remains bounded.
+VISION_TOTAL_BUDGET_SECONDS = bounded_env_int("VISION_TOTAL_BUDGET_SECONDS", 300, 90, 900)
+VISION_PROVIDER_TIMEOUT_SECONDS = bounded_env_int("VISION_PROVIDER_TIMEOUT_SECONDS", 60, 10, 180)
+VISION_HTTP_TIMEOUT_SECONDS = bounded_env_int("VISION_HTTP_TIMEOUT_SECONDS", 65, 10, 240)
 MAX_PACKAGE_UPLOAD_BYTES = 25_000_000
 MAX_PACKAGE_UNCOMPRESSED_BYTES = 35_000_000
 MAX_PACKAGE_IMAGE_BYTES = 1_050_000
@@ -797,7 +802,11 @@ class AIRouter:
         }
 
     @staticmethod
-    async def call_gemini(api_key: str, model: str, prompt: str, images_b64: List[str] = None, json_mode: bool = False) -> str:
+    async def call_gemini(
+        api_key: str, model: str, prompt: str,
+        images_b64: List[str] = None, json_mode: bool = False,
+        request_timeout_seconds: Optional[float] = None
+    ) -> str:
         if not api_key:
             raise ValueError("Chưa cấu hình Gemini API Key")
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
@@ -821,7 +830,8 @@ class AIRouter:
         if json_mode:
             payload["generationConfig"]["responseMimeType"] = "application/json"
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(32.0, connect=8.0)) as client:
+        request_timeout = float(request_timeout_seconds or 32.0)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(request_timeout, connect=min(10.0, request_timeout))) as client:
             resp = await client.post(url, json=payload)
             if resp.status_code != 200:
                 raise RuntimeError(f"Gemini {model} HTTP {resp.status_code}: {resp.text[:200]}")
@@ -847,7 +857,8 @@ class AIRouter:
         images_b64: List[str] = None,
         extra_headers: dict = None,
         json_mode: bool = False,
-        max_tokens: Optional[int] = None
+        max_tokens: Optional[int] = None,
+        request_timeout_seconds: Optional[float] = None
     ) -> str:
         if not api_key:
             raise ValueError(f"Chưa cấu hình API Key cho {base_url}")
@@ -877,7 +888,8 @@ class AIRouter:
             payload[token_limit_field] = max(1, int(max_tokens))
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
-        async with httpx.AsyncClient(timeout=httpx.Timeout(32.0, connect=8.0)) as client:
+        request_timeout = float(request_timeout_seconds or 32.0)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(request_timeout, connect=min(10.0, request_timeout))) as client:
             resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
             # OpenRouter may reject a request when its default max-token reservation
             # is larger than the account's remaining credit. Retry once with 90% of
@@ -1036,17 +1048,21 @@ VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
 
         # Never route a vision/OCR task to a text-only provider. Skip unconfigured
         # providers explicitly so diagnostics show the real reason for fallback.
+        # If all providers in a round fail transiently, retry the complete queue
+        # until the configured total budget expires.
         queue = []
         errors = []
         if keys["gemini"]:
             queue.extend([
                 (f"Gemini Vision • {GEMINI_VISION_MODEL}", lambda: cls.call_gemini(
                     keys["gemini"], GEMINI_VISION_MODEL, prompt,
-                    images_b64=page_images_b64, json_mode=True
+                    images_b64=page_images_b64, json_mode=True,
+                    request_timeout_seconds=VISION_HTTP_TIMEOUT_SECONDS
                 )),
                 (f"Gemini Vision • {GEMINI_VISION_FALLBACK_MODEL}", lambda: cls.call_gemini(
                     keys["gemini"], GEMINI_VISION_FALLBACK_MODEL, prompt,
-                    images_b64=page_images_b64, json_mode=True
+                    images_b64=page_images_b64, json_mode=True,
+                    request_timeout_seconds=VISION_HTTP_TIMEOUT_SECONDS
                 )),
             ])
         else:
@@ -1056,7 +1072,8 @@ VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
             queue.append((f"OpenRouter Vision • {OPENROUTER_VISION_MODEL}", lambda: cls.call_openai_compatible(
                 "https://openrouter.ai/api/v1", keys["openrouter"], OPENROUTER_VISION_MODEL,
                 prompt, images_b64=page_images_b64, json_mode=True,
-                max_tokens=VISION_MAX_OUTPUT_TOKENS
+                max_tokens=VISION_MAX_OUTPUT_TOKENS,
+                request_timeout_seconds=VISION_HTTP_TIMEOUT_SECONDS
             )))
         else:
             errors.append("OpenRouter Vision: bỏ qua vì chưa cấu hình OPENROUTER_API_KEY.")
@@ -1065,7 +1082,8 @@ VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
             queue.append((f"xKiro Vision • {keys['xkiro_model']}", lambda: cls.call_openai_compatible(
                 keys["xkiro_base_url"], keys["xkiro"], keys["xkiro_model"],
                 prompt, images_b64=page_images_b64, json_mode=True,
-                max_tokens=VISION_MAX_OUTPUT_TOKENS
+                max_tokens=VISION_MAX_OUTPUT_TOKENS,
+                request_timeout_seconds=VISION_HTTP_TIMEOUT_SECONDS
             )))
         else:
             errors.append("xKiro Vision: bỏ qua vì chưa cấu hình XKIRO_API_KEY.")
@@ -1076,12 +1094,12 @@ VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
                 detail="Chưa cấu hình API key cho bất kỳ nhà cung cấp Vision nào. Hãy cấu hình Gemini, OpenRouter hoặc xKiro; hoặc dùng chức năng nhập ZIP không cần AI."
             )
 
-        deadline = time.monotonic() + 80.0
-        remaining = deadline - time.monotonic()
+        deadline = time.monotonic() + VISION_TOTAL_BUDGET_SECONDS
+        started_at = time.monotonic()
         try:
             await asyncio.wait_for(
                 AI_VISION_SEMAPHORE.acquire(),
-                timeout=min(AI_VISION_QUEUE_WAIT_SECONDS, remaining)
+                timeout=min(AI_VISION_QUEUE_WAIT_SECONDS, max(0.1, deadline - time.monotonic()))
             )
         except asyncio.TimeoutError:
             raise HTTPException(
@@ -1090,49 +1108,75 @@ VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
             )
 
         try:
-            for provider_label, fn in queue:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    errors.append("Đã hết ngân sách thời gian cho hàng chờ Vision (80 giây).")
-                    break
-                try:
-                    raw_out = await asyncio.wait_for(fn(), timeout=min(28.0, remaining))
-                    cleaned = raw_out.strip()
-                    if cleaned.startswith("```"):
-                        cleaned = cleaned.split("\n", 1)[-1]
-                        if cleaned.endswith("```"):
-                            cleaned = cleaned.rsplit("```", 1)[0]
-                    if not cleaned.startswith("{"):
-                        first_brace = cleaned.find("{")
-                        last_brace = cleaned.rfind("}")
-                        if first_brace >= 0 and last_brace > first_brace:
-                            cleaned = cleaned[first_brace:last_brace + 1]
-                    parsed = json.loads(cleaned.strip())
-                    if isinstance(parsed, list):
-                        parsed = {"questions": parsed}
-                    questions = parsed.get("questions", []) if isinstance(parsed, dict) else []
-                    if not isinstance(questions, list):
-                        raise ValueError("JSON trả về không chứa mảng questions hợp lệ.")
-                    if not questions:
-                        raise ValueError("AI trả về mảng questions rỗng; chuyển sang provider Vision tiếp theo.")
-                    if any(not isinstance(question, dict) for question in questions):
-                        raise ValueError("Mảng questions có phần tử không phải object; chuyển sang provider Vision tiếp theo.")
-                    return {"questions": questions, "provider": provider_label}
-                except Exception as e:
-                    if isinstance(e, (asyncio.TimeoutError, httpx.TimeoutException)):
-                        reason = "hết thời gian chờ phản hồi (timeout)"
-                    elif isinstance(e, httpx.RequestError):
-                        reason = f"lỗi kết nối {type(e).__name__}: {str(e) or 'không có chi tiết'}"
-                    else:
-                        reason = str(e).strip() or f"{type(e).__name__} (không có thông báo chi tiết)"
-                    errors.append(f"{provider_label}: {reason}")
-                    continue
+            active_queue = list(queue)
+            round_number = 0
+            while active_queue and time.monotonic() < deadline:
+                round_number += 1
+                for provider_label, fn in list(active_queue):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    try:
+                        raw_out = await asyncio.wait_for(
+                            fn(), timeout=min(float(VISION_PROVIDER_TIMEOUT_SECONDS), remaining)
+                        )
+                        cleaned = raw_out.strip()
+                        if cleaned.startswith("```"):
+                            cleaned = cleaned.split("\n", 1)[-1]
+                            if cleaned.endswith("```"):
+                                cleaned = cleaned.rsplit("```", 1)[0]
+                        if not cleaned.startswith("{"):
+                            first_brace = cleaned.find("{")
+                            last_brace = cleaned.rfind("}")
+                            if first_brace >= 0 and last_brace > first_brace:
+                                cleaned = cleaned[first_brace:last_brace + 1]
+                        parsed = json.loads(cleaned.strip())
+                        if isinstance(parsed, list):
+                            parsed = {"questions": parsed}
+                        questions = parsed.get("questions", []) if isinstance(parsed, dict) else []
+                        if not isinstance(questions, list):
+                            raise ValueError("JSON trả về không chứa mảng questions hợp lệ.")
+                        if not questions:
+                            raise ValueError("AI trả về mảng questions rỗng; sẽ thử lại hàng chờ Vision.")
+                        if any(not isinstance(question, dict) for question in questions):
+                            raise ValueError("Mảng questions có phần tử không phải object; sẽ thử lại hàng chờ Vision.")
+                        return {
+                            "questions": questions,
+                            "provider": provider_label,
+                            "round": round_number,
+                            "elapsed_seconds": round(time.monotonic() - started_at, 1)
+                        }
+                    except Exception as e:
+                        if isinstance(e, (asyncio.TimeoutError, httpx.TimeoutException)):
+                            reason = f"hết thời gian chờ phản hồi sau tối đa {VISION_PROVIDER_TIMEOUT_SECONDS} giây (timeout)"
+                        elif isinstance(e, httpx.RequestError):
+                            reason = f"lỗi kết nối {type(e).__name__}: {str(e) or 'không có chi tiết'}"
+                        else:
+                            reason = str(e).strip() or f"{type(e).__name__} (không có thông báo chi tiết)"
+                        errors.append(f"Lượt {round_number} • {provider_label}: {reason}")
+
+                        # Do not waste the remaining budget on permanent credentials,
+                        # credit, invalid-model, or malformed-request errors. Transient
+                        # timeouts, 429, 5xx and malformed model output remain retryable.
+                        status_match = re.search(r"HTTP\s+(400|401|402|403|404|405|413|422)\b", reason)
+                        if status_match:
+                            active_queue = [item for item in active_queue if item[0] != provider_label]
+                if active_queue and time.monotonic() < deadline:
+                    await asyncio.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
         finally:
             AI_VISION_SEMAPHORE.release()
 
+        elapsed = round(time.monotonic() - started_at, 1)
+        budget_text = f"hết ngân sách thời gian Vision ({VISION_TOTAL_BUDGET_SECONDS} giây; đã chạy {round_number} lượt; {elapsed} giây)."
+        if not active_queue:
+            budget_text = "Các provider còn lại đều trả lỗi cấu hình/credit/model không thể khắc phục bằng retry."
+        # Bound the diagnostic payload so a long retry cycle cannot create an
+        # enormous HTTP response for the browser or an external caller.
+        diagnostic_lines = errors[-24:]
+        prefix = ["Đã thử lại tuần tự hết các model còn khả dụng." if round_number > 1 else "Đã thử một lượt hàng chờ Vision."]
         raise HTTPException(
             status_code=503,
-            detail="Không thể phân tích cụm trang PDF qua các AI trong hàng chờ. Chi tiết: " + " | ".join(errors)
+            detail="Không thể phân tích cụm trang PDF. " + budget_text + " " + " ".join(prefix) + " Chi tiết gần nhất: " + " | ".join(diagnostic_lines)
         )
 
 
@@ -1255,6 +1299,8 @@ class MistakeUpdateRequest(BaseModel):
 class ChatTutorRequest(BaseModel):
     section: str = "Toán học"
     question_context: str = ""
+    exam_id: Optional[int] = None
+    question_number: Optional[int] = None
     user_message: str
 
 
@@ -1298,6 +1344,17 @@ async def serve_spa(request: Request):
     page_html = page_html.replace("__PUBLIC_BASE_URL__", html_module.escape(base_url, quote=True))
     page_html = page_html.replace("__GOOGLE_SITE_VERIFICATION_META__", verification_meta)
     return HTMLResponse(content=page_html)
+
+
+@app.api_route("/cron/ping", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/ping", methods=["GET", "HEAD"], include_in_schema=False)
+async def cron_ping():
+    """Tiny liveness response for external cron monitors; intentionally skips DB and HTML."""
+    return Response(
+        content=b"ok",
+        media_type="text/plain",
+        headers={"Cache-Control": "no-store", "X-VACT-Ping": "1"}
+    )
 
 
 @app.get("/healthz")
@@ -1455,6 +1512,112 @@ async def api_admin_get_exam(
         "duration_minutes": ex.duration_minutes,
         "total_questions": len(questions),
         "questions": questions
+    }
+
+
+@app.get("/api/dashboard")
+async def api_dashboard(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Personal section radar + private-group leaderboard based on submitted exams."""
+    section_names = ["Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học"]
+    my_rows = db.query(Submission).filter(
+        Submission.user_id == current_user.id
+    ).order_by(Submission.created_at.asc(), Submission.id.asc()).all()
+
+    section_totals = {name: {"correct": 0, "total": 0} for name in section_names}
+    normalized_attempt_percentages = []
+    best_pct = 0.0
+    for row in my_rows:
+        maximum = max(int(row.total_questions or 0) * 10, 1)
+        pct = max(0.0, min(100.0, float(row.total_score or 0) / maximum * 100.0))
+        normalized_attempt_percentages.append(pct)
+        best_pct = max(best_pct, pct)
+        try:
+            section_stats = json.loads(row.section_scores_json or "{}")
+        except (TypeError, json.JSONDecodeError):
+            section_stats = {}
+        if not isinstance(section_stats, dict):
+            continue
+        for name, stats in section_stats.items():
+            if name not in section_totals or not isinstance(stats, dict):
+                continue
+            try:
+                section_totals[name]["correct"] += max(0, int(stats.get("correct", 0)))
+                section_totals[name]["total"] += max(0, int(stats.get("total", 0)))
+            except (TypeError, ValueError):
+                continue
+
+    section_percentages = []
+    for name in section_names:
+        stats = section_totals[name]
+        percent = (stats["correct"] / stats["total"] * 100.0) if stats["total"] else 0.0
+        section_percentages.append({
+            "section": name,
+            "correct": stats["correct"],
+            "total": stats["total"],
+            "percent": round(percent, 1),
+            "has_data": stats["total"] > 0,
+        })
+
+    my_avg_pct = sum(normalized_attempt_percentages) / len(normalized_attempt_percentages) if normalized_attempt_percentages else 0.0
+    my_total_questions = sum(section_totals[name]["total"] for name in section_names)
+    my_total_correct = sum(section_totals[name]["correct"] for name in section_names)
+
+    # Aggregate by account in SQL; only public display name and aggregate metrics
+    # are returned (never username, email, IDs, individual attempt details).
+    leaderboard_rows = db.query(
+        User.id,
+        User.full_name,
+        User.username,
+        func.count(Submission.id).label("attempts"),
+        func.avg(
+            Submission.total_score * 100.0 /
+            func.nullif(Submission.total_questions * 10, 0)
+        ).label("avg_percent"),
+        func.max(
+            Submission.total_score * 100.0 /
+            func.nullif(Submission.total_questions * 10, 0)
+        ).label("best_percent")
+    ).join(Submission, Submission.user_id == User.id).group_by(
+        User.id, User.full_name, User.username
+    ).all()
+
+    leaderboard = []
+    for row in leaderboard_rows:
+        average = float(row.avg_percent or 0.0)
+        leaderboard.append({
+            "is_current_user": row.id == current_user.id,
+            "display_name": (row.full_name or row.username or "Thành viên")[:100],
+            "attempts": int(row.attempts or 0),
+            "average_percent": round(max(0.0, min(100.0, average)), 1),
+            "average_score_1200": round(max(0.0, min(100.0, average)) * 12.0),
+            "best_percent": round(float(row.best_percent or 0.0), 1),
+        })
+    leaderboard.sort(key=lambda item: (-item["average_percent"], -item["attempts"], item["display_name"].casefold()))
+    for index, item in enumerate(leaderboard, start=1):
+        item["rank"] = index
+
+    my_rank = next((item["rank"] for item in leaderboard if item["is_current_user"]), None)
+    top_leaderboard = leaderboard[:50]
+
+    return {
+        "personal": {
+            "display_name": current_user.full_name,
+            "attempt_count": len(my_rows),
+            "average_percent": round(my_avg_pct, 1),
+            "average_score_1200": round(my_avg_pct * 12.0),
+            "best_percent": round(best_pct, 1),
+            "overall_question_accuracy": round((my_total_correct / my_total_questions * 100.0), 1) if my_total_questions else 0.0,
+            "correct_questions": my_total_correct,
+            "answered_questions": my_total_questions,
+            "rank": my_rank,
+            "sections": section_percentages,
+        },
+        "leaderboard": top_leaderboard,
+        "leaderboard_total": len(leaderboard),
+        "leaderboard_note": "Xếp hạng dựa trên điểm trung bình chuẩn hóa của tất cả lần nộp; mỗi đề được quy về phần trăm tối đa rồi mới lấy trung bình."
     }
 
 
@@ -1682,16 +1845,72 @@ async def api_ai_chat(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    section = req.section or "Toán học"
+    question_context = (req.question_context or "").strip()
+
+    # If the browser identifies a question number while an exam is open, load
+    # the authoritative question text from PostgreSQL. No PDF/image is sent to AI.
+    if req.exam_id is not None and req.question_number is not None:
+        if not 1 <= req.question_number <= 120:
+            raise HTTPException(status_code=400, detail="Số câu cần hỏi phải nằm trong khoảng 1–120.")
+        exam = db.query(Exam).filter(Exam.id == req.exam_id).first()
+        if not exam:
+            raise HTTPException(status_code=404, detail="Không tìm thấy đề thi đang mở.")
+        questions = json.loads(exam.questions_json or "[]")
+        question = next((q for q in questions if int(q.get("number", -1)) == req.question_number), None)
+        if not question:
+            raise HTTPException(status_code=404, detail=f"Đề '{exam.title}' không có câu {req.question_number}.")
+
+        section = question.get("section") or section
+        context_parts = [
+            f"Đề đang làm: {exam.title}",
+            f"Phân môn: {section}",
+            f"Câu {req.question_number}: {question.get('stem', '')}",
+            f"A. {question.get('options', {}).get('A', '')}",
+            f"B. {question.get('options', {}).get('B', '')}",
+            f"C. {question.get('options', {}).get('C', '')}",
+            f"D. {question.get('options', {}).get('D', '')}",
+        ]
+        if question.get("passage"):
+            context_parts.insert(2, f"Đoạn thông tin dùng chung: {question.get('passage')}")
+
+        # Reveal official key/explanation only if this user has already submitted
+        # this exam at least once; during a first attempt the tutor must solve it.
+        has_submitted_before = db.query(Submission.id).filter(
+            Submission.user_id == current_user.id,
+            Submission.exam_id == exam.id
+        ).first() is not None
+        if has_submitted_before:
+            if question.get("correct_answer"):
+                context_parts.append(f"Đáp án chính thức: {question.get('correct_answer')}")
+            if question.get("explanation"):
+                context_parts.append(f"Lời giải gốc trong đề: {question.get('explanation')}")
+        if question.get("image_data"):
+            context_parts.append(
+                "Câu hỏi có hình minh họa lưu trong đề, nhưng hình không được gửi cho trợ lý ở chế độ chat văn bản. "
+                "Nếu dữ kiện cần thiết nằm trong hình và không có mô tả bằng chữ, hãy nói rõ giới hạn và yêu cầu học sinh mô tả phần hình; tuyệt đối không tự suy đoán."
+            )
+        question_context = "\n".join(context_parts)
+
+    if len(question_context) > 18000:
+        question_context = question_context[:18000] + "\n[Ngữ cảnh đã được rút gọn để giới hạn token.]"
+
     full_prompt = f"""Bạn là Gia sư luyện thi Đánh giá năng lực ĐHQG TP.HCM (V-ACT) xuất sắc.
 Hãy giải thích ngắn gọn, súc tích, đi thẳng vào bản chất, dùng công thức LaTeX kẹp trong dấu $...$ hoặc $$...$$.
 
-THÔNG TIN CÂU HỎI ĐANG XEM (Phân môn: {req.section}):
-{req.question_context}
+QUY TẮC QUAN TRỌNG:
+- Nếu đã có nội dung câu hỏi trong ngữ cảnh, hãy tự giải câu đó; không yêu cầu học sinh chép lại đề.
+- Dùng đoạn dẫn, dữ kiện và bốn phương án được cung cấp; không tự tạo thêm dữ kiện.
+- Không có hình ảnh gửi kèm trong chat. Nếu câu phụ thuộc hình vẽ chưa được mô tả bằng chữ, phải nói rõ cần mô tả hình; không được đoán.
+- Nếu chưa có đáp án chính thức, hãy tự giải độc lập và nêu lập luận; không bịa rằng đã xem đáp án gốc.
+
+THÔNG TIN CÂU HỎI ĐANG XEM (Phân môn: {section}):
+{question_context or 'Chưa có câu hỏi cụ thể được chọn.'}
 
 CÂU HỎI CỦA HỌC SINH:
 {req.user_message}
 """
-    return await AIRouter.ask_tutor(db, req.section, full_prompt)
+    return await AIRouter.ask_tutor(db, section, full_prompt)
 
 
 # ==============================================================================
