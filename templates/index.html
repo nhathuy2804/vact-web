@@ -33,9 +33,48 @@
   <script src="https://cdn.tailwindcss.com"></script>
 
   <!-- KaTeX (Render công thức Toán/Lý/Hóa) -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css" integrity="sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG" crossorigin="anonymous" />
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js" integrity="sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js" integrity="sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz" crossorigin="anonymous"></script>
+  <script>
+    // jsDelivr là CDN chính. Nếu CDN chính lỗi mạng/SRI, tự chuyển sang unpkg
+    // cùng phiên bản KaTeX; không để lỗi tải thư viện làm công thức hiện raw mãi.
+    window.__vactMathAssetLoaded = function (kind) {
+      window.__vactMathAssets = window.__vactMathAssets || {};
+      window.__vactMathAssets[kind] = true;
+      window.dispatchEvent(new Event('vact-math-assets-ready'));
+    };
+    window.__vactLoadKatexFallback = function (kind) {
+      window.__vactMathFallbackRequested = window.__vactMathFallbackRequested || {};
+      if (window.__vactMathFallbackRequested[kind]) return;
+      window.__vactMathFallbackRequested[kind] = true;
+      const urls = {
+        css: 'https://unpkg.com/katex@0.19.1/dist/katex.min.css',
+        core: 'https://unpkg.com/katex@0.19.1/dist/katex.min.js',
+        auto: 'https://unpkg.com/katex@0.19.1/dist/contrib/auto-render.min.js'
+      };
+      const integrity = {
+        css: 'sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG',
+        core: 'sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE',
+        auto: 'sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz'
+      };
+      const done = () => window.__vactMathAssetLoaded(kind);
+      if (kind === 'css') {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet'; link.href = urls.css;
+        link.integrity = integrity.css; link.crossOrigin = 'anonymous';
+        link.onload = done;
+        document.head.appendChild(link);
+      } else {
+        const script = document.createElement('script');
+        script.src = urls[kind];
+        script.integrity = integrity[kind]; script.crossOrigin = 'anonymous';
+        script.onload = done;
+        script.onerror = () => { console.error('Không tải được KaTeX fallback:', kind); };
+        document.head.appendChild(script);
+      }
+    };
+  </script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css" integrity="sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG" crossorigin="anonymous" onerror="window.__vactLoadKatexFallback('css')" />
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js" integrity="sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE" crossorigin="anonymous" onload="window.__vactMathAssetLoaded('core')" onerror="window.__vactLoadKatexFallback('core')"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js" integrity="sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz" crossorigin="anonymous" onload="window.__vactMathAssetLoaded('auto')" onerror="window.__vactLoadKatexFallback('auto')"></script>
 
   <!-- Marked.js (Render bảng biểu Markdown & lời giải) -->
   <script src="https://cdn.jsdelivr.net/npm/marked@18.1.2/lib/marked.umd.js"></script>
@@ -66,6 +105,8 @@
     .prose-content th, .prose-content td { border: 1px solid #cbd5e1; padding: 0.45rem 0.65rem; text-align: center; }
     .prose-content th { background-color: #f1f5f9; font-weight: 600; }
     .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; }
+    .vact-katex-rendered { max-width: 100%; }
+    .vact-katex-rendered .katex-display { overflow-x: auto; overflow-y: hidden; }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen font-sans" x-data="vactApp()" x-init="initApp()">
@@ -1245,6 +1286,9 @@
         passwordError: '',
 
         async initApp() {
+          // Keep math rendering synchronized with Alpine's asynchronous x-html/x-for updates.
+          window.__vactAppInstance = this;
+          this.initMathObserver();
           // Persist the current draft when the tab is refreshed or closed.
           // If the browser restores this page from BFCache, restart its timer only
           // after the user returns to the active exam room.
@@ -2414,17 +2458,22 @@
         },
 
         renderRichText(raw) {
-          if (!raw) return '';
+          if (raw === null || raw === undefined || raw === '') return '';
           try {
-            // Bảo vệ các cụm công thức LaTeX trước khi chạy Marked.js để dấu _ và * trong công thức không bị biến thành in nghiêng
+            // Chuẩn hóa các entity dấu dollar do nguồn PDF/chat đôi khi escape.
+            const source = String(raw).replace(/&#36;|&dollar;/gi, '$');
+            // Bảo vệ đủ bốn kiểu delimiter trước Markdown: $$...$$, $...$,
+            // \[...\], \(...\). Nhờ vậy _, *, dấu ngoặc và lệnh LaTeX không
+            // bị Marked biến thành cú pháp Markdown.
             const mathBlocks = [];
-            let protectedText = String(raw).replace(/(\$\$[\s\S]*?\$\$|\$[^\$\n]+?\$)/g, match => {
-              mathBlocks.push(match);
-              return `@@MATH_BLOCK_${mathBlocks.length - 1}@@`;
+            const mathPattern = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\]|(?<!\\)\$(?!\$)[^\n$]+?(?<!\\)\$)/g;
+            const protectedText = source.replace(mathPattern, match => {
+              const index = mathBlocks.push(match) - 1;
+              return `VACTMATHPLACEHOLDER${index}ENDVACTMATH`;
             });
 
             let html = window.marked ? window.marked.parse(protectedText) : protectedText;
-            html = html.replace(/@@MATH_BLOCK_(\d+)@@/g, (_, idx) => mathBlocks[Number(idx)]);
+            html = html.replace(/VACTMATHPLACEHOLDER(\d+)ENDVACTMATH/g, (_, idx) => mathBlocks[Number(idx)] || '');
             if (window.DOMPurify) {
               return window.DOMPurify.sanitize(html, {
                 USE_PROFILES: { html: true },
@@ -2432,31 +2481,132 @@
                 FORBID_ATTR: ['style']
               });
             }
-            // Fail closed: never inject unsanitized Markdown/HTML if the CDN is unavailable.
-            return String(raw).replace(/[&<>\"']/g, char => ({
-              '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;'
+            // Fail closed for arbitrary HTML; math source remains text and is rendered
+            // by the post-insertion observer when KaTeX becomes available.
+            return source.replace(/[&<>"']/g, char => ({
+              '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
             })[char]);
           } catch (e) {
-            return String(raw).replace(/[&<>\"']/g, char => ({
-              '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;'
+            return String(raw).replace(/[&<>"']/g, char => ({
+              '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
             })[char]);
           }
         },
 
+        initMathObserver() {
+          if (this._vactMathObserver) return;
+          const shouldRenderMutation = mutation => {
+            const isRich = element => {
+              if (!element || element.nodeType !== 1) return false;
+              if (element.closest('.katex, .katex-display, .vact-katex-rendered')) return false;
+              return Boolean(element.matches('.prose-content') || element.closest('.prose-content') || element.querySelector('.prose-content'));
+            };
+            if (mutation.type === 'characterData') {
+              return isRich(mutation.target.parentElement);
+            }
+            if (isRich(mutation.target)) return true;
+            return Array.from(mutation.addedNodes || []).some(node => {
+              const element = node.nodeType === 1 ? node : node.parentElement;
+              return isRich(element);
+            });
+          };
+
+          this._vactMathObserver = new MutationObserver(mutations => {
+            if (mutations.some(shouldRenderMutation)) this.queueMathRender();
+          });
+          this._vactMathObserver.observe(document.body, {
+            childList: true,
+            subtree: true,
+            characterData: true
+          });
+          this._vactMathAssetsHandler = () => this.queueMathRender();
+          window.addEventListener('vact-math-assets-ready', this._vactMathAssetsHandler);
+          this.queueMathRender();
+        },
+
+        queueMathRender() {
+          if (this._vactMathRenderQueued) return;
+          this._vactMathRenderQueued = true;
+          requestAnimationFrame(() => {
+            this._vactMathRenderQueued = false;
+            this.renderAllMath();
+          });
+        },
+
+        renderMathFallback(root) {
+          if (!window.katex || !root) return;
+          // Renderer dự phòng khi auto-render extension không tải được.
+          const delimiter = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<!\\)\$([^\n$]+?)(?<!\\)\$/g;
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+            acceptNode(node) {
+              const parent = node.parentElement;
+              if (!parent || parent.closest('pre, script, style, textarea, .katex, .vact-katex-rendered')) return NodeFilter.FILTER_REJECT;
+              delimiter.lastIndex = 0;
+              return delimiter.test(node.nodeValue || '') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+            }
+          });
+          const nodes = [];
+          while (walker.nextNode()) nodes.push(walker.currentNode);
+          nodes.forEach(node => {
+            const value = node.nodeValue || '';
+            delimiter.lastIndex = 0;
+            let match, last = 0, found = false;
+            const fragment = document.createDocumentFragment();
+            while ((match = delimiter.exec(value)) !== null) {
+              const tex = match[1] ?? match[2] ?? match[3] ?? match[4] ?? '';
+              if (!tex.trim()) continue;
+              found = true;
+              if (match.index > last) fragment.appendChild(document.createTextNode(value.slice(last, match.index)));
+              const displayMode = match[1] !== undefined || match[2] !== undefined;
+              const wrapper = document.createElement(displayMode ? 'div' : 'span');
+              wrapper.className = 'vact-katex-rendered';
+              if (displayMode) wrapper.style.cssText = 'display:block;overflow-x:auto;overflow-y:hidden;padding:.25rem 0;text-align:center;';
+              try {
+                wrapper.innerHTML = window.katex.renderToString(tex, {
+                  displayMode,
+                  throwOnError: false,
+                  strict: 'ignore',
+                  trust: false
+                });
+              } catch (_) {
+                wrapper.textContent = match[0];
+              }
+              fragment.appendChild(wrapper);
+              last = match.index + match[0].length;
+            }
+            if (found) {
+              if (last < value.length) fragment.appendChild(document.createTextNode(value.slice(last)));
+              node.parentNode?.replaceChild(fragment, node);
+            }
+          });
+        },
+
         renderAllMath() {
-          if (!window.renderMathInElement) return;
-          document.querySelectorAll('.prose-content').forEach(el => {
+          const roots = document.querySelectorAll('.prose-content');
+          roots.forEach(el => {
             try {
-              window.renderMathInElement(el, {
-                delimiters: [
-                  { left: '$$', right: '$$', display: true },
-                  { left: '$', right: '$', display: false },
-                  { left: '\\(', right: '\\)', display: false },
-                  { left: '\\[', right: '\\]', display: true }
-                ],
-                throwOnError: false
-              });
-            } catch (_) {}
+              if (window.renderMathInElement) {
+                window.renderMathInElement(el, {
+                  delimiters: [
+                    { left: '$$', right: '$$', display: true },
+                    { left: '\\[', right: '\\]', display: true },
+                    { left: '\\(', right: '\\)', display: false },
+                    { left: '$', right: '$', display: false }
+                  ],
+                  // Keep inline <code> eligible: AI sometimes wraps a short formula in backticks.
+                  // Fenced/preformatted code blocks remain ignored.
+                  ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'option'],
+                  ignoredClasses: ['katex', 'vact-katex-rendered'],
+                  throwOnError: false,
+                  strict: 'ignore'
+                });
+              }
+              // Even with auto-render loaded, use fallback for any delimiters it left behind.
+              this.renderMathFallback(el);
+            } catch (error) {
+              console.warn('V-ACT math renderer fallback:', error);
+              this.renderMathFallback(el);
+            }
           });
         }
       };

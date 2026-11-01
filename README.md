@@ -2,6 +2,18 @@
 
 Website luyện đề V-ACT riêng tư: FastAPI + HTML/Alpine.js + Supabase PostgreSQL, có thể chạy local bằng SQLite.
 
+## Cập nhật hiển thị công thức (Math Render Fix)
+
+Bản này sửa việc công thức đôi khi còn hiện nguyên `$...$` trong câu hỏi/lời giải hoặc tin nhắn AI:
+
+- Bảo vệ công thức trước Markdown với bốn dạng delimiter: `$...$`, `$$...$$`, `\(...\)`, `\[...\]`.
+- Dùng `MutationObserver` để tự render lại sau khi Alpine cập nhật `x-html`/danh sách câu hỏi/chat; không còn phụ thuộc vào một số lần gọi `$nextTick()` thủ công.
+- Có fallback renderer trực tiếp qua `katex.renderToString` nếu Auto-render extension không hoạt động.
+- Có CDN dự phòng unpkg cùng SRI integrity pin nếu jsDelivr không tải được.
+- Prompt gia sư AI nhắc rõ định dạng LaTeX, không đặt công thức trong code block và không HTML-escape delimiter.
+
+Sau khi deploy, hard refresh trình duyệt bằng `Ctrl + F5` rồi kiểm tra công thức trong câu hỏi Toán, lời giải và chat AI.
+
 ## 1. Cấu trúc
 
 ```text
