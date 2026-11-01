@@ -12,6 +12,12 @@ vact-web/
 ├── .python-version
 ├── .env.example
 ├── .gitignore
+├── static/
+│   ├── favicon.ico
+│   ├── favicon-32x32.png
+│   ├── apple-touch-icon.png
+│   ├── og-image.png
+│   └── site.webmanifest
 └── templates/
     └── index.html
 ```
@@ -76,8 +82,8 @@ postgresql://postgres.PROJECT_REF:DB_PASSWORD@POOLER_HOST:5432/postgres?sslmode=
 4. Render đọc `render.yaml`, tạo một Web Service Free và yêu cầu nhập các biến bí mật được đánh dấu `sync: false`.
 5. Nhập tối thiểu:
    - `DATABASE_URL`: Supabase Session Pooler connection string.
-   - `SITE_PASSWORD`: mật khẩu chung của cổng website, tối thiểu 12 ký tự.
-   - `ADMIN_PASSWORD`: mật khẩu ban đầu cho tài khoản admin, tối thiểu 12 ký tự.
+   - `SITE_PASSWORD`: mật khẩu chung của cổng website, tối thiểu 5 ký tự.
+   - `ADMIN_PASSWORD`: mật khẩu ban đầu cho tài khoản admin, tối thiểu 5 ký tự.
    - `GEMINI_API_KEY` hoặc một API key AI khác nếu muốn bật chức năng AI.
 6. `SECRET_KEY` được Render tự sinh. Không tự thay đổi giá trị này sau khi deploy.
 7. Deploy và chờ Build/Deploy hoàn tất.
@@ -103,12 +109,29 @@ Lần khởi động đầu, ứng dụng tự tạo bảng và tài khoản adm
 ### Dùng tiếp database từ bản ZIP cũ
 
 - Dùng lại đúng Supabase project chứa dữ liệu cũ và cập nhật `DATABASE_URL` sang **Session pooler**.
-- Đặt `ADMIN_USERNAME` đúng với tài khoản admin hiện có nếu muốn giữ tài khoản đó. Nếu tài khoản cũ dùng mật khẩu mặc định `admin123`, cần khai báo `ADMIN_PASSWORD` mới (tối thiểu 12 ký tự); ứng dụng sẽ thay mật khẩu cũ lúc khởi động.
-- Nếu cổng web cũ dùng `vact2026` hoặc mật khẩu dưới 12 ký tự, bắt buộc đặt `SITE_PASSWORD` mới (tối thiểu 12 ký tự). Ứng dụng sẽ chuyển hash cũ sang hash mới và xóa giá trị plaintext cũ.
+- Đặt `ADMIN_USERNAME` đúng với tài khoản admin hiện có nếu muốn giữ tài khoản đó. Nếu tài khoản cũ dùng mật khẩu mặc định `admin123`, cần khai báo `ADMIN_PASSWORD` mới (tối thiểu 5 ký tự); ứng dụng sẽ thay mật khẩu cũ lúc khởi động.
+- Nếu cổng web cũ dùng `vact2026` hoặc mật khẩu dưới 5 ký tự, bắt buộc đặt `SITE_PASSWORD` mới (tối thiểu 5 ký tự). Ứng dụng sẽ chuyển hash cũ sang hash mới và xóa giá trị plaintext cũ.
 - Lần đăng nhập đầu sau khi nâng cấp, tất cả người dùng nên đăng nhập lại vì định dạng token mới có thể làm token cũ mất hiệu lực. Dữ liệu đề thi, lịch sử và sổ tay hiện có được giữ lại; migration bổ sung cột bookmark tự động.
 - API key dạng plaintext do bản cũ lưu trong database sẽ được mã hóa lại khi backend đọc cấu hình lần đầu. Giữ cố định `SECRET_KEY` kể từ bản nâng cấp này.
 
-## 5. Cấu hình AI
+## 5. Google Search Console, favicon và SEO cơ bản
+
+Ứng dụng có sẵn favicon nhiều kích thước, ảnh Open Graph 1200×630, metadata chia sẻ, `robots.txt`, `sitemap.xml` và `site.webmanifest`.
+
+Để xác minh website trên Google Search Console:
+
+1. Mở https://search.google.com/search-console/ và chọn **Add property → URL prefix**.
+2. Nhập URL chính xác, ví dụ `https://vact-private-practice.onrender.com/`.
+3. Chọn phương thức **HTML tag** và sao chép riêng giá trị `content` trong thẻ `google-site-verification` do Google cấp.
+4. Trên Render, mở **Environment** của Web Service và tạo biến `GOOGLE_SITE_VERIFICATION` với đúng token đó (chỉ token, không dán cả thẻ meta).
+5. Lưu thay đổi để Render deploy lại, mở trang chủ và kiểm tra View Page Source có `google-site-verification` đúng token; sau đó nhấn **Verify** trong Search Console.
+6. Sau khi xác minh, gửi sitemap tại `https://TEN-MIEN/sitemap.xml` trong mục **Sitemaps**.
+
+Với domain `onrender.com`, dùng **URL-prefix property**. Chỉ dùng Domain property khi bạn sở hữu và có thể sửa DNS của tên miền gốc. Search Console chỉ xác minh quyền sở hữu và cung cấp báo cáo; không đảm bảo website sẽ xuất hiện ngay trên Google.
+
+Website vẫn có cổng mật khẩu ở giao diện và các API yêu cầu thông tin truy cập. Google có thể nhìn thấy metadata/trang giới thiệu công khai, nhưng không thể đăng nhập để đọc đề thi, điểm số hay dữ liệu cá nhân. Không đặt nội dung riêng tư vào metadata hoặc sitemap.
+
+## 6. Cấu hình AI
 
 Có thể khai báo key qua Render Environment hoặc vào **Quản trị → Cấu hình hệ thống** để nhập key. Các key được mã hóa Fernet trước khi lưu trong bảng `system_settings`; API quản trị chỉ trả về trạng thái đã/chưa cấu hình, không trả key gốc về trình duyệt.
 
@@ -128,7 +151,7 @@ Tên model và quota có thể thay đổi theo nhà cung cấp. Có thể ghi �
 
 **Quan trọng:** `SECRET_KEY` vừa ký token đăng nhập vừa là gốc sinh khóa mã hóa API key. Giữ nguyên nó. Nếu thay hoặc mất `SECRET_KEY`, token cũ mất hiệu lực và các API key đã mã hóa không thể giải mã; khi đó phải nhập lại API key trong trang Quản trị.
 
-## 6. Nhập đề và quy tắc điểm
+## 7. Nhập đề và quy tắc điểm
 
 - ZIP ban đầu chỉ có một đề mẫu 5 câu để kiểm tra luồng làm bài; đây không phải đề V-ACT đủ 120 câu.
 - Muốn có đề thật, đăng nhập Admin và nhập PDF từ trang Quản trị.
@@ -137,7 +160,7 @@ Tên model và quota có thể thay đổi theo nhà cung cấp. Có thể ghi �
 - Câu sai, bỏ trống và câu được đánh dấu phân vân được đưa vào Sổ tay lỗi sai. Khi làm lại đúng một câu và không còn đánh dấu, mục cũ của câu đó được gỡ khỏi danh sách ôn tập.
 - Ảnh cắt được lưu Base64 WebP trong JSON của đề, không phải file Storage riêng. Mỗi ảnh bị giới hạn kích thước dữ liệu và toàn đề có giới hạn 25 MB; kích thước ảnh thực tế phụ thuộc độ phân giải/nội dung, không thể cam kết mọi ảnh đều 10–25 KB.
 
-## 7. Kiểm tra sau deploy
+## 8. Kiểm tra sau deploy
 
 1. Mở `https://TEN-DICH-VU.onrender.com/healthz`. Kết quả thành công có `ok: true` và `database: connected`.
 2. Đăng nhập Admin, mở trang Thư viện, kiểm tra đề mẫu.
@@ -147,7 +170,7 @@ Tên model và quota có thể thay đổi theo nhà cung cấp. Có thể ghi �
 6. Nhập API key và kiểm tra trang Quản trị chỉ hiển thị trạng thái đã cấu hình.
 7. Nhập một PDF ngắn để kiểm chứng AI Vision trước khi import đề lớn.
 
-## 8. Giới hạn của gói miễn phí và sao lưu
+## 9. Giới hạn của gói miễn phí và sao lưu
 
 - Render Free tự spin down sau 15 phút không có traffic; lần truy cập kế tiếp có thể mất khoảng một phút để thức dậy. Filesystem của Render là ephemeral, nên **không được dùng SQLite để lưu dữ liệu trên Render**. Phải cấu hình `DATABASE_URL` trỏ đến Supabase.
 - Supabase Free có thể pause project khi hoạt động database thấp trong khoảng một tuần. Khi project bị pause, dữ liệu vẫn được giữ và có thể resume trong thời hạn theo chính sách của Supabase; đây không phải là cam kết uptime liên tục.
@@ -155,7 +178,7 @@ Tên model và quota có thể thay đổi theo nhà cung cấp. Có thể ghi �
 - Render Free và Supabase Free có giới hạn tài nguyên/quota; nhiều request AI/PDF hoặc nhiều người dùng đồng thời có thể chậm, lỗi giới hạn nhà cung cấp hoặc chạm quota.
 - Đồng hồ và tự động nộp bài chạy ở trình duyệt; đây là công cụ luyện tập, không phải hệ thống thi có giám sát. Người dùng có quyền kiểm soát trình duyệt vẫn có thể can thiệp thời gian bằng Developer Tools.
 
-## 9. Bảo mật vận hành
+## 10. Bảo mật vận hành
 
 - Đặt repository GitHub ở chế độ Private.
 - Không commit `.env`, API key, connection string hoặc file database.

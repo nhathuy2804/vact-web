@@ -1,0 +1,21 @@
+{
+  "name": "V-ACT Private Practice",
+  "short_name": "V-ACT",
+  "description": "Hệ thống luyện đề Đánh giá năng lực ĐHQG TP. Hồ Chí Minh.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1a1b39",
+  "theme_color": "#272543",
+  "icons": [
+    {
+      "src": "/static/android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/static/android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

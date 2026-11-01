@@ -7,6 +7,8 @@ import hmac
 import hashlib
 import secrets
 import base64
+import html as html_module
+from pathlib import Path
 from datetime import datetime, timezone, timedelta
 
 from dotenv import load_dotenv
@@ -15,8 +17,9 @@ load_dotenv()
 from typing import List, Optional, Dict, Any
 
 import httpx
-from fastapi import FastAPI, Depends, HTTPException, Header
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Depends, HTTPException, Header, Request
+from fastapi.responses import HTMLResponse, FileResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import (
@@ -322,7 +325,7 @@ def set_secret_setting(db: Session, key: str, value: str):
     set_setting(db, key, encrypt_secret_setting(value))
 
 
-def is_valid_password(password: str, minimum: int = 10) -> bool:
+def is_valid_password(password: str, minimum: int = 5) -> bool:
     return isinstance(password, str) and len(password) >= minimum and len(password) <= 256
 
 
@@ -416,11 +419,11 @@ def seed_initial_data():
         if not gate_hash and legacy_gate:
             legacy_value = legacy_gate.value
             # Never carry the publicly documented default into a new deployment.
-            if legacy_value == "vact2026" or len(legacy_value) < 12:
-                if len(configured_gate) < 12:
+            if legacy_value == "vact2026" or len(legacy_value) < 5:
+                if not is_valid_password(configured_gate):
                     raise RuntimeError(
                         "Database cũ đang dùng mật khẩu cổng yếu hoặc công khai. "
-                        "Hãy đặt SITE_PASSWORD mới (tối thiểu 12 ký tự) để tiếp tục."
+                        "Hãy đặt SITE_PASSWORD mới (từ 5 đến 256 ký tự) để tiếp tục."
                     )
                 legacy_value = configured_gate
             db.add(SystemSetting(key="site_password_hash", value=hash_password(legacy_value)))
@@ -429,20 +432,20 @@ def seed_initial_data():
         elif gate_hash:
             # Also upgrade a hash of the old public default if one exists.
             if verify_password("vact2026", gate_hash.value):
-                if len(configured_gate) < 12:
+                if not is_valid_password(configured_gate):
                     raise RuntimeError(
                         "Database đang dùng mật khẩu cổng công khai vact2026. "
-                        "Hãy đặt SITE_PASSWORD mới (tối thiểu 12 ký tự) để tiếp tục."
+                        "Hãy đặt SITE_PASSWORD mới (từ 5 đến 256 ký tự) để tiếp tục."
                     )
                 gate_hash.value = hash_password(configured_gate)
             if legacy_gate:
                 db.delete(legacy_gate)
             db.commit()
         else:
-            if len(configured_gate) < 12:
+            if not is_valid_password(configured_gate):
                 raise RuntimeError(
                     "Database chưa có mật khẩu cổng web. Hãy đặt SITE_PASSWORD "
-                    "(tối thiểu 12 ký tự) trong biến môi trường."
+                    "(từ 5 đến 256 ký tự) trong biến môi trường."
                 )
             db.add(SystemSetting(key="site_password_hash", value=hash_password(configured_gate)))
             db.commit()
@@ -462,10 +465,10 @@ def seed_initial_data():
         admin_user = db.query(User).filter(User.username == admin_username).first()
         if not admin_user:
             admin_password = os.getenv("ADMIN_PASSWORD", "")
-            if len(admin_password) < 12:
+            if not is_valid_password(admin_password):
                 raise RuntimeError(
                     "Chưa có tài khoản Admin. Hãy đặt ADMIN_PASSWORD "
-                    "(tối thiểu 12 ký tự) trong biến môi trường."
+                    "(từ 5 đến 256 ký tự) trong biến môi trường."
                 )
             db.add(User(
                 username=admin_username,
@@ -477,10 +480,10 @@ def seed_initial_data():
         elif verify_password("admin123", admin_user.password_hash):
             # A deployment created by the previous version may still have the public default.
             admin_password = os.getenv("ADMIN_PASSWORD", "")
-            if len(admin_password) < 12:
+            if not is_valid_password(admin_password):
                 raise RuntimeError(
                     "Phát hiện mật khẩu Admin mặc định admin123 từ phiên bản cũ. "
-                    "Hãy đặt ADMIN_PASSWORD mới (tối thiểu 12 ký tự) để tiếp tục."
+                    "Hãy đặt ADMIN_PASSWORD mới (từ 5 đến 256 ký tự) để tiếp tục."
                 )
             admin_user.password_hash = hash_password(admin_password)
             db.commit()
@@ -883,6 +886,50 @@ VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
 # 6. KHỞI TẠO FASTAPI & MIDDLEWARE BẢO MẬT
 # ==============================================================================
 app = FastAPI(title="V-ACT Private Practice Platform")
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def get_public_base_url(request: Request) -> str:
+    configured = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if configured:
+        return configured
+    forwarded_host = request.headers.get("x-forwarded-host", "").split(",", 1)[0].strip()
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip()
+    host = forwarded_host or request.url.netloc
+    scheme = forwarded_proto or request.url.scheme
+    return f"{scheme}://{host}".rstrip("/")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon_ico():
+    return FileResponse(STATIC_DIR / "favicon.ico", media_type="image/x-icon")
+
+
+@app.get("/site.webmanifest", include_in_schema=False)
+async def site_manifest():
+    return FileResponse(STATIC_DIR / "site.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
+async def robots_txt(request: Request):
+    base_url = get_public_base_url(request)
+    return PlainTextResponse(
+        "User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: " + base_url + "/sitemap.xml\n",
+        media_type="text/plain"
+    )
+
+
+@app.get("/sitemap.xml", include_in_schema=False)
+async def sitemap_xml(request: Request):
+    base_url = get_public_base_url(request)
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f'<url><loc>{html_module.escape(base_url, quote=False)}/</loc></url>'
+        '</urlset>'
+    )
+    return Response(content=xml, media_type="application/xml")
 
 def verify_gate_password(
     db: Session = Depends(get_db),
@@ -985,10 +1032,18 @@ class AdminSettingsRequest(BaseModel):
 # 8. CÁC API ENDPOINTS
 # ==============================================================================
 @app.get("/", response_class=HTMLResponse)
-async def serve_spa():
-    html_path = os.path.join(os.path.dirname(__file__), "templates", "index.html")
-    with open(html_path, "r", encoding="utf-8") as f:
-        return HTMLResponse(content=f.read())
+async def serve_spa(request: Request):
+    html_path = Path(__file__).resolve().parent / "templates" / "index.html"
+    page_html = html_path.read_text(encoding="utf-8")
+    base_url = get_public_base_url(request)
+    verification_token = os.getenv("GOOGLE_SITE_VERIFICATION", "").strip()
+    verification_meta = (
+        f'<meta name="google-site-verification" content="{html_module.escape(verification_token, quote=True)}" />'
+        if verification_token else ""
+    )
+    page_html = page_html.replace("__PUBLIC_BASE_URL__", html_module.escape(base_url, quote=True))
+    page_html = page_html.replace("__GOOGLE_SITE_VERIFICATION_META__", verification_meta)
+    return HTMLResponse(content=page_html)
 
 
 @app.get("/healthz")
@@ -1033,7 +1088,7 @@ async def api_register(req: AuthRequest, db: Session = Depends(get_db), _gate: b
     if not re.fullmatch(r"[a-z0-9_.-]{3,50}", username):
         raise HTTPException(status_code=400, detail="Tên đăng nhập chỉ được gồm chữ thường, số, dấu chấm, gạch ngang hoặc gạch dưới (3–50 ký tự).")
     if not is_valid_password(req.password):
-        raise HTTPException(status_code=400, detail="Mật khẩu phải có từ 10 đến 256 ký tự.")
+        raise HTTPException(status_code=400, detail="Mật khẩu phải có từ 5 đến 256 ký tự.")
     if req.full_name and len(req.full_name.strip()) > 100:
         raise HTTPException(status_code=400, detail="Họ tên hiển thị không được vượt quá 100 ký tự.")
     if db.query(User).filter(User.username == username).first():
@@ -1063,7 +1118,7 @@ async def api_change_password(
     if not verify_password(req.current_password, current_user.password_hash):
         raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác.")
     if not is_valid_password(req.new_password):
-        raise HTTPException(status_code=400, detail="Mật khẩu mới phải có từ 10 đến 256 ký tự.")
+        raise HTTPException(status_code=400, detail="Mật khẩu mới phải có từ 5 đến 256 ký tự.")
     if hmac.compare_digest(req.current_password, req.new_password):
         raise HTTPException(status_code=400, detail="Mật khẩu mới phải khác mật khẩu hiện tại.")
     current_user.password_hash = hash_password(req.new_password)
@@ -1543,8 +1598,8 @@ async def api_admin_save_settings(
     new_gate = values.pop("site_password", None)
     new_gate = new_gate.strip() if isinstance(new_gate, str) else ""
     if new_gate:
-        if len(new_gate) < 12 or len(new_gate) > 256:
-            raise HTTPException(status_code=400, detail="Mật khẩu cổng web phải có từ 12 đến 256 ký tự.")
+        if len(new_gate) < 5 or len(new_gate) > 256:
+            raise HTTPException(status_code=400, detail="Mật khẩu cổng web phải có từ 5 đến 256 ký tự.")
         set_setting(db, "site_password_hash", hash_password(new_gate))
         legacy_gate = db.query(SystemSetting).filter(SystemSetting.key == "site_password").first()
         if legacy_gate:

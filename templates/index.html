@@ -3,7 +3,31 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>V-ACT Private Practice • Luyện Đề ĐGNL ĐHQG TP.HCM</title>
+  <title>V-ACT Private Practice | Luyện đề ĐGNL ĐHQG TP.HCM</title>
+  <meta name="description" content="V-ACT Private Practice là không gian luyện đề Đánh giá năng lực ĐHQG TP. Hồ Chí Minh, hỗ trợ làm bài theo thời gian, xem kết quả và ôn tập lỗi sai cá nhân." />
+  <meta name="robots" content="index,follow,max-image-preview:large" />
+  <link rel="canonical" href="__PUBLIC_BASE_URL__/" />
+  <meta name="theme-color" content="#272543" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="vi_VN" />
+  <meta property="og:site_name" content="V-ACT Private Practice" />
+  <meta property="og:title" content="V-ACT Private Practice | Luyện đề ĐGNL ĐHQG TP.HCM" />
+  <meta property="og:description" content="Không gian luyện đề Đánh giá năng lực ĐHQG TP. Hồ Chí Minh, theo dõi kết quả và ôn tập lỗi sai cá nhân." />
+  <meta property="og:url" content="__PUBLIC_BASE_URL__/" />
+  <meta property="og:image" content="__PUBLIC_BASE_URL__/static/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="V-ACT Private Practice | Luyện đề ĐGNL" />
+  <meta name="twitter:description" content="Không gian luyện đề Đánh giá năng lực ĐHQG TP. Hồ Chí Minh." />
+  <meta name="twitter:image" content="__PUBLIC_BASE_URL__/static/og-image.png" />
+  <!-- Google Search Console: set GOOGLE_SITE_VERIFICATION on Render to insert its exact token here. -->
+  __GOOGLE_SITE_VERIFICATION_META__
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -51,16 +75,15 @@
   <!-- ===================================================================== -->
   <div x-show="!gateUnlocked" x-cloak class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-4">
     <div class="bg-white/95 backdrop-blur rounded-2xl shadow-2xl max-w-md w-full p-8 border border-slate-200">
-      <div class="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold text-2xl mx-auto mb-4 shadow-lg">
-        V
-      </div>
+      <img src="/static/android-chrome-192x192.png" alt="Biểu tượng V-ACT" width="56" height="56"
+        class="w-14 h-14 rounded-2xl mx-auto mb-4 shadow-lg" />
       <h1 class="text-2xl font-bold text-center text-slate-900">Cổng Nội Bộ V-ACT</h1>
       <p class="text-sm text-center text-slate-500 mt-1 mb-6">Hệ thống luyện đề ĐGNL ĐHQG TP.HCM riêng tư. Vui lòng nhập mật khẩu Website để tiếp tục.</p>
 
       <form @submit.prevent="unlockGate()" class="space-y-4">
         <div>
           <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">Mật khẩu Website</label>
-          <input type="password" x-model="gatePasswordInput" placeholder="Nhập mật khẩu cổng web"
+          <input type="password" x-model="gatePasswordInput" placeholder="Nhập mật khẩu cổng web" minlength="5"
             class="w-full px-4 py-3 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:outline-none" required />
         </div>
         <p x-show="gateError" x-text="gateError" class="text-sm text-red-600 font-medium"></p>
@@ -97,7 +120,7 @@
         </div>
         <div>
           <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Mật khẩu</label>
-          <input type="password" x-model="authForm.password" placeholder="Tối thiểu 10 ký tự" minlength="10"
+          <input type="password" x-model="authForm.password" placeholder="Tối thiểu 5 ký tự" minlength="5"
             class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:outline-none" required />
         </div>
 
@@ -129,9 +152,9 @@
       <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
         <div class="flex items-center gap-6">
           <div class="flex items-center gap-2.5 cursor-pointer" @click="switchTab('library')">
-            <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-lg">V</div>
+            <img src="/static/favicon-48x48.png" alt="V-ACT" width="36" height="36" class="w-9 h-9 rounded-xl" />
             <div>
-              <span class="font-bold text-slate-900 text-lg">V-ACT Prep</span>
+              <span class="font-bold text-slate-900 text-lg">V-ACT Private Practice</span>
               <span class="hidden sm:inline-block ml-1.5 text-xs px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full font-medium">Chuẩn 2026</span>
             </div>
           </div>
@@ -782,7 +805,7 @@
         <div class="space-y-4">
           <div>
             <label class="block text-xs font-bold uppercase text-indigo-700 mb-1">🔒 Mật khẩu Cổng vào Website (Gatekeeper Password)</label>
-            <input type="password" x-model="adminSettings.site_password" placeholder="Để trống nếu không đổi"
+            <input type="password" x-model="adminSettings.site_password" placeholder="Để trống nếu không đổi" minlength="5"
               class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono" />
             <p class="text-[11px] text-slate-500 mt-1" x-text="adminSettingsStatus.site_password_set ? 'Mật khẩu đã được thiết lập; hệ thống không hiển thị lại mật khẩu hiện tại.' : 'Chưa thiết lập mật khẩu cổng web.'"></p>
           </div>
@@ -939,13 +962,13 @@
             class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-semibold text-slate-600 mb-1">Mật khẩu mới (tối thiểu 10 ký tự)</label>
-          <input type="password" x-model="passwordForm.new_password" required minlength="10" autocomplete="new-password"
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Mật khẩu mới (tối thiểu 5 ký tự)</label>
+          <input type="password" x-model="passwordForm.new_password" required minlength="5" autocomplete="new-password"
             class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Nhập lại mật khẩu mới</label>
-          <input type="password" x-model="passwordForm.confirm_password" required minlength="10" autocomplete="new-password"
+          <input type="password" x-model="passwordForm.confirm_password" required minlength="5" autocomplete="new-password"
             class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
         </div>
         <p x-show="passwordError" x-text="passwordError" class="text-sm text-rose-600"></p>
@@ -1012,7 +1035,6 @@
 
         // Admin Importer & PDF.js
         editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, questions: [] },
-        pdfDoc: null,
         pdfTotalPages: 0,
         pdfStartPage: 1,
         pdfEndPage: 1,
@@ -1533,30 +1555,49 @@
           if (!this.editorExam.title) {
             this.editorExam.title = file.name.replace(/\.pdf$/i, '');
           }
+          let pdfLoadingTask = null;
           try {
             const pdfjs = window.pdfjsLib || (window.pdfjsReady ? await window.pdfjsReady : null);
-            if (!pdfjs) throw new Error('Không tải được PDF.js. Kiểm tra kết nối CDN rồi tải lại trang.');
+            if (!pdfjs) throw new Error(window.pdfjsLoadError ? `Không tải được PDF.js: ${window.pdfjsLoadError.message}` : 'Không tải được PDF.js. Kiểm tra kết nối CDN rồi tải lại trang.');
+
+            // PDFDocumentProxy uses JavaScript private fields. Alpine wraps its reactive
+            // state in Proxy objects, so never place a PDF.js instance inside `this`.
+            // Keep it on window and only store primitive UI values in Alpine state.
+            const previousPdf = window.__vactPdfDocument;
+            window.__vactPdfDocument = null;
+            if (previousPdf && typeof previousPdf.destroy === 'function') {
+              try { await previousPdf.destroy(); } catch (_) { /* previous worker may already be closed */ }
+            }
+            this.pdfTotalPages = 0;
             const arrayBuffer = await file.arrayBuffer();
-            this.pdfDoc = await pdfjs.getDocument({ data: arrayBuffer }).promise;
-            this.pdfTotalPages = this.pdfDoc.numPages;
+            pdfLoadingTask = pdfjs.getDocument({ data: new Uint8Array(arrayBuffer) });
+            const loadedPdf = await pdfLoadingTask.promise;
+            window.__vactPdfDocument = loadedPdf;
+            this.pdfTotalPages = loadedPdf.numPages;
             this.pdfStartPage = 1;
             this.pdfEndPage = this.pdfTotalPages;
             if (this.pdfTotalPages > 300) alert('PDF có hơn 300 trang. Nên chọn từng khoảng trang nhỏ để tránh quá tải trình duyệt.');
           } catch (e) {
-            this.pdfDoc = null;
+            if (window.__vactPdfDocument && typeof window.__vactPdfDocument.destroy === 'function') {
+              try { await window.__vactPdfDocument.destroy(); } catch (_) { /* ignore cleanup errors */ }
+            } else if (pdfLoadingTask && typeof pdfLoadingTask.destroy === 'function') {
+              try { await pdfLoadingTask.destroy(); } catch (_) { /* ignore cleanup errors */ }
+            }
+            window.__vactPdfDocument = null;
             this.pdfTotalPages = 0;
             alert('Không thể đọc PDF: ' + e.message);
           }
         },
 
         async renderPdfPageToCanvas(pageNum, scale = 1.6) {
-          const page = await this.pdfDoc.getPage(pageNum);
+          const pdfDoc = window.__vactPdfDocument;
+          if (!pdfDoc) throw new Error('Không có tài liệu PDF đang mở. Vui lòng tải lại file.');
+          const page = await pdfDoc.getPage(pageNum);
           const viewport = page.getViewport({ scale });
           const canvas = document.createElement('canvas');
           canvas.width = viewport.width;
           canvas.height = viewport.height;
-          const ctx = canvas.getContext('2d');
-          await page.render({ canvasContext: ctx, viewport }).promise;
+          await page.render({ canvas, viewport }).promise;
 
           const textContent = await page.getTextContent();
           const pageText = textContent.items.map(it => it.str).join(' ');
@@ -1593,7 +1634,7 @@
         },
 
         async runAiPdfExtraction() {
-          if (!this.pdfDoc) return alert('Vui lòng chọn file PDF trước.');
+          if (!window.__vactPdfDocument) return alert('Vui lòng chọn file PDF trước.');
           this.isParsingPdf = true;
           const start = Math.max(1, Math.min(this.pdfTotalPages, Number(this.pdfStartPage) || 1));
           const end = Math.max(start, Math.min(this.pdfTotalPages, Number(this.pdfEndPage) || start));
@@ -1701,13 +1742,14 @@
         },
 
         async renderManualCropPage() {
-          if (!this.pdfDoc) return;
-          const page = await this.pdfDoc.getPage(this.cropPageNum);
+          const pdfDoc = window.__vactPdfDocument;
+          if (!pdfDoc) return;
+          const page = await pdfDoc.getPage(this.cropPageNum);
           const viewport = page.getViewport({ scale: 1.5 });
           const canvas = document.getElementById('manual-crop-canvas');
           canvas.width = viewport.width;
           canvas.height = viewport.height;
-          await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+          await page.render({ canvas, viewport }).promise;
         },
 
         startManualCrop(e) {
