@@ -299,3 +299,9 @@ Bản quét chồng lấn cũng đánh dấu cảnh báo `answer_conflict` nếu
 - Dùng `/static/VACT_ZIP_AI_PROMPT_V2_VI.txt` để yêu cầu AI tạo gói ZIP. Prompt V2 buộc AI dựng lại lời giải Toán từ ảnh trang PDF, tách riêng nguồn PDF đề và PDF đáp án, tạo `IMAGE_AUDIT.csv`, contact sheet và kiểm tra OCR trước khi đóng gói.
 - Khi học sinh hỏi một câu trong đề đang mở (ví dụ “Giải câu 64”), backend tra đáp án chính thức và lời giải gốc từ database rồi gửi vào ngữ cảnh chat server-side, kể cả trước lần nộp đầu tiên. API đọc đề thông thường vẫn không trả đáp án/lời giải cho trình duyệt.
 - Trợ lý được chỉ dẫn xem đáp án chính thức làm mốc, ưu tiên lời giải nguồn; nếu hai nguồn mâu thuẫn thì phải nêu rõ, không tự ý đổi đáp án. Nếu lời giải nguồn trống thì AI tự giải nhưng phải nói rõ đó là lời giải tự dựng.
+
+---
+
+## V9 – Mobile layout & nguồn đề
+
+V9 cải thiện bố cục điện thoại và bổ sung nguồn đề dạng thẻ do Admin tự tạo. Không có thẻ nguồn mặc định. Đề cũ được giữ nguyên và có thể gắn nguồn thủ công qua chức năng Sửa đề. Hướng dẫn chi tiết: `README_V9_MOBILE_SOURCE_TAGS.md`.

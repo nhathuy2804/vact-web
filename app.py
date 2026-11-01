@@ -124,6 +124,14 @@ class User(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class ExamSource(Base):
+    __tablename__ = "exam_sources"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(80), nullable=False)
+    normalized_name = Column(String(80), nullable=False, unique=True, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class Exam(Base):
     __tablename__ = "exams"
     id = Column(Integer, primary_key=True, index=True)
@@ -132,6 +140,7 @@ class Exam(Base):
     duration_minutes = Column(Integer, default=150)
     total_questions = Column(Integer, default=120)
     questions_json = Column(Text, nullable=False)  # Lưu mảng JSON câu hỏi + ảnh WebP Base64
+    source_id = Column(Integer, ForeignKey("exam_sources.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -171,15 +180,28 @@ Base.metadata.create_all(bind=engine)
 
 
 def migrate_schema():
-    """Small, idempotent additive migration for existing private deployments."""
+    """Small, idempotent additive migrations for existing private deployments."""
     inspector = inspect(engine)
-    if "mistakes" in inspector.get_table_names():
+    table_names = set(inspector.get_table_names())
+    if "mistakes" in table_names:
         columns = {column["name"] for column in inspector.get_columns("mistakes")}
         if "is_bookmarked" not in columns:
             with engine.begin() as connection:
                 connection.execute(text(
                     "ALTER TABLE mistakes ADD COLUMN is_bookmarked BOOLEAN NOT NULL DEFAULT FALSE"
                 ))
+    if "exams" in table_names:
+        exam_columns = {column["name"] for column in inspector.get_columns("exams")}
+        if "source_id" not in exam_columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE exams ADD COLUMN source_id INTEGER "
+                    "REFERENCES exam_sources(id) ON DELETE SET NULL"
+                ))
+        with engine.begin() as connection:
+            connection.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_exams_source_id ON exams (source_id)"
+            ))
 
 
 migrate_schema()
@@ -1383,11 +1405,20 @@ class ParseChunkRequest(BaseModel):
     page_numbers: List[int] = Field(default_factory=list)
 
 
+class ExamSourceCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class ExamSourceUpdateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
 class SaveExamRequest(BaseModel):
     id: Optional[int] = None
     title: str
     description: str = ""
     duration_minutes: int = 150
+    source_id: Optional[int] = None
     questions: List[Dict[str, Any]]
 
 
@@ -1524,6 +1555,7 @@ async def api_list_exams(current_user: User = Depends(get_current_user), db: Ses
     sub_map: Dict[int, List[Submission]] = {}
     for s in subs:
         sub_map.setdefault(s.exam_id, []).append(s)
+    source_name_by_id = dict(db.query(ExamSource.id, ExamSource.name).all())
 
     result = []
     for ex in exams:
@@ -1538,6 +1570,8 @@ async def api_list_exams(current_user: User = Depends(get_current_user), db: Ses
             "total_questions": ex.total_questions,
             "max_score": min(ex.total_questions, 120) * 10,
             "created_at": format_datetime_vn(ex.created_at),
+            "source_id": ex.source_id,
+            "source_name": source_name_by_id.get(ex.source_id) if ex.source_id else None,
             "attempt_count": len(user_subs),
             "best_score": best_score,
             "last_score": last_score,
@@ -1584,8 +1618,77 @@ async def api_admin_get_exam(
         "description": ex.description,
         "duration_minutes": ex.duration_minutes,
         "total_questions": len(questions),
+        "source_id": ex.source_id,
         "questions": questions
     }
+
+
+@app.get("/api/exam-sources")
+async def api_list_exam_sources(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    sources = db.query(ExamSource).order_by(func.lower(ExamSource.name).asc()).all()
+    counts = dict(db.query(Exam.source_id, func.count(Exam.id))
+                  .filter(Exam.source_id.isnot(None))
+                  .group_by(Exam.source_id).all())
+    return {"sources": [{"id": item.id, "name": item.name, "exam_count": counts.get(item.id, 0)} for item in sources]}
+
+
+@app.post("/api/admin/exam-sources")
+async def api_create_exam_source(
+    req: ExamSourceCreateRequest,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    name = " ".join(req.name.strip().split())
+    if not name:
+        raise HTTPException(status_code=400, detail="Tên nguồn đề không được để trống.")
+    normalized = name.casefold()
+    existing = db.query(ExamSource).filter(ExamSource.normalized_name == normalized).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="Nguồn đề này đã tồn tại.")
+    source = ExamSource(name=name, normalized_name=normalized)
+    db.add(source)
+    db.commit()
+    db.refresh(source)
+    return {"ok": True, "source": {"id": source.id, "name": source.name, "exam_count": 0}}
+
+
+@app.patch("/api/admin/exam-sources/{source_id}")
+async def api_rename_exam_source(
+    source_id: int,
+    req: ExamSourceUpdateRequest,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    source = db.query(ExamSource).filter(ExamSource.id == source_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nguồn đề.")
+    name = " ".join(req.name.strip().split())
+    normalized = name.casefold()
+    duplicate = db.query(ExamSource).filter(ExamSource.normalized_name == normalized, ExamSource.id != source_id).first()
+    if duplicate:
+        raise HTTPException(status_code=409, detail="Tên nguồn đề này đã được sử dụng.")
+    source.name = name
+    source.normalized_name = normalized
+    db.commit()
+    return {"ok": True, "source": {"id": source.id, "name": source.name}}
+
+
+@app.delete("/api/admin/exam-sources/{source_id}")
+async def api_delete_exam_source(
+    source_id: int,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    source = db.query(ExamSource).filter(ExamSource.id == source_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nguồn đề.")
+    db.query(Exam).filter(Exam.source_id == source_id).update({Exam.source_id: None}, synchronize_session=False)
+    db.delete(source)
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/dashboard")
@@ -2076,6 +2179,8 @@ async def api_admin_save_exam(
         raise HTTPException(status_code=400, detail="Tên đề thi phải có từ 1 đến 255 ký tự.")
     if req.duration_minutes < 1 or req.duration_minutes > 300:
         raise HTTPException(status_code=400, detail="Thời gian làm bài phải nằm trong khoảng 1–300 phút.")
+    if req.source_id is not None and not db.query(ExamSource.id).filter(ExamSource.id == req.source_id).first():
+        raise HTTPException(status_code=400, detail="Nguồn đề được chọn không tồn tại. Hãy tải lại danh sách nguồn.")
     sorted_q = validate_exam_questions(req.questions)
     serialized_questions = json.dumps(sorted_q, ensure_ascii=False)
     if len(serialized_questions.encode("utf-8")) > 25_000_000:
@@ -2089,13 +2194,15 @@ async def api_admin_save_exam(
         ex.duration_minutes = req.duration_minutes
         ex.total_questions = len(sorted_q)
         ex.questions_json = serialized_questions
+        ex.source_id = req.source_id
     else:
         ex = Exam(
             title=req.title.strip(),
             description=req.description,
             duration_minutes=req.duration_minutes,
             total_questions=len(sorted_q),
-            questions_json=serialized_questions
+            questions_json=serialized_questions,
+            source_id=req.source_id
         )
         db.add(ex)
     db.commit()

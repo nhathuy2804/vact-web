@@ -132,6 +132,40 @@
     .vact-katex-rendered .katex-display { overflow-x: auto; overflow-y: hidden; }
     .prose-content mjx-container[jax="CHTML"] { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
     .prose-content mjx-container[display="true"] { display: block; margin: .35rem 0; }
+
+    /* Mobile-first refinements: avoid horizontal page overflow and keep controls touch-friendly. */
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+    body { overflow-x: hidden; }
+    button, select, input, textarea { touch-action: manipulation; }
+    .vact-main-nav { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    .vact-main-nav::-webkit-scrollbar { display: none; }
+    .prose-content { overflow-wrap: anywhere; }
+    .prose-content img, .prose-content table { max-width: 100%; }
+    .prose-content table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .exam-section-tabs { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    .exam-section-tabs::-webkit-scrollbar { display: none; }
+    .exam-palette-wrapper { min-width: 0; }
+    .vact-ai-chat-window { width: min(420px, calc(100vw - 1.5rem)); height: min(540px, calc(100dvh - 2rem)); }
+    #manual-crop-canvas { max-width: 100%; height: auto; touch-action: none; }
+    @media (min-width: 1024px) {
+      .exam-palette-grid { display: grid !important; }
+    }
+    @media (max-width: 640px) {
+      input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px; }
+      .vact-main-nav button { min-height: 40px; padding-left: .7rem; padding-right: .7rem; font-size: .75rem; }
+      .exam-layout { gap: .75rem; }
+      .exam-palette-wrapper { order: -1; position: relative; top: auto; z-index: auto; }
+      .vact-ai-chat-window { width: calc(100vw - 1.5rem); height: min(540px, calc(100dvh - 1.5rem)); }
+      .exam-palette-wrapper > div { position: static !important; border-radius: .85rem; padding: .65rem; }
+      .exam-palette-grid button { min-height: 34px; }
+      #exam-questions-container { gap: .85rem; }
+      #exam-questions-container > div { border-radius: .9rem; }
+      .exam-section-tabs button { white-space: nowrap; flex: 0 0 auto; }
+      .prose-content { font-size: .92rem; line-height: 1.65; }
+      .prose-content mjx-container { max-width: 100%; }
+      .prose-content .katex-display { max-width: 100%; }
+      .prose-content img { height: auto; }
+    }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-800 min-h-screen font-sans" x-data="vactApp()" x-init="initApp()">
@@ -215,20 +249,21 @@
 
     <!-- Thanh điều hướng (Ẩn khi đang trong phòng thi để tập trung tối đa) -->
     <header x-show="activeTab !== 'exam_room'" class="bg-white border-b border-slate-200 sticky top-0 z-30">
-      <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
-        <div class="flex items-center gap-6">
-          <div class="flex items-center gap-2.5 cursor-pointer" @click="switchTab('library')">
+      <div class="max-w-7xl mx-auto w-full px-3 sm:px-4 min-h-16 py-2 sm:py-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6 min-w-0">
+          <div class="flex items-center gap-2.5 cursor-pointer shrink-0" @click="switchTab('library')">
             <img src="/static/favicon-48x48.png" alt="V-ACT" width="36" height="36" class="w-9 h-9 rounded-xl" />
             <div>
-              <span class="font-bold text-slate-900 text-lg">V-ACT Private Practice</span>
+              <span class="hidden sm:inline font-bold text-slate-900 text-lg">V-ACT Private Practice</span>
+              <span class="sm:hidden font-bold text-slate-900 text-lg">V-ACT</span>
               <span class="hidden sm:inline-block ml-1.5 text-xs px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full font-medium">Chuẩn 2026</span>
             </div>
           </div>
 
-          <nav class="flex items-center gap-1 sm:gap-2 overflow-x-auto">
+          <nav class="vact-main-nav flex items-center gap-1 sm:gap-2 overflow-x-auto w-full sm:w-auto">
             <button @click="switchTab('library')"
               :class="activeTab === 'library' ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
-              class="px-3.5 py-2 rounded-xl text-sm transition">
+              class="px-3.5 py-2 rounded-xl text-sm transition whitespace-nowrap shrink-0">
               📚 Thư viện Đề
             </button>
             <button @click="switchTab('dashboard')"
@@ -238,7 +273,7 @@
             </button>
             <button @click="switchTab('mistakes')"
               :class="activeTab === 'mistakes' ? 'bg-rose-50 text-rose-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
-              class="px-3.5 py-2 rounded-xl text-sm transition flex items-center gap-1.5">
+              class="px-3.5 py-2 rounded-xl text-sm transition flex items-center gap-1.5 whitespace-nowrap shrink-0">
               <span>📓 Sổ tay lỗi sai</span>
               <span x-show="mistakes.filter(m => !m.is_mastered).length > 0"
                 x-text="mistakes.filter(m => !m.is_mastered).length"
@@ -257,7 +292,7 @@
           </nav>
         </div>
 
-        <div class="flex items-center gap-3">
+        <div class="flex items-center justify-end gap-2 sm:gap-3 shrink-0">
           <div class="text-right hidden sm:block">
             <div class="text-sm font-semibold text-slate-800" x-text="currentUser?.full_name"></div>
             <div class="text-xs text-slate-500" x-text="currentUser?.role === 'admin' ? 'Quản trị viên (Admin)' : 'Thành viên'"></div>
@@ -276,10 +311,10 @@
     <!-- =================================================================== -->
     <!-- TAB 1: THƯ VIỆN ĐỀ THI                                              -->
     <!-- =================================================================== -->
-    <main x-show="activeTab === 'library'" class="max-w-7xl w-full mx-auto px-4 py-8 flex-1">
+    <main x-show="activeTab === 'library'" class="max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-8 flex-1">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
-          <h1 class="text-2xl font-bold text-slate-900">Thư viện Đề thi V-ACT</h1>
+          <h1 class="text-xl sm:text-2xl font-bold text-slate-900">Thư viện Đề thi V-ACT</h1>
           <p class="text-sm text-slate-500">Cấu trúc mới ĐHQG TP.HCM: Ngôn ngữ (60 câu) • Toán học (30 câu) • Tư duy Khoa học (30 câu) — Thang điểm 1200</p>
         </div>
         <button x-show="currentUser?.role === 'admin'" @click="openNewExamImporter()"
@@ -288,9 +323,23 @@
         </button>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        <template x-for="ex in exams" :key="ex.id">
-          <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm hover:shadow-md transition flex flex-col justify-between">
+      <div class="mb-4 flex flex-col sm:flex-row sm:items-center gap-2.5">
+        <label for="library-source-filter" class="text-xs font-semibold text-slate-600 shrink-0">Lọc theo nguồn đề</label>
+        <select id="library-source-filter" x-model="librarySourceFilter" class="w-full sm:w-72 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+          <option value="ALL">Tất cả nguồn đề</option>
+          <option value="NONE">Chưa gắn nguồn</option>
+          <template x-for="source in examSources" :key="source.id"><option :value="String(source.id)" x-text="source.name"></option></template>
+        </select>
+        <span class="text-xs text-slate-500" x-text="filteredExams().length + ' / ' + exams.length + ' đề'"></span>
+      </div>
+
+      <div x-show="filteredExams().length === 0" class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+        Không có đề thi phù hợp với nguồn đã chọn.
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5">
+        <template x-for="ex in filteredExams()" :key="ex.id">
+          <div class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm hover:shadow-md transition flex flex-col justify-between min-w-0">
             <div>
               <div class="flex items-center justify-between gap-2 mb-3">
                 <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700"
@@ -304,7 +353,13 @@
                   class="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-50 text-amber-700">Chưa làm</span>
               </div>
 
-              <h3 class="font-bold text-lg text-slate-900 mb-1.5" x-text="ex.title"></h3>
+              <h3 class="font-bold text-lg text-slate-900 mb-1.5 break-words" x-text="ex.title"></h3>
+              <div class="mb-2">
+                <span x-show="ex.source_name" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-violet-800 text-[11px] font-bold">
+                  <span aria-hidden="true">🏷</span><span x-text="'Nguồn: ' + ex.source_name"></span>
+                </span>
+                <span x-show="!ex.source_name" class="inline-flex px-2.5 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-semibold" x-text="currentUser?.role === 'admin' ? 'Chưa gắn nguồn — Admin có thể bổ sung' : 'Nguồn chưa cập nhật'"></span>
+              </div>
               <p class="text-xs text-slate-500 line-clamp-2 mb-4" x-text="ex.description"></p>
             </div>
 
@@ -336,7 +391,7 @@
     </main>
 
     <!-- TAB: DASHBOARD THỐNG KÊ & XẾP HẠNG -->
-    <main x-show="activeTab === 'dashboard'" class="max-w-7xl w-full mx-auto px-4 py-8 flex-1 space-y-6">
+    <main x-show="activeTab === 'dashboard'" class="max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-8 flex-1 space-y-6">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 class="text-2xl font-bold text-slate-900">📊 Dashboard học tập</h1>
@@ -453,7 +508,7 @@
     </main>
 
     <!-- TAB: LỊCH SỬ CÁC LẦN LÀM BÀI -->
-    <main x-show="activeTab === 'history'" class="max-w-7xl w-full mx-auto px-4 py-8 flex-1">
+    <main x-show="activeTab === 'history'" class="max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-8 flex-1">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>
           <h1 class="text-2xl font-bold text-slate-900">📈 Lịch sử làm bài</h1>
@@ -503,8 +558,8 @@
     <!-- =================================================================== -->
     <div x-show="activeTab === 'exam_room'" class="flex-1 flex flex-col bg-slate-100">
       <!-- Top Bar Phòng Thi -->
-      <div class="bg-white border-b border-slate-200 sticky top-0 z-30 px-4 py-3 shadow-sm">
-        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="bg-white border-b border-slate-200 sticky top-0 z-30 px-3 sm:px-4 py-2.5 sm:py-3 shadow-sm">
+        <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
           <div class="flex items-center gap-3">
             <button @click="exitExamRoom()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100">
               ← Thoát
@@ -519,7 +574,7 @@
           </div>
 
           <!-- Bộ lọc 3 Phần chuẩn cấu trúc V-ACT -->
-          <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+          <div class="exam-section-tabs flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-semibold overflow-x-auto">
             <button @click="sectionFilter = 'ALL'"
               :class="sectionFilter === 'ALL' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'"
               class="px-2.5 py-1.5 rounded-lg transition">Tất cả</button>
@@ -535,13 +590,13 @@
           </div>
 
           <!-- Đồng hồ & Nút nộp bài -->
-          <div class="flex items-center gap-3">
-            <div class="px-3.5 py-1.5 rounded-xl font-mono font-bold text-base border"
+          <div class="flex items-center justify-between sm:justify-end gap-2 sm:gap-3">
+            <div class="px-3 py-1.5 rounded-xl font-mono font-bold text-base border"
               :class="examSubmitted ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (examMode === 'countdown' && timerSeconds < 300 ? 'bg-red-50 text-red-600 border-red-300 animate-pulse' : 'bg-slate-900 text-white border-slate-900')"
               x-text="formatTime(timerSeconds)">
             </div>
             <button x-show="!examSubmitted" @click="submitExam()"
-              class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow transition">
+              class="px-3 sm:px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow transition">
               Nộp bài & Chấm điểm
             </button>
           </div>
@@ -572,11 +627,11 @@
       </div>
 
       <!-- Bố cục 2 cột: Danh sách Câu hỏi (Trái) + Bảng Palette 120 câu (Phải) -->
-      <div class="max-w-7xl w-full mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
+      <div class="exam-layout max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 flex-1">
         <!-- Cột Câu hỏi (8/12) -->
         <div class="lg:col-span-8 space-y-6" id="exam-questions-container">
           <template x-for="(q, idx) in filteredExamQuestions()" :key="q.number">
-            <div :id="'q-card-' + q.number" class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+            <div :id="'q-card-' + q.number" class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm space-y-4">
 
               <!-- Đoạn thông tin / Đọc hiểu dùng chung (nếu có) -->
               <div x-show="q.passage && shouldShowPassage(q, idx)"
@@ -650,14 +705,17 @@
         </div>
 
         <!-- Cột Bảng câu hỏi (Palette 4/12) -->
-        <div class="lg:col-span-4">
-          <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm sticky top-20">
-            <div class="flex items-center justify-between mb-3">
-              <h3 class="font-bold text-sm text-slate-900">Phiếu trả lời (<span x-text="currentExam?.questions?.length || 0"></span> câu)</h3>
-              <span class="text-xs text-slate-500">Bấm số câu để cuộn nhanh</span>
+        <div class="lg:col-span-4 exam-palette-wrapper">
+          <div class="bg-white rounded-2xl p-3 sm:p-5 border border-slate-200 shadow-sm sticky top-20">
+            <div class="flex items-center justify-between gap-2 mb-2 sm:mb-3">
+              <h3 class="font-bold text-xs sm:text-sm text-slate-900">Phiếu trả lời (<span x-text="currentExam?.questions?.length || 0"></span> câu)</h3>
+              <div class="flex items-center gap-2">
+                <span class="hidden sm:inline text-xs text-slate-500">Bấm số câu để cuộn nhanh</span>
+                <button type="button" class="lg:hidden px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold" @click="examPaletteExpanded = !examPaletteExpanded" x-text="examPaletteExpanded ? 'Thu gọn ▲' : 'Mở phiếu ▼'"></button>
+              </div>
             </div>
 
-            <div class="grid grid-cols-6 sm:grid-cols-8 lg:grid-cols-6 gap-1.5 max-h-[65vh] overflow-y-auto pr-1">
+            <div x-show="examPaletteExpanded" class="exam-palette-grid grid grid-cols-8 sm:grid-cols-10 lg:grid-cols-6 gap-1.5 max-h-[32vh] lg:max-h-[65vh] overflow-y-auto pr-1">
               <template x-for="q in (currentExam?.questions || [])" :key="q.number">
                 <button @click="scrollToQuestion(q.number)"
                   :class="getPaletteButtonStyle(q)"
@@ -675,7 +733,7 @@
     <!-- =================================================================== -->
     <!-- TAB 3: SỔ TAY LỖI SAI TỰ ĐỘNG (MISTAKE NOTEBOOK)                    -->
     <!-- =================================================================== -->
-    <main x-show="activeTab === 'mistakes'" class="max-w-7xl w-full mx-auto px-4 py-8 flex-1">
+    <main x-show="activeTab === 'mistakes'" class="max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-8 flex-1">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
         <div>
           <h1 class="text-2xl font-bold text-slate-900">📓 Sổ Tay Lỗi Sai Tự Động</h1>
@@ -715,7 +773,7 @@
 
       <div class="space-y-5">
         <template x-for="m in filteredMistakes()" :key="m.id">
-          <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+          <div class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2">
                 <span class="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 font-bold text-xs" x-text="'Câu ' + m.question_number"></span>
@@ -783,7 +841,7 @@
     <!-- =================================================================== -->
     <!-- TAB 4: QUẢN TRỊ ADMIN (NHẬP ĐỀ AI, CÀI ĐẶT API, QUẢN LÝ USER)       -->
     <!-- =================================================================== -->
-    <main x-show="activeTab === 'admin'" class="max-w-7xl w-full mx-auto px-4 py-8 flex-1 space-y-8">
+    <main x-show="activeTab === 'admin'" class="max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-8 flex-1 space-y-6 sm:space-y-8">
       <div class="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
         <button @click="adminSubTab = 'importer'"
           :class="adminSubTab === 'importer' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 border border-slate-200'"
@@ -824,7 +882,7 @@
           <p class="text-[11px] text-emerald-800">Giới hạn: ZIP tối đa 25 MB; tối đa 120 câu; ảnh WebP/PNG/JPEG, mỗi ảnh tối đa 1,05 MB. Gói phải có manifest.json và questions.json. Không đặt mật khẩu cho ZIP.</p>
         </div>
 
-        <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+        <div class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm space-y-4">
           <h2 class="text-lg font-bold text-slate-900">Nhập Đề V-ACT Tự Động Từ File PDF</h2>
           <p class="text-xs text-slate-500">
             Mẹo tối ưu: Bạn chỉ cần chọn <strong>File Đáp Án PDF</strong> (vì trong file Đáp án của Empire Team đã có đầy đủ cả Đề bài, Đáp án tô màu và Lời giải chi tiết). Trình duyệt sẽ chia từng cụm 2 trang gửi qua <strong>AI Vision</strong> để chuyển công thức sang LaTeX và <strong>tự động cắt hình vẽ/biểu đồ</strong> thành ảnh WebP gắn vào câu hỏi!
@@ -840,6 +898,40 @@
               <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Thời gian làm bài (Phút)</label>
               <input type="number" x-model="editorExam.duration_minutes"
                 class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-xl bg-violet-50/70 border border-violet-200">
+            <div>
+              <label class="block text-xs font-bold uppercase text-violet-900 mb-1">Nguồn đề</label>
+              <select x-model="editorExam.source_id" class="w-full px-3 py-2.5 rounded-xl border border-violet-300 bg-white text-sm">
+                <option value="">Chưa gắn nguồn</option>
+                <template x-for="source in examSources" :key="source.id"><option :value="String(source.id)" x-text="source.name"></option></template>
+              </select>
+              <p class="text-[11px] text-violet-800 mt-1">Chỉ dùng các thẻ nguồn do Admin tự tạo. Hiện chưa có nguồn mặc định.</p>
+            </div>
+            <div>
+              <label class="block text-xs font-bold uppercase text-violet-900 mb-1">Tạo thẻ nguồn mới</label>
+              <div class="flex gap-2">
+                <input type="text" x-model="newExamSourceName" maxlength="80" placeholder="Ví dụ: Empire" class="min-w-0 flex-1 px-3 py-2.5 rounded-xl border border-violet-300 bg-white text-sm" @keydown.enter.prevent="createExamSource()" />
+                <button type="button" @click="createExamSource()" :disabled="!newExamSourceName.trim() || isSavingExamSource" class="shrink-0 px-3 py-2 rounded-xl bg-violet-700 text-white text-xs font-bold disabled:opacity-40">+ Thêm</button>
+              </div>
+              <p x-show="examSourceStatus" x-text="examSourceStatus" class="text-[11px] mt-1" :class="examSourceStatusError ? 'text-rose-700' : 'text-emerald-700'"></p>
+            </div>
+            <div class="md:col-span-2" x-show="examSources.length">
+              <details class="text-xs text-violet-900">
+                <summary class="cursor-pointer font-semibold">Quản lý các thẻ nguồn đã tạo (<span x-text="examSources.length"></span>)</summary>
+                <div class="mt-2 flex flex-wrap gap-2">
+                  <template x-for="source in examSources" :key="source.id">
+                    <span class="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-violet-200 rounded-lg">
+                      <span x-text="source.name"></span><span class="text-violet-400" x-text="'(' + source.exam_count + ')' "></span>
+                      <button type="button" @click="renameExamSource(source)" class="text-indigo-700 font-bold ml-1" title="Đổi tên nguồn">✎</button>
+                      <button type="button" @click="deleteExamSource(source)" class="text-rose-700 font-bold" title="Xóa nguồn">×</button>
+                    </span>
+                  </template>
+                </div>
+                <p class="mt-2 text-[11px] text-violet-700">Xóa thẻ nguồn chỉ bỏ nhãn khỏi các đề, không xóa đề thi hay lịch sử.</p>
+              </details>
             </div>
           </div>
 
@@ -969,7 +1061,7 @@
       </div>
 
       <!-- SUBTAB 4.2: QUẢN LÝ NGƯỜI DÙNG & XÓA DỮ LIỆU BẤT KỲ -->
-      <div x-show="adminSubTab === 'users'" class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
+      <div x-show="adminSubTab === 'users'" class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm space-y-4">
         <div>
           <h2 class="text-lg font-bold text-slate-900">Danh sách Tài khoản Người dùng</h2>
           <p class="text-xs text-slate-500">Bạn có thể xóa trắng lịch sử làm bài/sổ tay lỗi sai của bất kỳ người dùng nào hoặc xóa hẳn tài khoản đó.</p>
@@ -1106,9 +1198,10 @@
         <div class="flex-1 overflow-auto p-4 bg-slate-800 flex justify-center">
           <div class="relative inline-block select-none">
             <canvas id="manual-crop-canvas"
-              @mousedown="startManualCrop($event)"
-              @mousemove="moveManualCrop($event)"
-              @mouseup="finishManualCrop($event)"
+              @pointerdown="startManualCrop($event)"
+              @pointermove="moveManualCrop($event)"
+              @pointerup="finishManualCrop($event)"
+              @pointercancel="finishManualCrop($event)"
               class="cursor-crosshair shadow-lg bg-white"></canvas>
             <div x-show="cropRect.active"
               :style="`left:${cropRect.x}px; top:${cropRect.y}px; width:${cropRect.w}px; height:${cropRect.h}px;`"
@@ -1228,9 +1321,16 @@
         adminSubTab: 'importer',
 
         exams: [],
+        examSources: [],
+        librarySourceFilter: 'ALL',
+        newExamSourceName: '',
+        examSourceStatus: '',
+        examSourceStatusError: false,
+        isSavingExamSource: false,
         currentExam: null,
         examMode: 'countdown',
         sectionFilter: 'ALL',
+        examPaletteExpanded: false,
         userAnswers: {},
         bookmarkedQuestions: [],
         timerSeconds: 0,
@@ -1264,7 +1364,7 @@
         ],
 
         // Admin Importer & PDF.js
-        editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, questions: [] },
+        editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, source_id: '', questions: [] },
         pdfTotalPages: 0,
         pdfStartPage: 1,
         pdfEndPage: 1,
@@ -1505,11 +1605,78 @@
         },
 
         async loadLibrary() {
-          const resp = await fetch('/api/exams', { headers: this.headers() });
-          if (resp.status === 401) return this.logout();
-          if (resp.status === 403) return this.lockGate();
+          const [resp, sourcesResp] = await Promise.all([
+            fetch('/api/exams', { headers: this.headers() }),
+            fetch('/api/exam-sources', { headers: this.headers() })
+          ]);
+          if (resp.status === 401 || sourcesResp.status === 401) return this.logout();
+          if (resp.status === 403 || sourcesResp.status === 403) return this.lockGate();
           const data = await resp.json();
           this.exams = data.exams || [];
+          if (sourcesResp.ok) {
+            const sourceData = await sourcesResp.json();
+            this.examSources = sourceData.sources || [];
+          }
+        },
+
+        filteredExams() {
+          if (this.librarySourceFilter === 'ALL') return this.exams;
+          if (this.librarySourceFilter === 'NONE') return this.exams.filter(ex => !ex.source_id);
+          return this.exams.filter(ex => String(ex.source_id || '') === String(this.librarySourceFilter));
+        },
+
+        async loadExamSources() {
+          const resp = await fetch('/api/exam-sources', { headers: this.headers() });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          this.examSources = data.sources || [];
+        },
+
+        async createExamSource() {
+          const name = this.newExamSourceName.trim();
+          if (!name || this.isSavingExamSource) return;
+          this.isSavingExamSource = true;
+          this.examSourceStatus = '';
+          this.examSourceStatusError = false;
+          try {
+            const resp = await fetch('/api/admin/exam-sources', {
+              method: 'POST', headers: this.headers(), body: JSON.stringify({ name })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Không thể tạo nguồn đề.');
+            await this.loadExamSources();
+            this.editorExam.source_id = String(data.source.id);
+            this.newExamSourceName = '';
+            this.examSourceStatus = `Đã tạo và chọn nguồn “${data.source.name}”.`;
+          } catch (error) {
+            this.examSourceStatusError = true;
+            this.examSourceStatus = error.message || 'Không thể tạo nguồn đề.';
+          } finally {
+            this.isSavingExamSource = false;
+          }
+        },
+
+        async renameExamSource(source) {
+          const nextName = prompt('Tên mới cho nguồn đề:', source.name);
+          if (nextName === null || !nextName.trim() || nextName.trim() === source.name) return;
+          const resp = await fetch(`/api/admin/exam-sources/${source.id}`, {
+            method: 'PATCH', headers: this.headers(), body: JSON.stringify({ name: nextName.trim() })
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) return alert(data.detail || 'Không thể đổi tên nguồn đề.');
+          await this.loadLibrary();
+          await this.loadExamSources();
+        },
+
+        async deleteExamSource(source) {
+          if (!confirm(`Xóa thẻ nguồn “${source.name}”? Các đề đang mang thẻ này sẽ trở thành chưa gắn nguồn; đề và lịch sử vẫn được giữ.`)) return;
+          const resp = await fetch(`/api/admin/exam-sources/${source.id}`, { method: 'DELETE', headers: this.headers() });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) return alert(data.detail || 'Không thể xóa nguồn đề.');
+          if (String(this.librarySourceFilter) === String(source.id)) this.librarySourceFilter = 'ALL';
+          if (String(this.editorExam.source_id) === String(source.id)) this.editorExam.source_id = '';
+          await this.loadExamSources();
+          await this.loadLibrary();
         },
 
         async startExam(examId, mode) {
@@ -1523,6 +1690,7 @@
           this.aiActiveSection = '';
           this.aiActiveLabel = `Đang làm: ${this.currentExam.title} • nhập “giải câu 61” để tra câu`;
           this.sectionFilter = 'ALL';
+          this.examPaletteExpanded = false;
           this.examSubmitted = false;
           this.isSubmitting = false;
           this.autoSubmitFailed = false;
@@ -1924,12 +2092,13 @@
         // ===================================================================
         // TRÌNH NHẬP ĐỀ TỪ PDF BẰNG AI + TỰ ĐỘNG CẮT ẢNH BOUNDING BOX
         // ===================================================================
-        openNewExamImporter() {
+        async openNewExamImporter() {
           this.editorExam = {
             id: null,
             title: '',
             description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM (120 câu - 150 phút)',
             duration_minutes: 150,
+            source_id: '',
             questions: []
           };
           this.parseStatusText = '';
@@ -1941,6 +2110,7 @@
           this.packageImportWarnings = [];
           this.activeTab = 'admin';
           this.adminSubTab = 'importer';
+          await this.loadExamSources();
         },
 
         async editExistingExam(examId) {
@@ -1952,6 +2122,7 @@
             title: data.title,
             description: data.description,
             duration_minutes: data.duration_minutes,
+            source_id: data.source_id ? String(data.source_id) : '',
             questions: data.questions || []
           };
           this.activeTab = 'admin';
@@ -1996,6 +2167,7 @@
               title: data.exam.title,
               description: data.exam.description || '',
               duration_minutes: data.exam.duration_minutes || 150,
+              source_id: '',
               questions: data.exam.questions
             };
             this.packageImportWarnings = data.warnings || [];
@@ -2350,10 +2522,14 @@
           if (!this.editorExam.title.trim()) return alert('Vui lòng nhập tên đề thi.');
           if (this.editorExam.questions.length === 0) return alert('Đề thi cần có ít nhất 1 câu hỏi.');
           if (this.editorExam.questions.length > 120) return alert('Một đề thi không được vượt quá 120 câu.');
+          const examPayload = {
+            ...this.editorExam,
+            source_id: this.editorExam.source_id ? Number(this.editorExam.source_id) : null
+          };
           const resp = await fetch('/api/admin/exams', {
             method: 'POST',
             headers: this.headers(),
-            body: JSON.stringify(this.editorExam)
+            body: JSON.stringify(examPayload)
           });
           if (!resp.ok) {
             const err = await resp.json().catch(() => ({}));
