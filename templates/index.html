@@ -610,8 +610,27 @@
         </button>
       </div>
 
-      <!-- SUBTAB 4.1: TRÌNH NHẬP ĐỀ TỪ PDF BẰNG AI + TỰ ĐỘNG CẮT ẢNH -->
+      <!-- SUBTAB 4.1: TRÌNH NHẬP ĐỀ TỪ PDF / ZIP -->
       <div x-show="adminSubTab === 'importer'" class="space-y-6">
+        <div class="bg-emerald-50 rounded-2xl p-5 border border-emerald-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-emerald-950">📦 Nhập đề từ ZIP — không gọi AI API</h2>
+              <p class="text-xs text-emerald-900 mt-1">Dùng khi AI không đọc được PDF hoặc bạn đã chuẩn hóa đề bằng ChatGPT/công cụ khác. ZIP được kiểm tra và nạp vào trình biên tập; website không tự lưu đề cho đến khi bạn bấm “Lưu Đề Thi Vào Thư Viện”.</p>
+            </div>
+            <a href="/static/vact-exam-package-template.zip" download class="px-3 py-2 rounded-lg bg-white border border-emerald-300 text-emerald-800 text-xs font-bold hover:bg-emerald-100">Tải ZIP mẫu + JSON mẫu</a>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <input type="file" accept=".zip,application/zip,application/x-zip-compressed" @change="handlePackageUpload($event)" :disabled="isImportingPackage" class="text-xs text-slate-700 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-700 file:text-white" />
+            <span x-show="isImportingPackage" class="text-xs font-semibold text-emerald-900">Đang kiểm tra gói ZIP…</span>
+          </div>
+          <p x-show="packageImportStatus" x-text="packageImportStatus" class="text-xs font-semibold text-emerald-900 whitespace-pre-wrap"></p>
+          <ul x-show="packageImportWarnings.length" class="list-disc pl-5 text-xs text-amber-800 space-y-1">
+            <template x-for="(warning, idx) in packageImportWarnings" :key="idx"><li x-text="warning"></li></template>
+          </ul>
+          <p class="text-[11px] text-emerald-800">Giới hạn: ZIP tối đa 25 MB; tối đa 120 câu; ảnh WebP/PNG/JPEG, mỗi ảnh tối đa 1,05 MB. Gói phải có manifest.json và questions.json. Không đặt mật khẩu cho ZIP.</p>
+        </div>
+
         <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
           <h2 class="text-lg font-bold text-slate-900">Nhập Đề V-ACT Tự Động Từ File PDF</h2>
           <p class="text-xs text-slate-500">
@@ -634,7 +653,7 @@
           <div class="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div class="space-y-1">
               <label class="block text-xs font-bold uppercase text-indigo-900">Chọn File PDF Đáp Án (hoặc Đề):</label>
-              <input type="file" accept="application/pdf" @change="handlePdfUpload($event)"
+              <input type="file" accept="application/pdf" @change="handlePdfUpload($event)" :disabled="isParsingPdf"
                 class="text-xs text-slate-700 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700" />
               <p x-show="pdfTotalPages > 0" class="text-xs text-indigo-700 font-medium"
                 x-text="'Đã nạp PDF: ' + pdfTotalPages + ' trang. Bạn có thể quét toàn bộ hoặc chọn khoảng trang bên cạnh.'"></p>
@@ -654,10 +673,22 @@
             </div>
           </div>
 
-          <!-- Thanh tiến trình quét AI -->
-          <div x-show="parseStatusText" class="p-3 rounded-xl bg-slate-900 text-emerald-400 font-mono text-xs flex items-center justify-between">
-            <span x-text="parseStatusText"></span>
-            <span x-show="isParsingPdf" class="animate-spin">⚙️</span>
+          <!-- Trạng thái tiến trình PDF -->
+          <div x-show="parseStatusText && !parseErrorText" class="p-3 rounded-xl bg-slate-900 text-emerald-400 font-mono text-xs flex items-center justify-between gap-3">
+            <span x-text="parseStatusText" class="whitespace-pre-wrap"></span>
+            <span x-show="isParsingPdf" class="animate-spin shrink-0">⚙️</span>
+          </div>
+          <div x-show="parseErrorText" class="p-4 rounded-xl border border-rose-300 bg-rose-50 space-y-3">
+            <div class="flex items-start gap-2">
+              <span class="text-rose-700 text-lg">⛔</span>
+              <div class="min-w-0 flex-1">
+                <p class="font-bold text-sm text-rose-900">Đã dừng quét PDF — không tự bỏ qua batch bị lỗi</p>
+                <p class="text-xs text-rose-800 mt-1" x-text="parseStatusText"></p>
+                <pre class="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-[11px] text-rose-900" x-text="parseErrorText"></pre>
+                <p class="mt-2 text-[11px] text-rose-800">Các câu đã bóc tách thành công ở những batch trước vẫn được giữ trong trình biên tập. Thử lại sẽ bắt đầu từ đúng batch lỗi và tiếp tục các trang phía sau.</p>
+              </div>
+            </div>
+            <button x-show="pdfFailedStartPage && pdfFailedEndPage" @click="retryFailedPdfChunk()" :disabled="isParsingPdf" class="px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 disabled:bg-slate-400 text-white text-xs font-bold">↻ Thử lại từ trang <span x-text="pdfFailedStartPage"></span>–<span x-text="pdfFailedEndPage"></span></button>
           </div>
 
           <div class="flex items-center justify-between pt-2 border-t border-slate-100">
@@ -1040,6 +1071,13 @@
         pdfEndPage: 1,
         isParsingPdf: false,
         parseStatusText: '',
+        parseErrorText: '',
+        pdfFailedStartPage: null,
+        pdfFailedEndPage: null,
+        pdfRunEndPage: null,
+        isImportingPackage: false,
+        packageImportStatus: '',
+        packageImportWarnings: [],
 
         // Manual Crop Modal
         cropModalOpen: false,
@@ -1523,6 +1561,13 @@
             duration_minutes: 150,
             questions: []
           };
+          this.parseStatusText = '';
+          this.parseErrorText = '';
+          this.pdfFailedStartPage = null;
+          this.pdfFailedEndPage = null;
+          this.pdfRunEndPage = null;
+          this.packageImportStatus = '';
+          this.packageImportWarnings = [];
           this.activeTab = 'admin';
           this.adminSubTab = 'importer';
         },
@@ -1548,9 +1593,66 @@
           await this.loadLibrary();
         },
 
+        async handlePackageUpload(event) {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          if (file.size > 25_000_000) {
+            this.packageImportStatus = 'Gói ZIP vượt giới hạn 25 MB.';
+            event.target.value = '';
+            return;
+          }
+          if (this.editorExam.questions.length && !confirm('Nạp gói ZIP sẽ thay thế các câu hỏi đang có trong trình biên tập. Bạn có muốn tiếp tục?')) {
+            event.target.value = '';
+            return;
+          }
+          this.isImportingPackage = true;
+          this.packageImportStatus = 'Đang tải ZIP lên máy chủ để kiểm tra cấu trúc, đáp án và ảnh…';
+          this.packageImportWarnings = [];
+          try {
+            const headers = this.headers();
+            headers['Content-Type'] = 'application/zip';
+            headers['X-VACT-Filename'] = encodeURIComponent(file.name);
+            const resp = await fetch('/api/admin/exams/import-package/preview', {
+              method: 'POST',
+              headers,
+              body: file
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || `Máy chủ từ chối gói ZIP (HTTP ${resp.status}).`);
+            if (!data.exam || !Array.isArray(data.exam.questions)) throw new Error('Máy chủ không trả về bản xem trước đề hợp lệ.');
+            this.editorExam = {
+              id: null,
+              title: data.exam.title,
+              description: data.exam.description || '',
+              duration_minutes: data.exam.duration_minutes || 150,
+              questions: data.exam.questions
+            };
+            this.packageImportWarnings = data.warnings || [];
+            const source = data.manifest?.source ? ` · Nguồn: ${data.manifest.source}` : '';
+            this.packageImportStatus = `Đã nạp bản xem trước: ${this.editorExam.questions.length} câu${source}. Hãy rà soát nội dung/đáp án/ảnh rồi bấm “Lưu Đề Thi Vào Thư Viện”. Chưa có dữ liệu nào được lưu vào database.`;
+            this.parseStatusText = '';
+            this.parseErrorText = '';
+            this.pdfFailedStartPage = null;
+            this.pdfFailedEndPage = null;
+            await this.$nextTick();
+            this.renderAllMath();
+          } catch (error) {
+            this.packageImportStatus = `Không thể nhập ZIP: ${error.message}`;
+          } finally {
+            this.isImportingPackage = false;
+            event.target.value = '';
+          }
+        },
+
         async handlePdfUpload(event) {
+          if (this.isParsingPdf) return alert('Đang quét PDF. Hãy đợi batch hiện tại kết thúc trước khi thay file.');
           const file = event.target.files[0];
           if (!file) return;
+          this.parseStatusText = '';
+          this.parseErrorText = '';
+          this.pdfFailedStartPage = null;
+          this.pdfFailedEndPage = null;
+          this.pdfRunEndPage = null;
           if (file.size > 50 * 1024 * 1024) return alert('File PDF vượt quá 50 MB. Hãy nén hoặc chia nhỏ file trước khi tải.');
           if (!this.editorExam.title) {
             this.editorExam.title = file.name.replace(/\.pdf$/i, '');
@@ -1633,16 +1735,29 @@
           return out.toDataURL('image/webp', 0.82);
         },
 
-        async runAiPdfExtraction() {
+        async runAiPdfExtraction(startOverride = null, endOverride = null) {
           if (!window.__vactPdfDocument) return alert('Vui lòng chọn file PDF trước.');
+          if (this.isParsingPdf) return;
           this.isParsingPdf = true;
-          const start = Math.max(1, Math.min(this.pdfTotalPages, Number(this.pdfStartPage) || 1));
-          const end = Math.max(start, Math.min(this.pdfTotalPages, Number(this.pdfEndPage) || start));
-          const chunkSize = 2; // Quét 2 trang/lần để tránh Timeout trên Render Free và đạt độ chính xác cao nhất
+          const selectedStart = Number.isInteger(startOverride) ? startOverride : this.pdfStartPage;
+          const selectedEnd = Number.isInteger(endOverride) ? endOverride : this.pdfEndPage;
+          const start = Math.max(1, Math.min(this.pdfTotalPages, Number(selectedStart) || 1));
+          const end = Math.max(start, Math.min(this.pdfTotalPages, Number(selectedEnd) || start));
+          const chunkSize = 2;
+          let activeBatchStart = start;
+          let activeBatchEnd = Math.min(end, start + chunkSize - 1);
+          this.pdfRunEndPage = end;
+          this.parseErrorText = '';
+          this.pdfFailedStartPage = null;
+          this.pdfFailedEndPage = null;
 
           try {
             for (let p = start; p <= end; p += chunkSize) {
               const pEnd = Math.min(end, p + chunkSize - 1);
+              activeBatchStart = p;
+              activeBatchEnd = pEnd;
+              this.pdfFailedStartPage = p;
+              this.pdfFailedEndPage = pEnd;
               const pageNums = [];
               const canvases = [];
               const imagesB64 = [];
@@ -1650,62 +1765,48 @@
 
               for (let cur = p; cur <= pEnd; cur++) {
                 pageNums.push(cur);
-                this.parseStatusText = `Đang đọc & dựng ảnh trang ${cur}/${end}...`;
+                this.parseStatusText = `Đang đọc & dựng ảnh trang ${cur}/${end}…`;
                 const { canvas, pageText } = await this.renderPdfPageToCanvas(cur, 1.5);
                 canvases.push(canvas);
                 imagesB64.push(canvas.toDataURL('image/jpeg', 0.78));
                 combinedText += `\n--- TRANG ${cur} ---\n` + pageText;
               }
 
-              this.parseStatusText = `Đang gọi AI Vision phân tích câu hỏi & cắt hình trang ${pageNums.join(', ')}...`;
+              this.parseStatusText = `Đang gọi AI Vision phân tích câu hỏi & cắt hình trang ${pageNums.join(', ')}…`;
               const resp = await fetch('/api/admin/parse-pdf-chunk', {
                 method: 'POST',
                 headers: this.headers(),
-                body: JSON.stringify({
-                  raw_text: combinedText,
-                  page_images_b64: imagesB64,
-                  page_numbers: pageNums
-                })
+                body: JSON.stringify({ raw_text: combinedText, page_images_b64: imagesB64, page_numbers: pageNums })
               });
 
               const responseText = await resp.text();
               let data;
               try { data = JSON.parse(responseText); }
-              catch (_) { throw new Error('Máy chủ trả về dữ liệu không hợp lệ: ' + responseText.slice(0, 180)); }
-              if (!resp.ok) {
-                throw new Error(`Lỗi ở trang ${pageNums.join('-')}: ${data.detail || resp.statusText}`);
+              catch (_) { throw new Error(`Máy chủ trả về dữ liệu không hợp lệ (HTTP ${resp.status}): ${responseText.slice(0, 500)}`); }
+              if (!resp.ok) throw new Error(`Lỗi ở trang ${pageNums.join('-')} (HTTP ${resp.status}): ${data.detail || resp.statusText}`);
+              if (!Array.isArray(data.questions) || data.questions.length === 0) {
+                throw new Error(`AI không trích xuất được câu hỏi nào ở trang ${pageNums.join('-')}. Batch được giữ lại để bạn thử lại hoặc xử lý thủ công.`);
               }
 
-              const newQuestions = data.questions || [];
-              for (const q of newQuestions) {
+              for (const q of data.questions) {
                 let croppedWebp = null;
                 if (q.has_figure && Array.isArray(q.figure_box) && q.figure_box.length === 4) {
-                  const pageIdx = Math.min(Math.max(0, q.figure_page_index || 0), canvases.length - 1);
+                  const pageIdx = Math.min(Math.max(0, Number(q.figure_page_index) || 0), canvases.length - 1);
                   croppedWebp = this.cropCanvasBoundingBoxToWebp(canvases[pageIdx], q.figure_box);
                 }
-
                 const normalizedQ = {
                   number: Number(q.number ?? 0),
                   section: String(q.section || '').trim(),
                   passage: String(q.passage ?? ''),
                   stem: String(q.stem ?? ''),
-                  options: {
-                    A: String(q.options?.A ?? ''),
-                    B: String(q.options?.B ?? ''),
-                    C: String(q.options?.C ?? ''),
-                    D: String(q.options?.D ?? '')
-                  },
+                  options: { A: String(q.options?.A ?? ''), B: String(q.options?.B ?? ''), C: String(q.options?.C ?? ''), D: String(q.options?.D ?? '') },
                   correct_answer: String(q.correct_answer || '').trim().toUpperCase(),
                   explanation: q.explanation || '',
                   image_data: croppedWebp
                 };
-
                 const existingIdx = this.editorExam.questions.findIndex(x => x.number === normalizedQ.number);
-                if (existingIdx >= 0) {
-                  this.editorExam.questions[existingIdx] = normalizedQ;
-                } else {
-                  this.editorExam.questions.push(normalizedQ);
-                }
+                if (existingIdx >= 0) this.editorExam.questions[existingIdx] = normalizedQ;
+                else this.editorExam.questions.push(normalizedQ);
               }
 
               this.editorExam.questions.sort((a, b) => a.number - b.number);
@@ -1715,14 +1816,27 @@
                 const optionsMissing = ['A', 'B', 'C', 'D'].some(k => !String(q.options?.[k] ?? '').trim());
                 return !Number.isInteger(n) || !expectedSection || q.section !== expectedSection || !['A', 'B', 'C', 'D'].includes(q.correct_answer) || !String(q.stem || '').trim() || optionsMissing;
               }).length;
-              this.parseStatusText = `Đã bóc xong trang ${pageNums.join(', ')} qua [${data.provider}] — Tổng: ${this.editorExam.questions.length} câu. ${needsReview ? `CẦN KIỂM TRA ${needsReview} câu thiếu số câu/phân môn/đáp án; hệ thống không tự đoán đáp án.` : 'Hãy rà lại nội dung, đáp án và hình trước khi lưu.'}`;
+              this.pdfFailedStartPage = null;
+              this.pdfFailedEndPage = null;
+              this.parseStatusText = `Đã bóc xong trang ${pageNums.join(', ')} qua [${data.provider || 'AI Vision'}] — Tổng: ${this.editorExam.questions.length} câu. ${needsReview ? `CẦN KIỂM TRA ${needsReview} câu thiếu số câu/phân môn/đáp án; hệ thống không tự đoán đáp án.` : 'Hãy rà lại nội dung, đáp án và hình trước khi lưu.'}`;
             }
+            this.parseStatusText = `Hoàn tất quét trang ${start}–${end}. Tổng cộng ${this.editorExam.questions.length} câu trong trình biên tập.`;
           } catch (err) {
-            alert('Có lỗi xảy ra khi quét PDF: ' + err.message);
+            this.pdfFailedStartPage = activeBatchStart;
+            this.pdfFailedEndPage = activeBatchEnd;
+            this.parseErrorText = err?.message || String(err) || 'Lỗi không xác định khi quét PDF.';
+            this.parseStatusText = `ĐÃ DỪNG tại batch trang ${activeBatchStart}–${activeBatchEnd}. Đã giữ các batch thành công trước đó; hãy thử lại từ batch này.`;
           } finally {
             this.isParsingPdf = false;
             this.$nextTick(() => this.renderAllMath());
           }
+        },
+
+        async retryFailedPdfChunk() {
+          if (this.isParsingPdf || !Number.isInteger(this.pdfFailedStartPage) || !this.pdfFailedEndPage) return;
+          const retryStart = this.pdfFailedStartPage;
+          const resumeEnd = Math.max(retryStart, Number(this.pdfRunEndPage) || this.pdfFailedEndPage);
+          await this.runAiPdfExtraction(retryStart, resumeEnd);
         },
 
         // Công cụ cắt ảnh trực quan (Lưới an toàn 2 giây)

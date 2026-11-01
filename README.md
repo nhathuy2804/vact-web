@@ -160,6 +160,51 @@ Tên model và quota có thể thay đổi theo nhà cung cấp. Có thể ghi �
 - Câu sai, bỏ trống và câu được đánh dấu phân vân được đưa vào Sổ tay lỗi sai. Khi làm lại đúng một câu và không còn đánh dấu, mục cũ của câu đó được gỡ khỏi danh sách ôn tập.
 - Ảnh cắt được lưu Base64 WebP trong JSON của đề, không phải file Storage riêng. Mỗi ảnh bị giới hạn kích thước dữ liệu và toàn đề có giới hạn 25 MB; kích thước ảnh thực tế phụ thuộc độ phân giải/nội dung, không thể cam kết mọi ảnh đều 10–25 KB.
 
+
+## 7.1. Nhập đề từ ZIP không cần AI API (version 1)
+
+Trong **Quản trị → Nhập / Chỉnh sửa đề**, khu vực “Nhập đề từ ZIP — không gọi AI API” nhận một gói ZIP đã chuẩn hóa. Website chỉ kiểm tra và nạp **bản xem trước** vào trình biên tập; không lưu database cho đến khi Admin rà soát và nhấn **Lưu Đề Thi Vào Thư Viện**. Có thể tải gói mẫu tại `/static/vact-exam-package-template.zip`.
+
+Cấu trúc tối thiểu:
+
+```text
+vact-exam-package.zip
+├── manifest.json
+├── questions.json
+└── images/
+    ├── question_061.webp
+    └── question_093.png
+```
+
+Ví dụ `manifest.json`:
+
+```json
+{
+  "format": "vact-exam-package",
+  "version": 1,
+  "title": "Đề V-ACT số 1",
+  "description": "Mô tả đề",
+  "duration_minutes": 150,
+  "total_questions": 120,
+  "questions_file": "questions.json",
+  "source": "Tên nguồn/tài liệu tham khảo"
+}
+```
+
+`questions.json` có thể là mảng trực tiếp hoặc object `{"questions": [...]}`. Mỗi câu gồm `number`, `section`, `passage`, `stem`, `options` (đủ A/B/C/D), `correct_answer`, `explanation`; ảnh tùy chọn tham chiếu bằng `image_file`, ví dụ `images/question_061.webp`. Không cần chuyển ảnh sang Base64 trước: backend gắn ảnh thành data URI sau khi kiểm tra signature file.
+
+Section bắt buộc theo dải số: 1–30 `Tiếng Việt`; 31–60 `Tiếng Anh`; 61–90 `Toán học`; 91–120 `Tư duy khoa học`. Câu phải có số duy nhất từ 1 đến 120, đủ bốn lựa chọn, đáp án A/B/C/D và stem không rỗng.
+
+Giới hạn bảo vệ server: ZIP tải lên tối đa 25 MB; tổng giải nén tối đa 35 MB; tối đa 300 file; tối đa 120 câu; mỗi ảnh tối đa 1,05 MB; tổng ảnh tối đa 16 MB; dữ liệu đề sau khi gắn ảnh tối đa 25 MB. Ảnh hỗ trợ WebP, PNG, JPEG. Không dùng ZIP mã hóa mật khẩu. Gói mẫu trong `static/vact-exam-package-template.zip` chỉ có 3 câu minh họa, không phải đề dùng để thi.
+
+**Quy trình khuyến nghị:** gửi PDF cho ChatGPT để phân tích và chuẩn hóa; yêu cầu xuất đúng `manifest.json`, `questions.json` và ảnh; đóng thành ZIP; vào Admin tải ZIP; rà soát đáp án/ảnh/LaTeX/nguồn; cuối cùng mới lưu vào thư viện. Không nên coi bản trích xuất từ AI là chính xác tuyệt đối.
+
+## 7.2. Xử lý lỗi và thử lại batch PDF
+
+Nếu batch AI Vision lỗi, quá trình dừng tại batch đó (không âm thầm tiếp tục và không để trạng thái “Đang gọi AI” treo). Những batch đã thành công vẫn được giữ lại. Khối lỗi hiển thị chi tiết provider/status và có nút **Thử lại từ trang X–Y**; nút này thử lại batch lỗi rồi tiếp tục các trang còn lại trong khoảng ban đầu.
+
+Vision request giới hạn output token mặc định 8.192 (`VISION_MAX_OUTPUT_TOKENS`) bằng `max_completion_tokens` trên OpenRouter (tham số hiện được tài liệu OpenRouter khuyến nghị thay cho `max_tokens`) để tránh yêu cầu mặc định 65.536 token gây HTTP 402 khi tài khoản không đủ credit. Khi OpenRouter báo số token có thể chi trả thấp hơn, backend tự thử lại một lần với 90% ngân sách được báo (nếu tối thiểu 1.024 token). Hạn mức thấp hơn 1.024 hoặc credit thực sự bằng 0 vẫn cần nạp credit/đổi nhà cung cấp. HTTP 503 từ nhà cung cấp vẫn có thể xảy ra; dùng nút retry hoặc nhập ZIP offline.
+
 ## 8. Kiểm tra sau deploy
 
 1. Mở `https://TEN-DICH-VU.onrender.com/healthz`. Kết quả thành công có `ok: true` và `database: connected`.
@@ -186,3 +231,16 @@ Tên model và quota có thể thay đổi theo nhà cung cấp. Có thể ghi �
 - Không gửi `DATABASE_URL` hoặc `SECRET_KEY` cho người dùng khác.
 - Kiểm tra log Render sau lần deploy đầu và sau khi thay cấu hình AI.
 - Giữ bản backup trước khi xóa đề, xóa user hoặc nâng cấp schema lớn.
+
+
+## 11. Cập nhật phiên bản đang deploy
+
+Không tạo service Render hoặc Supabase mới. Ghi đè code mới trong repository local, giữ nguyên `.git/`, `.env` và cấu hình Render; sau đó chạy:
+
+```powershell
+git add app.py templates/index.html README.md render.yaml .env.example static/
+git commit -m "Add offline ZIP exam import and resumable PDF batches"
+git push origin main
+```
+
+Render Auto-Deploy sẽ deploy commit mới. Biến `VISION_MAX_OUTPUT_TOKENS` trong code mặc định là 8192 nên không cần tự tạo biến môi trường thủ công; Blueprint có khai báo giá trị này để đồng bộ rõ ràng. Giữ nguyên `DATABASE_URL`, `SECRET_KEY`, `SITE_PASSWORD`, `ADMIN_PASSWORD` và các API key hiện có.

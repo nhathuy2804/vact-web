@@ -8,7 +8,11 @@ import hashlib
 import secrets
 import base64
 import html as html_module
-from pathlib import Path
+import io
+import stat
+import zipfile
+import zlib
+from pathlib import Path, PurePosixPath
 from datetime import datetime, timezone, timedelta
 
 from dotenv import load_dotenv
@@ -87,6 +91,13 @@ AI_CHAT_SEMAPHORE = asyncio.Semaphore(bounded_env_int("AI_CHAT_CONCURRENCY", 3, 
 AI_VISION_SEMAPHORE = asyncio.Semaphore(bounded_env_int("AI_VISION_CONCURRENCY", 1, 1, 2))
 AI_CHAT_QUEUE_WAIT_SECONDS = bounded_env_int("AI_CHAT_QUEUE_WAIT_SECONDS", 12, 1, 30)
 AI_VISION_QUEUE_WAIT_SECONDS = bounded_env_int("AI_VISION_QUEUE_WAIT_SECONDS", 15, 1, 30)
+# Bound generated output so OpenRouter does not reserve a model-wide 65k token
+# allowance when the account has a much smaller credit balance.
+VISION_MAX_OUTPUT_TOKENS = bounded_env_int("VISION_MAX_OUTPUT_TOKENS", 8192, 1024, 12000)
+MAX_PACKAGE_UPLOAD_BYTES = 25_000_000
+MAX_PACKAGE_UNCOMPRESSED_BYTES = 35_000_000
+MAX_PACKAGE_IMAGE_BYTES = 1_050_000
+MAX_PACKAGE_TOTAL_IMAGE_BYTES = 16_000_000
 
 
 # ==============================================================================
@@ -406,6 +417,189 @@ def validate_exam_questions(questions: List[Dict[str, Any]]) -> List[Dict[str, A
     return sorted(normalized, key=lambda item: item["number"])
 
 
+def _safe_package_relative_path(value: Any, field_name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(status_code=400, detail=f"Đường dẫn {field_name} trong gói ZIP không hợp lệ.")
+    raw = value.strip()
+    if "\\" in raw or "\x00" in raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+        raise HTTPException(status_code=400, detail=f"Đường dẫn {field_name} không được là đường dẫn tuyệt đối hoặc chứa ký tự nguy hiểm.")
+    path = PurePosixPath(raw)
+    if any(part in {"", ".", ".."} for part in path.parts):
+        raise HTTPException(status_code=400, detail=f"Đường dẫn {field_name} chứa thành phần không an toàn.")
+    return path.as_posix()
+
+
+def parse_vact_exam_package(zip_bytes: bytes) -> dict:
+    """Validate a vact-exam-package ZIP entirely in memory; never extract archive paths."""
+    if not zip_bytes or len(zip_bytes) > MAX_PACKAGE_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Gói ZIP rỗng hoặc vượt giới hạn tải lên 25 MB.")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(zip_bytes), "r")
+    except (zipfile.BadZipFile, OSError):
+        raise HTTPException(status_code=400, detail="File tải lên không phải ZIP hợp lệ hoặc đã bị hỏng.")
+
+    with archive:
+        infos = archive.infolist()
+        if len(infos) > 300:
+            raise HTTPException(status_code=400, detail="Gói ZIP có quá nhiều file (tối đa 300).")
+        total_uncompressed = sum(info.file_size for info in infos if not info.is_dir())
+        if total_uncompressed > MAX_PACKAGE_UNCOMPRESSED_BYTES:
+            raise HTTPException(status_code=413, detail="Tổng dung lượng giải nén của gói vượt quá 35 MB.")
+
+        file_map = {}
+        for info in infos:
+            if info.is_dir():
+                continue
+            safe_name = _safe_package_relative_path(info.filename, "file")
+            if safe_name in file_map:
+                raise HTTPException(status_code=400, detail=f"Gói ZIP chứa file trùng tên: {safe_name}.")
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(mode):
+                raise HTTPException(status_code=400, detail="Gói ZIP không được chứa symbolic link.")
+            if info.flag_bits & 0x1:
+                raise HTTPException(status_code=400, detail="Gói ZIP có mã hóa mật khẩu; hãy tạo ZIP không đặt mật khẩu.")
+            if info.file_size < 0 or info.file_size > MAX_PACKAGE_UNCOMPRESSED_BYTES:
+                raise HTTPException(status_code=413, detail=f"File trong ZIP vượt giới hạn: {safe_name}.")
+            if info.compress_size and info.file_size / max(info.compress_size, 1) > 150:
+                raise HTTPException(status_code=400, detail=f"Tỷ lệ nén bất thường ở file {safe_name}; từ chối để bảo vệ máy chủ.")
+            file_map[safe_name] = info
+
+        try:
+            bad_member = archive.testzip()
+        except (zipfile.BadZipFile, RuntimeError, EOFError, OSError, zlib.error, NotImplementedError) as exc:
+            raise HTTPException(status_code=400, detail=f"Không thể kiểm tra nội dung ZIP: {type(exc).__name__}.")
+        if bad_member:
+            raise HTTPException(status_code=400, detail=f"File trong ZIP bị lỗi CRC: {bad_member}.")
+
+        manifest_candidates = [name for name in file_map if name == "manifest.json" or name.endswith("/manifest.json")]
+        if len(manifest_candidates) != 1:
+            raise HTTPException(status_code=400, detail="Gói ZIP phải có đúng một manifest.json ở thư mục gốc của gói.")
+        manifest_path = manifest_candidates[0]
+        package_prefix = manifest_path.rpartition("/")[0]
+
+        def package_member(relative_path: Any, field_name: str) -> str:
+            safe_relative = _safe_package_relative_path(relative_path, field_name)
+            return f"{package_prefix}/{safe_relative}" if package_prefix else safe_relative
+
+        try:
+            manifest_raw = archive.read(manifest_path)
+            if len(manifest_raw) > 256_000:
+                raise HTTPException(status_code=413, detail="manifest.json vượt giới hạn 256 KB.")
+            manifest = json.loads(manifest_raw.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise HTTPException(status_code=400, detail="manifest.json không phải JSON UTF-8 hợp lệ.")
+        if not isinstance(manifest, dict):
+            raise HTTPException(status_code=400, detail="manifest.json phải chứa một object JSON.")
+        if manifest.get("format") != "vact-exam-package":
+            raise HTTPException(status_code=400, detail="Sai định dạng gói. Trường format phải là 'vact-exam-package'.")
+        if isinstance(manifest.get("version"), bool) or manifest.get("version") != 1:
+            raise HTTPException(status_code=400, detail="Phiên bản gói không được hỗ trợ. Hiện chỉ hỗ trợ version = 1.")
+
+        questions_rel = manifest.get("questions_file", "questions.json")
+        questions_path = package_member(questions_rel, "questions_file")
+        if questions_path not in file_map:
+            raise HTTPException(status_code=400, detail=f"Không tìm thấy file dữ liệu câu hỏi: {questions_rel}.")
+        questions_raw = archive.read(questions_path)
+        if len(questions_raw) > 15_000_000:
+            raise HTTPException(status_code=413, detail="questions.json vượt giới hạn 15 MB.")
+        try:
+            questions_payload = json.loads(questions_raw.decode("utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise HTTPException(status_code=400, detail="questions.json không phải JSON UTF-8 hợp lệ.")
+
+        questions = questions_payload.get("questions") if isinstance(questions_payload, dict) else questions_payload
+        if not isinstance(questions, list) or not questions:
+            raise HTTPException(status_code=400, detail="questions.json phải là mảng câu hỏi hoặc object có thuộc tính questions.")
+        if len(questions) > 120:
+            raise HTTPException(status_code=400, detail="Một đề không được vượt quá 120 câu.")
+
+        declared_count = manifest.get("total_questions")
+        if declared_count is not None and (isinstance(declared_count, bool) or not isinstance(declared_count, int) or declared_count != len(questions)):
+            raise HTTPException(status_code=400, detail=f"manifest khai báo {declared_count} câu nhưng questions.json có {len(questions)} câu.")
+
+        total_image_bytes = 0
+        resolved_questions = []
+        for index, raw_question in enumerate(questions, start=1):
+            if not isinstance(raw_question, dict):
+                raise HTTPException(status_code=400, detail=f"Câu ở vị trí {index} phải là object JSON.")
+            question = dict(raw_question)
+            image_file_reference = question.pop("image_file", None)
+            legacy_image_reference = question.pop("image", None)
+            if image_file_reference and legacy_image_reference:
+                raise HTTPException(status_code=400, detail=f"Câu {question.get('number', index)} chỉ được khai báo một trường image_file hoặc image.")
+            image_reference = image_file_reference or legacy_image_reference
+            if image_reference:
+                if question.get("image_data"):
+                    raise HTTPException(status_code=400, detail=f"Câu {question.get('number', index)} không được đồng thời khai báo image_file và image_data.")
+                image_path = package_member(image_reference, "image_file")
+                if image_path not in file_map:
+                    raise HTTPException(status_code=400, detail=f"Không tìm thấy ảnh của câu {question.get('number', index)}: {image_reference}.")
+                suffix = PurePosixPath(image_path).suffix.lower()
+                mime_by_suffix = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+                if suffix not in mime_by_suffix:
+                    raise HTTPException(status_code=400, detail=f"Ảnh {image_reference} phải có định dạng WebP, PNG hoặc JPEG.")
+                image_info = file_map[image_path]
+                if image_info.file_size > MAX_PACKAGE_IMAGE_BYTES:
+                    raise HTTPException(status_code=413, detail=f"Ảnh {image_reference} vượt giới hạn 1,05 MB.")
+                image_bytes = archive.read(image_path)
+                signature_ok = (
+                    (suffix == ".webp" and len(image_bytes) >= 12 and image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP")
+                    or (suffix == ".png" and image_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+                    or (suffix in {".jpg", ".jpeg"} and image_bytes.startswith(b"\xff\xd8\xff"))
+                )
+                if not signature_ok:
+                    raise HTTPException(status_code=400, detail=f"Nội dung ảnh {image_reference} không khớp với định dạng file.")
+                total_image_bytes += len(image_bytes)
+                if total_image_bytes > MAX_PACKAGE_TOTAL_IMAGE_BYTES:
+                    raise HTTPException(status_code=413, detail="Tổng dung lượng ảnh trong một đề vượt giới hạn 16 MB.")
+                question["image_data"] = f"data:{mime_by_suffix[suffix]};base64," + base64.b64encode(image_bytes).decode("ascii")
+            elif "image" in raw_question:
+                question.pop("image", None)
+            resolved_questions.append(question)
+
+        normalized_questions = validate_exam_questions(resolved_questions)
+        serialized_size = len(json.dumps(normalized_questions, ensure_ascii=False).encode("utf-8"))
+        if serialized_size > 25_000_000:
+            raise HTTPException(status_code=413, detail="Đề sau khi gắn ảnh vượt giới hạn lưu trữ 25 MB. Hãy nén hoặc giảm kích thước ảnh.")
+
+        title_value = manifest.get("title")
+        description_value = manifest.get("description", "")
+        if not isinstance(title_value, str) or not isinstance(description_value, str):
+            raise HTTPException(status_code=400, detail="manifest.title và manifest.description phải là chuỗi văn bản.")
+        title = title_value.strip()
+        description = description_value.strip()
+        duration = manifest.get("duration_minutes", 150)
+        if not title or len(title) > 255:
+            raise HTTPException(status_code=400, detail="manifest.title phải có từ 1 đến 255 ký tự.")
+        if isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= 300:
+            raise HTTPException(status_code=400, detail="manifest.duration_minutes phải là số nguyên từ 1 đến 300.")
+        if len(description) > 5000:
+            raise HTTPException(status_code=400, detail="manifest.description không được vượt quá 5.000 ký tự.")
+
+        warnings = []
+        numbers = {item["number"] for item in normalized_questions}
+        if len(normalized_questions) < 120:
+            warnings.append(f"Gói có {len(normalized_questions)}/120 câu. Có thể là đề rút gọn; hãy kiểm tra trước khi lưu.")
+        if numbers != set(range(1, 121)):
+            missing = sorted(set(range(1, 121)) - numbers)
+            if missing:
+                sample = ", ".join(map(str, missing[:12]))
+                warnings.append(f"Các số câu chưa có trong gói: {sample}{'…' if len(missing) > 12 else ''}.")
+        source = str(manifest.get("source") or "").strip()[:500]
+        return {
+            "ok": True,
+            "manifest": {"format": "vact-exam-package", "version": 1, "source": source},
+            "warnings": warnings,
+            "exam": {
+                "id": None,
+                "title": title,
+                "description": description,
+                "duration_minutes": duration,
+                "questions": normalized_questions,
+            },
+        }
+
+
 # ==============================================================================
 # 4. KHỞI TẠO DỮ LIỆU MẶC ĐỊNH & ĐỀ MẪU V-ACT SỐ 1
 # ==============================================================================
@@ -622,6 +816,8 @@ class AIRouter:
             "contents": [{"parts": parts}],
             "generationConfig": {"temperature": 0.2}
         }
+        if images_b64:
+            payload["generationConfig"]["maxOutputTokens"] = VISION_MAX_OUTPUT_TOKENS
         if json_mode:
             payload["generationConfig"]["responseMimeType"] = "application/json"
 
@@ -631,6 +827,8 @@ class AIRouter:
                 raise RuntimeError(f"Gemini {model} HTTP {resp.status_code}: {resp.text[:200]}")
             data = resp.json()
             candidates = data.get("candidates") or []
+            if candidates and candidates[0].get("finishReason") == "MAX_TOKENS":
+                raise RuntimeError(f"Gemini {model} đã chạm giới hạn output token; hãy giảm số trang mỗi batch hoặc tăng VISION_MAX_OUTPUT_TOKENS.")
             if not candidates:
                 feedback = data.get("promptFeedback") or {}
                 raise RuntimeError(f"Gemini không trả về candidate: {feedback}")
@@ -648,7 +846,8 @@ class AIRouter:
         prompt: str,
         images_b64: List[str] = None,
         extra_headers: dict = None,
-        json_mode: bool = False
+        json_mode: bool = False,
+        max_tokens: Optional[int] = None
     ) -> str:
         if not api_key:
             raise ValueError(f"Chưa cấu hình API Key cho {base_url}")
@@ -673,16 +872,35 @@ class AIRouter:
             "messages": messages,
             "temperature": 0.2
         }
+        token_limit_field = "max_completion_tokens" if "openrouter.ai" in base_url.lower() else "max_tokens"
+        if max_tokens is not None:
+            payload[token_limit_field] = max(1, int(max_tokens))
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
         async with httpx.AsyncClient(timeout=httpx.Timeout(32.0, connect=8.0)) as client:
             resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+            # OpenRouter may reject a request when its default max-token reservation
+            # is larger than the account's remaining credit. Retry once with 90% of
+            # the affordable budget if that exact condition is reported.
+            if resp.status_code == 402 and max_tokens is not None:
+                body_text = resp.text or ""
+                affordable_match = re.search(r"can only afford\s+([\d,]+)(?:\s+tokens)?", body_text, re.IGNORECASE)
+                if affordable_match:
+                    affordable = int(affordable_match.group(1).replace(",", ""))
+                    reduced = int(affordable * 0.9)
+                    if 1024 <= reduced < int(max_tokens):
+                        payload[token_limit_field] = reduced
+                        resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
             if resp.status_code != 200:
-                raise RuntimeError(f"{model} HTTP {resp.status_code}: {resp.text[:200]}")
+                error_text = (resp.text or "").strip().replace("\n", " ")
+                raise RuntimeError(f"{model} HTTP {resp.status_code}: {error_text[:700] or 'Nhà cung cấp không trả nội dung lỗi.'}")
             data = resp.json()
             choices = data.get("choices") or []
             if not choices:
                 raise RuntimeError(f"{model} không trả về choices hợp lệ.")
+            finish_reason = choices[0].get("finish_reason")
+            if finish_reason in {"length", "max_tokens"}:
+                raise RuntimeError(f"{model} đã chạm giới hạn output token; JSON có thể bị cắt. Hãy thử batch ít trang hơn.")
             content = choices[0].get("message", {}).get("content")
             if isinstance(content, list):
                 content = "\n".join(
@@ -749,7 +967,13 @@ class AIRouter:
                     if answer_text and answer_text.strip():
                         return {"reply": answer_text.strip(), "provider": provider_label}
                 except Exception as e:
-                    errors.append(f"{provider_label}: {str(e)}")
+                    if isinstance(e, (asyncio.TimeoutError, httpx.TimeoutException)):
+                        reason = "hết thời gian chờ phản hồi (timeout)"
+                    elif isinstance(e, httpx.RequestError):
+                        reason = f"lỗi kết nối {type(e).__name__}: {str(e) or 'không có chi tiết'}"
+                    else:
+                        reason = str(e).strip() or f"{type(e).__name__} (không có thông báo chi tiết)"
+                    errors.append(f"{provider_label}: {reason}")
                     continue
         finally:
             AI_CHAT_SEMAPHORE.release()
@@ -810,28 +1034,48 @@ VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
 {raw_text[:18000]}
 """
 
-        # Never route a vision/OCR task to a text-only provider. Doing so would
-        # silently produce incorrect figure detection and crop coordinates.
-        queue = [
-            (f"Gemini Vision • {GEMINI_VISION_MODEL}", lambda: cls.call_gemini(
-                keys["gemini"], GEMINI_VISION_MODEL, prompt,
-                images_b64=page_images_b64, json_mode=True
-            )),
-            (f"Gemini Vision • {GEMINI_VISION_FALLBACK_MODEL}", lambda: cls.call_gemini(
-                keys["gemini"], GEMINI_VISION_FALLBACK_MODEL, prompt,
-                images_b64=page_images_b64, json_mode=True
-            )),
-            (f"OpenRouter Vision • {OPENROUTER_VISION_MODEL}", lambda: cls.call_openai_compatible(
-                "https://openrouter.ai/api/v1", keys["openrouter"], OPENROUTER_VISION_MODEL,
-                prompt, images_b64=page_images_b64, json_mode=True
-            )),
-            (f"xKiro Vision • {keys['xkiro_model']}", lambda: cls.call_openai_compatible(
-                keys["xkiro_base_url"], keys["xkiro"], keys["xkiro_model"],
-                prompt, images_b64=page_images_b64, json_mode=True
-            )),
-        ]
-
+        # Never route a vision/OCR task to a text-only provider. Skip unconfigured
+        # providers explicitly so diagnostics show the real reason for fallback.
+        queue = []
         errors = []
+        if keys["gemini"]:
+            queue.extend([
+                (f"Gemini Vision • {GEMINI_VISION_MODEL}", lambda: cls.call_gemini(
+                    keys["gemini"], GEMINI_VISION_MODEL, prompt,
+                    images_b64=page_images_b64, json_mode=True
+                )),
+                (f"Gemini Vision • {GEMINI_VISION_FALLBACK_MODEL}", lambda: cls.call_gemini(
+                    keys["gemini"], GEMINI_VISION_FALLBACK_MODEL, prompt,
+                    images_b64=page_images_b64, json_mode=True
+                )),
+            ])
+        else:
+            errors.append("Gemini Vision: bỏ qua vì chưa cấu hình GEMINI_API_KEY.")
+
+        if keys["openrouter"]:
+            queue.append((f"OpenRouter Vision • {OPENROUTER_VISION_MODEL}", lambda: cls.call_openai_compatible(
+                "https://openrouter.ai/api/v1", keys["openrouter"], OPENROUTER_VISION_MODEL,
+                prompt, images_b64=page_images_b64, json_mode=True,
+                max_tokens=VISION_MAX_OUTPUT_TOKENS
+            )))
+        else:
+            errors.append("OpenRouter Vision: bỏ qua vì chưa cấu hình OPENROUTER_API_KEY.")
+
+        if keys["xkiro"]:
+            queue.append((f"xKiro Vision • {keys['xkiro_model']}", lambda: cls.call_openai_compatible(
+                keys["xkiro_base_url"], keys["xkiro"], keys["xkiro_model"],
+                prompt, images_b64=page_images_b64, json_mode=True,
+                max_tokens=VISION_MAX_OUTPUT_TOKENS
+            )))
+        else:
+            errors.append("xKiro Vision: bỏ qua vì chưa cấu hình XKIRO_API_KEY.")
+
+        if not queue:
+            raise HTTPException(
+                status_code=503,
+                detail="Chưa cấu hình API key cho bất kỳ nhà cung cấp Vision nào. Hãy cấu hình Gemini, OpenRouter hoặc xKiro; hoặc dùng chức năng nhập ZIP không cần AI."
+            )
+
         deadline = time.monotonic() + 80.0
         remaining = deadline - time.monotonic()
         try:
@@ -869,9 +1113,19 @@ VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
                     questions = parsed.get("questions", []) if isinstance(parsed, dict) else []
                     if not isinstance(questions, list):
                         raise ValueError("JSON trả về không chứa mảng questions hợp lệ.")
+                    if not questions:
+                        raise ValueError("AI trả về mảng questions rỗng; chuyển sang provider Vision tiếp theo.")
+                    if any(not isinstance(question, dict) for question in questions):
+                        raise ValueError("Mảng questions có phần tử không phải object; chuyển sang provider Vision tiếp theo.")
                     return {"questions": questions, "provider": provider_label}
                 except Exception as e:
-                    errors.append(f"{provider_label}: {str(e)}")
+                    if isinstance(e, (asyncio.TimeoutError, httpx.TimeoutException)):
+                        reason = "hết thời gian chờ phản hồi (timeout)"
+                    elif isinstance(e, httpx.RequestError):
+                        reason = f"lỗi kết nối {type(e).__name__}: {str(e) or 'không có chi tiết'}"
+                    else:
+                        reason = str(e).strip() or f"{type(e).__name__} (không có thông báo chi tiết)"
+                    errors.append(f"{provider_label}: {reason}")
                     continue
         finally:
             AI_VISION_SEMAPHORE.release()
@@ -1458,6 +1712,25 @@ async def api_admin_parse_pdf_chunk(
     if any(not image.startswith("data:image/") for image in req.page_images_b64):
         raise HTTPException(status_code=400, detail="Dữ liệu ảnh PDF không hợp lệ.")
     return await AIRouter.parse_pdf_chunk(db, req.raw_text, req.page_images_b64, req.page_numbers)
+
+
+@app.post("/api/admin/exams/import-package/preview")
+async def api_admin_preview_exam_package(
+    request: Request,
+    admin: User = Depends(get_admin_user),
+):
+    """Receive a ZIP binary body, validate it in memory, and return a preview without saving."""
+    chunks = []
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > MAX_PACKAGE_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Gói ZIP vượt giới hạn tải lên 25 MB.")
+        chunks.append(chunk)
+    package_bytes = b"".join(chunks)
+    if not package_bytes:
+        raise HTTPException(status_code=400, detail="Chưa nhận được file ZIP.")
+    return parse_vact_exam_package(package_bytes)
 
 
 @app.post("/api/admin/exams")
