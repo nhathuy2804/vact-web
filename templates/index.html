@@ -393,7 +393,10 @@
           <h1 class="text-2xl font-bold text-slate-900">📈 Lịch sử làm bài</h1>
           <p class="text-sm text-slate-500">Tối đa 100 lần nộp gần nhất của tài khoản này.</p>
         </div>
-        <button @click="loadSubmissions()" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold hover:bg-slate-50">↻ Làm mới</button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button @click="loadSubmissions()" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold hover:bg-slate-50">↻ Làm mới</button>
+          <button @click="clearAllSubmissions()" :disabled="submissions.length === 0" class="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed">🗑 Xóa toàn bộ lịch sử</button>
+        </div>
       </div>
 
       <div x-show="submissions.length === 0" class="bg-white rounded-2xl p-12 text-center border border-slate-200">
@@ -614,6 +617,7 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <button @click="clearAllMistakes()" :disabled="mistakes.length === 0" class="px-3.5 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed">🗑 Xóa tất cả sổ tay</button>
           <!-- Nút Bật/Tắt Chế độ Làm lại câu sai -->
           <button @click="mistakeRetryMode = !mistakeRetryMode; mistakeRetryAnswers = {}"
             :class="mistakeRetryMode ? 'bg-indigo-600 text-white' : 'bg-white text-slate-700 border border-slate-300'"
@@ -779,7 +783,7 @@
               <input type="file" accept="application/pdf" @change="handlePdfUpload($event)" :disabled="isParsingPdf"
                 class="text-xs text-slate-700 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700" />
               <p x-show="pdfTotalPages > 0" class="text-xs text-indigo-700 font-medium"
-                x-text="'Đã nạp PDF: ' + pdfTotalPages + ' trang. Bạn có thể quét toàn bộ hoặc chọn khoảng trang bên cạnh.'"></p>
+                x-text="'Đã nạp PDF: ' + pdfTotalPages + ' trang. Batch 2 trang chồng lấn 1 trang (1–2, 2–3, 3–4...) để giữ ngữ cảnh câu hỏi vắt qua trang.'"></p>
             </div>
 
             <div x-show="pdfTotalPages > 0" class="flex flex-wrap items-center gap-2">
@@ -852,6 +856,7 @@
                     <option value="C">C</option>
                     <option value="D">D</option>
                   </select>
+                  <span x-show="q.answer_conflict" class="px-2 py-1 rounded-lg bg-amber-100 text-amber-800 text-[10px] font-bold">⚠ AI đọc đáp án không thống nhất — cần đối chiếu PDF</span>
                 </div>
 
                 <div class="flex items-center gap-2">
@@ -1240,6 +1245,26 @@
         passwordError: '',
 
         async initApp() {
+          // Persist the current draft when the tab is refreshed or closed.
+          // If the browser restores this page from BFCache, restart its timer only
+          // after the user returns to the active exam room.
+          if (!this._vactDraftLifecycleBound) {
+            this._vactDraftLifecycleBound = true;
+            window.addEventListener('pagehide', () => {
+              try {
+                if (this.currentExam && !this.examSubmitted) this.saveExamDraft();
+              } catch (_) { /* local draft may be unavailable during browser shutdown */ }
+              if (this.timerInterval) {
+                clearInterval(this.timerInterval);
+                this.timerInterval = null;
+              }
+            });
+            window.addEventListener('pageshow', (event) => {
+              if (event.persisted && this.currentExam && !this.examSubmitted && this.activeTab === 'exam_room') {
+                this.startTimerLoop();
+              }
+            });
+          }
           const savedGate = localStorage.getItem('vact_gate_pwd');
           if (savedGate) {
             this.gatePasswordInput = savedGate;
@@ -1395,6 +1420,21 @@
           this.submissions = data.submissions || [];
         },
 
+        async clearAllSubmissions() {
+          if (!this.submissions.length) return;
+          if (!confirm(`Bạn có chắc chắn muốn xóa toàn bộ ${this.submissions.length} lần làm bài trong lịch sử? Thao tác này không thể hoàn tác.`)) return;
+          try {
+            const resp = await fetch('/api/submissions', { method: 'DELETE', headers: this.headers() });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || 'Không thể xóa lịch sử.');
+            this.submissions = [];
+            if (this.activeTab === 'dashboard') await this.loadDashboard();
+            alert(`Đã xóa ${data.deleted_count || 0} lần làm bài khỏi lịch sử.`);
+          } catch (error) {
+            alert(error.message || 'Không thể xóa lịch sử.');
+          }
+        },
+
         async loadLibrary() {
           const resp = await fetch('/api/exams', { headers: this.headers() });
           if (resp.status === 401) return this.logout();
@@ -1413,29 +1453,57 @@
           this.aiQuestionContext = '';
           this.aiActiveSection = '';
           this.aiActiveLabel = `Đang làm: ${this.currentExam.title} • nhập “giải câu 61” để tra câu`;
-          this.examMode = mode;
           this.sectionFilter = 'ALL';
           this.examSubmitted = false;
           this.isSubmitting = false;
           this.autoSubmitFailed = false;
           this.submissionResult = null;
 
-          // Khôi phục bài đang làm dở nếu có trong localStorage
           const draftKey = `vact_draft_${this.currentUser.id}_${examId}`;
           const savedDraft = localStorage.getItem(draftKey);
+          let selectedMode = mode;
           let restoredTimer = null;
+          let restoredDraft = false;
+
           if (savedDraft) {
+            let parsed = null;
             try {
-              const parsed = JSON.parse(savedDraft);
-              this.userAnswers = parsed.answers || {};
-              this.bookmarkedQuestions = parsed.bookmarks || [];
-              if (parsed.mode === mode && Number.isFinite(parsed.timerSeconds) && parsed.savedAt) {
-                const elapsedWhileAway = Math.max(0, Math.floor((Date.now() - parsed.savedAt) / 1000));
-                restoredTimer = mode === 'countdown'
-                  ? Math.max(0, parsed.timerSeconds - elapsedWhileAway)
-                  : parsed.timerSeconds + elapsedWhileAway;
+              parsed = JSON.parse(savedDraft);
+            } catch (_) {
+              localStorage.removeItem(draftKey);
+            }
+
+            const validDraft = parsed && parsed.answers && typeof parsed.answers === 'object'
+              && ['countdown', 'countup'].includes(parsed.mode)
+              && Number.isFinite(Number(parsed.timerSeconds));
+
+            if (validDraft) {
+              const savedModeLabel = parsed.mode === 'countdown' ? 'Đếm ngược' : 'Đếm lên';
+              const shouldResume = confirm(
+                `Tìm thấy bài làm chưa nộp của đề này (${savedModeLabel}).\n\n` +
+                `Đã trả lời ${Object.keys(parsed.answers || {}).length} câu. Thời gian còn lại/đã làm: ${this.formatTime(Math.max(0, Number(parsed.timerSeconds)))}.\n\n` +
+                `Nhấn OK để tiếp tục đúng bài làm dở. Thời gian sẽ được tạm dừng khi bạn rời trang.`
+              );
+
+              if (shouldResume) {
+                selectedMode = parsed.mode;
+                this.userAnswers = parsed.answers || {};
+                this.bookmarkedQuestions = Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [];
+                // Paused-resume policy: time spent outside the exam room is NOT deducted.
+                // This prevents leaving the page from silently expiring and submitting the attempt.
+                restoredTimer = Math.max(0, Number(parsed.timerSeconds));
+                restoredDraft = true;
+              } else {
+                const discardDraft = confirm('Bạn muốn bỏ bản nháp cũ và bắt đầu một lượt làm bài mới chứ? Bản nháp cũ sẽ bị xóa.');
+                if (!discardDraft) {
+                  this.currentExam = null;
+                  return;
+                }
+                localStorage.removeItem(draftKey);
+                this.userAnswers = {};
+                this.bookmarkedQuestions = [];
               }
-            } catch (e) {
+            } else {
               localStorage.removeItem(draftKey);
               this.userAnswers = {};
               this.bookmarkedQuestions = [];
@@ -1445,14 +1513,18 @@
             this.bookmarkedQuestions = [];
           }
 
+          this.examMode = selectedMode;
           this.timerSeconds = restoredTimer !== null
             ? restoredTimer
-            : (mode === 'countdown' ? (this.currentExam.duration_minutes * 60) : 0);
+            : (selectedMode === 'countdown' ? (this.currentExam.duration_minutes * 60) : 0);
           this.startTimerLoop();
           this.saveExamDraft();
 
           this.activeTab = 'exam_room';
           this.$nextTick(() => this.renderAllMath());
+          if (restoredDraft) {
+            this.parseStatusText = '';
+          }
         },
 
         startTimerLoop() {
@@ -1512,7 +1584,9 @@
             bookmarks: this.bookmarkedQuestions,
             mode: this.examMode,
             timerSeconds: this.timerSeconds,
-            savedAt: Date.now()
+            savedAt: Date.now(),
+            draftVersion: 2,
+            timerPolicy: 'pause-when-exited'
           }));
         },
 
@@ -1563,8 +1637,10 @@
         },
 
         exitExamRoom() {
-          if (!this.examSubmitted && !confirm('Bài làm của bạn đã được lưu nháp tự động. Bạn muốn rời phòng thi?')) return;
+          if (!this.examSubmitted && !confirm('Bài làm sẽ được lưu nháp và đồng hồ sẽ tạm dừng. Bạn có thể tiếp tục sau. Bạn muốn rời phòng thi?')) return;
+          if (!this.examSubmitted) this.saveExamDraft();
           if (this.timerInterval) clearInterval(this.timerInterval);
+          this.timerInterval = null;
           this.switchTab('library');
         },
 
@@ -1666,8 +1742,24 @@
         },
 
         async removeMistake(id) {
-          await fetch(`/api/mistakes/${id}`, { method: 'DELETE', headers: this.headers() });
+          const resp = await fetch(`/api/mistakes/${id}`, { method: 'DELETE', headers: this.headers() });
+          if (!resp.ok) return alert('Không thể xóa mục lỗi sai này.');
           this.mistakes = this.mistakes.filter(x => x.id !== id);
+        },
+
+        async clearAllMistakes() {
+          if (!this.mistakes.length) return;
+          if (!confirm(`Bạn có chắc chắn muốn xóa toàn bộ ${this.mistakes.length} mục trong Sổ tay lỗi sai? Thao tác này không thể hoàn tác.`)) return;
+          try {
+            const resp = await fetch('/api/mistakes', { method: 'DELETE', headers: this.headers() });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || 'Không thể xóa sổ tay.');
+            this.mistakes = [];
+            this.mistakeRetryAnswers = {};
+            alert(`Đã xóa ${data.deleted_count || 0} mục khỏi Sổ tay lỗi sai.`);
+          } catch (error) {
+            alert(error.message || 'Không thể xóa sổ tay.');
+          }
         },
 
         // ===================================================================
@@ -1945,6 +2037,44 @@
           return out.toDataURL('image/webp', 0.82);
         },
 
+        mergeExtractedPdfQuestion(existing, incoming) {
+          const textLength = (value) => String(value || '').trim().length;
+          const completeness = (q) => {
+            const opts = q.options || {};
+            let score = 0;
+            score += Math.min(textLength(q.passage), 3000) * 0.8;
+            score += Math.min(textLength(q.stem), 2000) * 1.2;
+            score += ['A', 'B', 'C', 'D'].reduce((sum, key) => sum + (textLength(opts[key]) ? 80 + Math.min(textLength(opts[key]), 500) * 0.2 : 0), 0);
+            score += Math.min(textLength(q.explanation), 3000) * 0.35;
+            score += ['A', 'B', 'C', 'D'].includes(String(q.correct_answer || '').toUpperCase()) ? 25 : 0;
+            score += q.image_data ? 100 : 0;
+            return score;
+          };
+
+          if (!existing) return { ...incoming, options: { ...(incoming.options || {}) } };
+          const preferred = completeness(incoming) > completeness(existing) ? incoming : existing;
+          const secondary = preferred === incoming ? existing : incoming;
+          const merged = { ...secondary, ...preferred };
+          merged.passage = textLength(preferred.passage) >= textLength(secondary.passage) ? preferred.passage : secondary.passage;
+          merged.stem = textLength(preferred.stem) >= textLength(secondary.stem) ? preferred.stem : secondary.stem;
+          merged.explanation = textLength(preferred.explanation) >= textLength(secondary.explanation) ? preferred.explanation : secondary.explanation;
+          merged.options = {};
+          for (const key of ['A', 'B', 'C', 'D']) {
+            merged.options[key] = textLength(preferred.options?.[key]) >= textLength(secondary.options?.[key])
+              ? (preferred.options?.[key] || '') : (secondary.options?.[key] || '');
+          }
+          const existingAnswer = String(existing.correct_answer || '').toUpperCase();
+          const incomingAnswer = String(incoming.correct_answer || '').toUpperCase();
+          const hasAnswerConflict = ['A', 'B', 'C', 'D'].includes(existingAnswer)
+            && ['A', 'B', 'C', 'D'].includes(incomingAnswer)
+            && existingAnswer !== incomingAnswer;
+          merged.answer_conflict = Boolean(existing.answer_conflict || incoming.answer_conflict || hasAnswerConflict);
+          merged.correct_answer = ['A', 'B', 'C', 'D'].includes(String(preferred.correct_answer || '').toUpperCase())
+            ? preferred.correct_answer : (secondary.correct_answer || '');
+          merged.image_data = incoming.image_data || existing.image_data || null;
+          return merged;
+        },
+
         async runAiPdfExtraction(startOverride = null, endOverride = null) {
           if (!window.__vactPdfDocument) return alert('Vui lòng chọn file PDF trước.');
           if (this.isParsingPdf) return;
@@ -1962,7 +2092,10 @@
           this.pdfFailedEndPage = null;
 
           try {
-            for (let p = start; p <= end; p += chunkSize) {
+            // Sliding 2-page window with 1-page overlap: 1-2, 2-3, 3-4...
+            // Every page boundary is therefore analyzed together at least once.
+            const lastWindowStart = end > start ? end - 1 : end;
+            for (let p = start; p <= lastWindowStart; p += 1) {
               const pEnd = Math.min(end, p + chunkSize - 1);
               activeBatchStart = p;
               activeBatchEnd = pEnd;
@@ -2012,11 +2145,17 @@
                   options: { A: String(q.options?.A ?? ''), B: String(q.options?.B ?? ''), C: String(q.options?.C ?? ''), D: String(q.options?.D ?? '') },
                   correct_answer: String(q.correct_answer || '').trim().toUpperCase(),
                   explanation: q.explanation || '',
+                  answer_conflict: false,
                   image_data: croppedWebp
                 };
                 const existingIdx = this.editorExam.questions.findIndex(x => x.number === normalizedQ.number);
-                if (existingIdx >= 0) this.editorExam.questions[existingIdx] = normalizedQ;
-                else this.editorExam.questions.push(normalizedQ);
+                if (existingIdx >= 0) {
+                  // The page overlap intentionally returns duplicate question numbers.
+                  // Keep the richer cross-page extraction and preserve any figure already cropped.
+                  this.editorExam.questions[existingIdx] = this.mergeExtractedPdfQuestion(this.editorExam.questions[existingIdx], normalizedQ);
+                } else {
+                  this.editorExam.questions.push(normalizedQ);
+                }
               }
 
               this.editorExam.questions.sort((a, b) => a.number - b.number);
@@ -2024,11 +2163,11 @@
                 const n = Number(q.number);
                 const expectedSection = n >= 1 && n <= 30 ? 'Tiếng Việt' : (n <= 60 && n >= 31 ? 'Tiếng Anh' : (n <= 90 && n >= 61 ? 'Toán học' : (n <= 120 && n >= 91 ? 'Tư duy khoa học' : '')));
                 const optionsMissing = ['A', 'B', 'C', 'D'].some(k => !String(q.options?.[k] ?? '').trim());
-                return !Number.isInteger(n) || !expectedSection || q.section !== expectedSection || !['A', 'B', 'C', 'D'].includes(q.correct_answer) || !String(q.stem || '').trim() || optionsMissing;
+                return !Number.isInteger(n) || !expectedSection || q.section !== expectedSection || !['A', 'B', 'C', 'D'].includes(q.correct_answer) || !String(q.stem || '').trim() || optionsMissing || Boolean(q.answer_conflict);
               }).length;
               this.pdfFailedStartPage = null;
               this.pdfFailedEndPage = null;
-              this.parseStatusText = `Đã bóc xong trang ${pageNums.join(', ')} qua [${data.provider || 'AI Vision'}] — Tổng: ${this.editorExam.questions.length} câu. ${needsReview ? `CẦN KIỂM TRA ${needsReview} câu thiếu số câu/phân môn/đáp án; hệ thống không tự đoán đáp án.` : 'Hãy rà lại nội dung, đáp án và hình trước khi lưu.'}`;
+              this.parseStatusText = `Đã bóc xong trang ${pageNums.join(', ')} qua [${data.provider || 'AI Vision'}] — cửa sổ chồng lấn 1 trang, tổng ${this.editorExam.questions.length} câu đã hợp nhất. ${needsReview ? `CẦN KIỂM TRA ${needsReview} câu thiếu thông tin hoặc có đáp án không thống nhất giữa các batch; hãy đối chiếu PDF.` : 'Hãy rà lại nội dung, đáp án và hình trước khi lưu.'}`;
             }
             this.parseStatusText = `Hoàn tất quét trang ${start}–${end}. Tổng cộng ${this.editorExam.questions.length} câu trong trình biên tập.`;
           } catch (err) {

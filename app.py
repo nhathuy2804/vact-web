@@ -1009,6 +1009,13 @@ Lưu ý: Trên trang có thể có watermark 'LUYỆN THI ĐÁNH GIÁ NĂNG LỰ
 NHIỆM VỤ:
 Hãy trích xuất TẤT CẢ các câu hỏi trắc nghiệm xuất hiện trong các trang này và trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (không bọc ngoài bằng lời chào):
 
+QUAN TRỌNG VỀ CÂU HỎI VẮT QUA HAI TRANG:
+- Các batch được gửi theo cửa sổ 2 trang CHỒNG LẤN một trang (ví dụ: 1–2, 2–3, 3–4), vì vậy một trang có thể xuất hiện ở hai batch liên tiếp.
+- Hãy đọc hai trang như một vùng nội dung liên tục. Nếu câu hỏi bắt đầu ở trang đầu và phần thân, dữ kiện, bảng hoặc phương án tiếp tục ở trang sau, phải ghép chúng thành MỘT câu hỏi hoàn chỉnh.
+- Không coi phần chữ ở đầu trang sau là một câu hỏi mới nếu đó là phần tiếp nối rõ ràng của câu trước.
+- Nếu một câu chỉ xuất hiện một phần trong batch nhưng phần còn lại có thể ở trang liền kề ngoài batch, chỉ trích xuất những phần chắc chắn; không tự điền nội dung thiếu. Batch chồng lấn kế tiếp sẽ cung cấp ngữ cảnh bổ sung.
+- Nếu một câu hỏi xuất hiện lại trong trang chồng lấn, vẫn trả về cùng số câu và nội dung tốt nhất có thể đọc được; hệ thống sẽ hợp nhất bản trùng theo mức độ đầy đủ, không tạo thêm câu.
+
 {{
   "questions": [
     {{
@@ -1654,6 +1661,19 @@ async def api_list_submissions(
     }
 
 
+@app.delete("/api/submissions")
+async def api_delete_all_submissions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Delete only the authenticated user's submitted attempts."""
+    deleted_count = db.query(Submission).filter(
+        Submission.user_id == current_user.id
+    ).delete(synchronize_session=False)
+    db.commit()
+    return {"ok": True, "deleted_count": int(deleted_count or 0)}
+
+
 @app.post("/api/exams/{exam_id}/submit")
 async def api_submit_exam(
     exam_id: int,
@@ -1806,6 +1826,19 @@ async def api_get_mistakes(current_user: User = Depends(get_current_user), db: S
             "created_at": format_datetime_vn(m.created_at, include_time=True)
         })
     return {"mistakes": result}
+
+
+@app.delete("/api/mistakes")
+async def api_delete_all_mistakes(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Clear only the authenticated user's mistake notebook."""
+    deleted_count = db.query(Mistake).filter(
+        Mistake.user_id == current_user.id
+    ).delete(synchronize_session=False)
+    db.commit()
+    return {"ok": True, "deleted_count": int(deleted_count or 0)}
 
 
 @app.patch("/api/mistakes/{mistake_id}")

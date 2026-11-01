@@ -267,3 +267,15 @@ Use `GET https://<your-render-service>.onrender.com/cron/ping` (or `/ping`) for 
 - The Dashboard tab is available to authenticated members. The spider chart aggregates correct/total counts for each of the four V-ACT sections across all their submitted attempts.
 - The common leaderboard averages each user's normalized attempt percentages, so short sample exams and full 120-question exams are comparable; the score equivalent is also shown on a 1,200-point scale. It returns display names and aggregates only, not account identifiers or per-attempt answers.
 - While a user is in the exam room, entering a message such as `Giải câu 61` lets the backend load that question's text, passage, and A/B/C/D options from PostgreSQL. The tutor request is text-only and does not include the question's image or call Vision. If a figure is essential, the tutor must say so rather than guess.
+
+
+## 9. Cập nhật v4 — xóa dữ liệu cá nhân, tiếp tục bài làm và quét PDF chồng lấn
+
+- **Lịch sử:** tab Lịch sử có nút Xóa toàn bộ lịch sử. API `DELETE /api/submissions` chỉ xóa các lần nộp thuộc tài khoản đang đăng nhập.
+- **Sổ tay:** tab Sổ tay có nút Xóa tất cả. API `DELETE /api/mistakes` chỉ xóa các mục thuộc tài khoản đang đăng nhập.
+- **Tiếp tục bài làm:** bản nháp được lưu tại localStorage theo user và exam. Khi rời phòng thi, hệ thống lưu trạng thái và tạm dừng đồng hồ. Khi mở lại, người dùng chọn tiếp tục bản nháp hoặc xác nhận xóa bản nháp để bắt đầu lượt mới. Thời gian ở ngoài phòng thi không bị trừ; bài chỉ tự nộp khi đồng hồ đếm ngược thực sự về 0 trong lúc phòng thi đang chạy.
+- **PDF cross-page:** batch Vision dùng cửa sổ hai trang chồng lấn một trang (1–2, 2–3, 3–4...). Mỗi ranh giới trang được gửi cùng nhau ít nhất một lần, giúp câu hỏi/đoạn dẫn/phương án vắt qua hai trang có đủ ngữ cảnh. Các câu trùng số do trang overlap được hợp nhất theo độ đầy đủ và giữ ảnh đã cắt.
+
+**Đánh đổi của chế độ PDF chồng lấn:** một file N trang sẽ cần tối đa N−1 lượt Vision cho khoảng N trang liên tiếp (thay vì khoảng N/2 lượt trước đây), nên số lượt gọi và chi phí token có thể tăng gần gấp đôi. Đổi lại, giảm nguy cơ bỏ sót câu hỏi bị chia giữa hai trang. Nếu ngân sách API hạn chế, nên quét theo từng khoảng nhỏ hoặc dùng phương án nhập ZIP offline.
+
+Bản quét chồng lấn cũng đánh dấu cảnh báo `answer_conflict` nếu hai batch trả về đáp án khác nhau cho cùng một số câu. Câu đó được tính vào số câu cần Admin rà soát và hiển thị nhãn cảnh báo trong trình biên tập; không được xem là đáp án đã xác thực.
