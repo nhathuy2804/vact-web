@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import (
     create_engine, Column, Integer, String, Text, Boolean, DateTime, ForeignKey,
-    inspect, text, func
+    inspect, text, func, UniqueConstraint
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 
@@ -156,6 +156,7 @@ class Submission(Base):
     total_questions = Column(Integer, default=120)
     section_scores_json = Column(Text, default="{}")
     answers_json = Column(Text, default="{}")       # {"1": "C", "2": "B", ...}
+    scope_name = Column(String(80), nullable=False, default="full", index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -176,6 +177,55 @@ class Mistake(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class CoopRoom(Base):
+    __tablename__ = "coop_rooms"
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(12), nullable=False, unique=True, index=True)
+    exam_id = Column(Integer, ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
+    host_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    max_members = Column(Integer, nullable=False, default=4)
+    status = Column(String(20), nullable=False, default="waiting", index=True)  # waiting/active/finished
+    created_at = Column(DateTime, default=datetime.utcnow)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    ai_busy_until = Column(DateTime, nullable=True)
+
+
+class CoopRoomMember(Base):
+    __tablename__ = "coop_room_members"
+    __table_args__ = (UniqueConstraint("room_id", "user_id", name="uq_coop_room_member"),)
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey("coop_rooms.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    display_name = Column(String(100), nullable=False)
+    joined_at = Column(DateTime, default=datetime.utcnow)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, index=True)
+    left_at = Column(DateTime, nullable=True)
+
+
+class CoopRoomAnswer(Base):
+    __tablename__ = "coop_room_answers"
+    __table_args__ = (UniqueConstraint("room_id", "question_number", name="uq_coop_room_answer"),)
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey("coop_rooms.id", ondelete="CASCADE"), nullable=False, index=True)
+    question_number = Column(Integer, nullable=False)
+    answer = Column(String(1), nullable=False)
+    updated_by = Column(String(100), nullable=False, default="")
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+
+class CoopRoomMessage(Base):
+    __tablename__ = "coop_room_messages"
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey("coop_rooms.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    display_name = Column(String(100), nullable=False, default="V-ACT")
+    role = Column(String(20), nullable=False, default="user")  # user/assistant/system
+    content = Column(Text, nullable=False)
+    provider = Column(String(120), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
 Base.metadata.create_all(bind=engine)
 
 
@@ -189,6 +239,17 @@ def migrate_schema():
             with engine.begin() as connection:
                 connection.execute(text(
                     "ALTER TABLE mistakes ADD COLUMN is_bookmarked BOOLEAN NOT NULL DEFAULT FALSE"
+                ))
+    if "submissions" in table_names:
+        submission_columns = {column["name"] for column in inspector.get_columns("submissions")}
+        if "scope_name" not in submission_columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE submissions ADD COLUMN scope_name VARCHAR(80) NOT NULL DEFAULT 'full'"
+                ))
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_submissions_scope_name ON submissions (scope_name)"
                 ))
     if "exams" in table_names:
         exam_columns = {column["name"] for column in inspector.get_columns("exams")}
@@ -1384,6 +1445,7 @@ class SubmitExamRequest(BaseModel):
     time_spent_seconds: int = 0
     answers: Dict[str, str] = Field(default_factory=dict)
     bookmarked_numbers: List[int] = Field(default_factory=list)
+    question_numbers: Optional[List[int]] = None
 
 
 class MistakeUpdateRequest(BaseModel):
@@ -1420,6 +1482,24 @@ class SaveExamRequest(BaseModel):
     duration_minutes: int = 150
     source_id: Optional[int] = None
     questions: List[Dict[str, Any]]
+
+
+class CoopCreateRoomRequest(BaseModel):
+    exam_id: int
+    max_members: int = Field(default=4, ge=2, le=10)
+
+
+class CoopJoinRoomRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=12)
+
+
+class CoopAnswerRequest(BaseModel):
+    question_number: int = Field(ge=1, le=120)
+    answer: str = Field(pattern=r"^[ABCD]$")
+
+
+class CoopChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1500)
 
 
 class AdminSettingsRequest(BaseModel):
@@ -1549,7 +1629,8 @@ async def api_change_password(
 async def api_list_exams(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     exams = db.query(Exam).order_by(Exam.id.desc()).all()
     subs = db.query(Submission).filter(
-        Submission.user_id == current_user.id
+        Submission.user_id == current_user.id,
+        Submission.scope_name == "full"
     ).order_by(Submission.created_at.asc(), Submission.id.asc()).all()
 
     sub_map: Dict[int, List[Submission]] = {}
@@ -1562,6 +1643,14 @@ async def api_list_exams(current_user: User = Depends(get_current_user), db: Ses
         user_subs = sub_map.get(ex.id, [])
         best_score = max((s.total_score for s in user_subs), default=None)
         last_score = user_subs[-1].total_score if user_subs else None
+        try:
+            exam_questions_for_counts = json.loads(ex.questions_json or "[]")
+        except (TypeError, json.JSONDecodeError):
+            exam_questions_for_counts = []
+        section_counts = {}
+        for question in exam_questions_for_counts:
+            section = str(question.get("section") or "Tư duy khoa học")
+            section_counts[section] = section_counts.get(section, 0) + 1
         result.append({
             "id": ex.id,
             "title": ex.title,
@@ -1572,6 +1661,7 @@ async def api_list_exams(current_user: User = Depends(get_current_user), db: Ses
             "created_at": format_datetime_vn(ex.created_at),
             "source_id": ex.source_id,
             "source_name": source_name_by_id.get(ex.source_id) if ex.source_id else None,
+            "section_counts": section_counts,
             "attempt_count": len(user_subs),
             "best_score": best_score,
             "last_score": last_score,
@@ -1704,12 +1794,14 @@ async def api_dashboard(
 
     section_totals = {name: {"correct": 0, "total": 0} for name in section_names}
     normalized_attempt_percentages = []
+    full_rows = [row for row in my_rows if (getattr(row, "scope_name", "full") or "full") == "full"]
     best_pct = 0.0
     for row in my_rows:
         maximum = max(int(row.total_questions or 0) * 10, 1)
         pct = max(0.0, min(100.0, float(row.total_score or 0) / maximum * 100.0))
-        normalized_attempt_percentages.append(pct)
-        best_pct = max(best_pct, pct)
+        if (getattr(row, "scope_name", "full") or "full") == "full":
+            normalized_attempt_percentages.append(pct)
+            best_pct = max(best_pct, pct)
         try:
             section_stats = json.loads(row.section_scores_json or "{}")
         except (TypeError, json.JSONDecodeError):
@@ -1756,7 +1848,9 @@ async def api_dashboard(
             Submission.total_score * 100.0 /
             func.nullif(Submission.total_questions * 10, 0)
         ).label("best_percent")
-    ).join(Submission, Submission.user_id == User.id).group_by(
+    ).join(Submission, Submission.user_id == User.id).filter(
+        Submission.scope_name == "full"
+    ).group_by(
         User.id, User.full_name, User.username
     ).all()
 
@@ -1781,7 +1875,8 @@ async def api_dashboard(
     return {
         "personal": {
             "display_name": current_user.full_name,
-            "attempt_count": len(my_rows),
+            "attempt_count": len(full_rows),
+            "section_practice_attempts": sum(1 for row in my_rows if (getattr(row, "scope_name", "full") or "full") != "full"),
             "average_percent": round(my_avg_pct, 1),
             "average_score_1200": round(my_avg_pct * 12.0),
             "best_percent": round(best_pct, 1),
@@ -1822,6 +1917,7 @@ async def api_list_submissions(
                 "max_score": min(row.total_questions, 120) * 10,
                 "correct_count": row.correct_count,
                 "total_questions": row.total_questions,
+                "scope_name": getattr(row, "scope_name", "full") or "full",
                 "section_stats": json.loads(row.section_scores_json or "{}"),
                 "created_at": format_datetime_vn(row.created_at, include_time=True)
             }
@@ -1863,7 +1959,26 @@ async def api_submit_exam(
     if len(req.answers) > 120 or len(req.bookmarked_numbers) > 120:
         raise HTTPException(status_code=400, detail="Số lượng câu trả lời hoặc câu đánh dấu vượt giới hạn.")
 
-    questions = json.loads(ex.questions_json)
+    all_questions = json.loads(ex.questions_json)
+    if req.question_numbers is None:
+        questions = all_questions
+        scope_name = "full"
+    else:
+        requested_numbers = [int(n) for n in req.question_numbers]
+        if not requested_numbers or len(requested_numbers) > 120 or len(set(requested_numbers)) != len(requested_numbers):
+            raise HTTPException(status_code=400, detail="Danh sách câu luyện tập không hợp lệ.")
+        all_numbers = {int(q.get("number", -1)) for q in all_questions}
+        if any(n not in all_numbers for n in requested_numbers):
+            raise HTTPException(status_code=400, detail="Danh sách câu có câu không thuộc đề thi.")
+        requested_set = set(requested_numbers)
+        questions = [q for q in all_questions if int(q.get("number", -1)) in requested_set]
+        selected_sections = {str(q.get("section") or "Tư duy khoa học") for q in questions}
+        if len(questions) == len(all_questions):
+            scope_name = "full"
+        elif len(selected_sections) == 1:
+            scope_name = next(iter(selected_sections))
+        else:
+            scope_name = "Luyện chọn lọc"
     total_q = max(len(questions), 1)
     correct_count = 0
     bookmarks = {int(n) for n in req.bookmarked_numbers if 1 <= int(n) <= 120}
@@ -1958,7 +2073,8 @@ async def api_submit_exam(
         correct_count=correct_count,
         total_questions=total_q,
         section_scores_json=json.dumps(section_stats, ensure_ascii=False),
-        answers_json=json.dumps(normalized_answers, ensure_ascii=False)
+        answers_json=json.dumps(normalized_answers, ensure_ascii=False),
+        scope_name=scope_name
     )
     db.add(sub)
     db.commit()
@@ -2038,6 +2154,459 @@ async def api_delete_mistake(
     if m:
         db.delete(m)
         db.commit()
+    return {"ok": True}
+
+
+# ==============================================================================
+# COOP ROOMS: SHARED ANSWERS, SHARED CHAT, MAX 10 MEMBERS
+# ==============================================================================
+COOP_MEMBER_STALE_SECONDS = 180
+COOP_POLL_RECOMMENDED_SECONDS = 3
+COOP_ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _utcnow_naive() -> datetime:
+    return datetime.utcnow()
+
+
+def _active_room_member(db: Session, room_id: int, user_id: int) -> CoopRoomMember:
+    member = db.query(CoopRoomMember).filter(
+        CoopRoomMember.room_id == room_id,
+        CoopRoomMember.user_id == user_id,
+        CoopRoomMember.left_at.is_(None)
+    ).first()
+    if not member:
+        raise HTTPException(status_code=403, detail="Bạn không còn là thành viên đang hoạt động của phòng này.")
+    return member
+
+
+def _cleanup_stale_room_members(db: Session, room: CoopRoom) -> None:
+    cutoff = _utcnow_naive() - timedelta(seconds=COOP_MEMBER_STALE_SECONDS)
+    stale = db.query(CoopRoomMember).filter(
+        CoopRoomMember.room_id == room.id,
+        CoopRoomMember.left_at.is_(None),
+        CoopRoomMember.last_seen_at < cutoff
+    ).all()
+    host_went_stale = any(member.user_id == room.host_user_id for member in stale)
+    for member in stale:
+        member.left_at = _utcnow_naive()
+    if stale:
+        db.flush()
+    if host_went_stale:
+        remaining = _room_active_members(db, room.id)
+        if remaining:
+            room.host_user_id = remaining[0].user_id
+            db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"Chủ phòng đã mất kết nối; {remaining[0].display_name} được chuyển quyền chủ phòng."))
+
+
+def _room_active_members(db: Session, room_id: int):
+    return db.query(CoopRoomMember).filter(
+        CoopRoomMember.room_id == room_id,
+        CoopRoomMember.left_at.is_(None)
+    ).order_by(CoopRoomMember.joined_at.asc(), CoopRoomMember.id.asc()).all()
+
+
+def _room_state_payload(db: Session, room: CoopRoom, current_user: User, after_message_id: int = 0) -> dict:
+    exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
+    members = _room_active_members(db, room.id)
+    answer_rows = db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id == room.id).all()
+    message_query = db.query(CoopRoomMessage).filter(CoopRoomMessage.room_id == room.id)
+    if after_message_id > 0:
+        message_query = message_query.filter(CoopRoomMessage.id > after_message_id)
+    else:
+        # Initial room load gets a bounded recent context.
+        message_query = message_query.order_by(CoopRoomMessage.id.desc()).limit(40)
+        recent = list(reversed(message_query.all()))
+        messages = recent
+        message_query = None
+    if message_query is not None:
+        messages = message_query.order_by(CoopRoomMessage.id.asc()).limit(100).all()
+    now = _utcnow_naive()
+    remaining = None
+    if room.status == "active" and room.started_at and exam:
+        deadline = room.started_at + timedelta(minutes=max(1, int(exam.duration_minutes or 150)))
+        remaining = max(0, int((deadline - now).total_seconds()))
+    return {
+        "room": {
+            "id": room.id,
+            "code": room.code,
+            "exam_id": room.exam_id,
+            "exam_title": exam.title if exam else "Đề thi đã bị xóa",
+            "duration_minutes": exam.duration_minutes if exam else 150,
+            "max_members": room.max_members,
+            "status": room.status,
+            "host_user_id": room.host_user_id,
+            "current_user_id": current_user.id,
+            "remaining_seconds": remaining,
+            "created_at": format_datetime_vn(room.created_at, include_time=True),
+        },
+        "members": [{"user_id": m.user_id, "display_name": m.display_name, "is_host": m.user_id == room.host_user_id} for m in members],
+        "answers": {str(a.question_number): {"answer": a.answer, "updated_by": a.updated_by} for a in answer_rows},
+        "messages": [{
+            "id": m.id, "role": m.role, "display_name": m.display_name,
+            "content": m.content, "provider": m.provider,
+            "created_at": format_datetime_vn(m.created_at, include_time=True)
+        } for m in messages],
+        "next_message_id": max([m.id for m in messages], default=after_message_id),
+        "poll_seconds": COOP_POLL_RECOMMENDED_SECONDS,
+    }
+
+
+def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
+    """Finalize once and create one full-exam submission per room participant."""
+    if room.status == "finished":
+        return {"ok": True, "already_finished": True}
+    exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
+    if not exam:
+        room.status = "finished"
+        room.finished_at = _utcnow_naive()
+        db.commit()
+        return {"ok": True, "exam_missing": True}
+    questions = json.loads(exam.questions_json or "[]")
+    answers = {str(a.question_number): a.answer for a in db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id == room.id).all()}
+    members = db.query(CoopRoomMember).filter(CoopRoomMember.room_id == room.id).all()
+    elapsed_seconds = max(0, int((_utcnow_naive() - room.started_at).total_seconds())) if room.started_at else 0
+    section_names = ["Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học"]
+    for member in members:
+        user = db.query(User).filter(User.id == member.user_id).first()
+        if not user:
+            continue
+        section_stats = {name: {"correct": 0, "total": 0} for name in section_names}
+        correct_count = 0
+        normalized_answers = {}
+        results = []
+        existing_mistakes = {
+            m.question_number: m for m in db.query(Mistake).filter(
+                Mistake.user_id == user.id, Mistake.exam_id == exam.id
+            ).all()
+        }
+        for q in questions:
+            number = int(q.get("number", 1))
+            section = str(q.get("section") or "Tư duy khoa học")
+            section_stats.setdefault(section, {"correct": 0, "total": 0})
+            section_stats[section]["total"] += 1
+            answer = (answers.get(str(number)) or "").upper()
+            if answer in {"A", "B", "C", "D"}:
+                normalized_answers[str(number)] = answer
+            correct = (q.get("correct_answer") or "").upper()
+            is_correct = bool(answer and answer == correct)
+            if is_correct:
+                correct_count += 1
+                section_stats[section]["correct"] += 1
+            if not is_correct:
+                old = existing_mistakes.get(number)
+                if old:
+                    old.is_mastered = False
+                    old.user_answer = answer or "Bỏ trống"
+                    old.correct_answer = correct
+                    old.question_data_json = json.dumps(q, ensure_ascii=False)
+                    old.exam_title = exam.title
+                    old.section = section
+                    old.is_bookmarked = False
+                else:
+                    db.add(Mistake(
+                        user_id=user.id, exam_id=exam.id, exam_title=exam.title,
+                        question_number=number, section=section,
+                        question_data_json=json.dumps(q, ensure_ascii=False),
+                        user_answer=answer or "Bỏ trống", correct_answer=correct,
+                        user_note="", is_mastered=False, is_bookmarked=False
+                    ))
+            elif number in existing_mistakes:
+                db.delete(existing_mistakes[number])
+            results.append({"number": number, "user_answer": answer, "correct_answer": correct, "is_correct": is_correct, "explanation": q.get("explanation", "")})
+        for stat in section_stats.values():
+            stat["score"] = stat["correct"] * 10
+            stat["max_score"] = stat["total"] * 10
+        db.add(Submission(
+            user_id=user.id, exam_id=exam.id, mode="countdown",
+            time_spent_seconds=min(elapsed_seconds, max(0, int(exam.duration_minutes or 150) * 60)), total_score=correct_count * 10,
+            correct_count=correct_count, total_questions=max(1, len(questions)),
+            section_scores_json=json.dumps(section_stats, ensure_ascii=False),
+            answers_json=json.dumps(normalized_answers, ensure_ascii=False), scope_name="full"
+        ))
+    room.status = "finished"
+    room.finished_at = _utcnow_naive()
+    db.commit()
+    return {"ok": True, "total_questions": len(questions), "members_graded": len(members), "correct_answer_count": len(answers)}
+
+
+@app.get("/api/coop/my-rooms")
+async def api_coop_my_rooms(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    member_room_ids = [row.room_id for row in db.query(CoopRoomMember).filter(CoopRoomMember.user_id == current_user.id).order_by(CoopRoomMember.joined_at.desc()).limit(20).all()]
+    rooms = db.query(CoopRoom).filter(CoopRoom.id.in_(member_room_ids)).order_by(CoopRoom.created_at.desc()).all() if member_room_ids else []
+    result = []
+    for room in rooms:
+        _cleanup_stale_room_members(db, room)
+        active = _room_active_members(db, room.id)
+        exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
+        prior_membership = db.query(CoopRoomMember.id).filter(CoopRoomMember.room_id == room.id, CoopRoomMember.user_id == current_user.id).first()
+        result.append({"id": room.id, "code": room.code, "exam_title": exam.title if exam else "Đề đã xóa", "status": room.status, "max_members": room.max_members, "member_count": len(active), "is_member": bool(prior_membership) and room.status != "finished"})
+    db.commit()
+    return {"rooms": result}
+
+
+@app.post("/api/coop/rooms")
+async def api_coop_create_room(req: CoopCreateRoomRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    exam = db.query(Exam).filter(Exam.id == req.exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+    if exam.total_questions < 1:
+        raise HTTPException(status_code=400, detail="Đề thi chưa có câu hỏi hợp lệ.")
+    room = None
+    for _ in range(8):
+        code = "".join(secrets.choice(COOP_ROOM_CODE_ALPHABET) for _ in range(6))
+        if not db.query(CoopRoom.id).filter(CoopRoom.code == code).first():
+            room = CoopRoom(code=code, exam_id=exam.id, host_user_id=current_user.id, max_members=req.max_members, status="waiting")
+            db.add(room)
+            try:
+                db.flush()
+                break
+            except Exception:
+                db.rollback()
+                room = None
+    if not room:
+        raise HTTPException(status_code=500, detail="Không tạo được mã phòng. Hãy thử lại.")
+    now = _utcnow_naive()
+    db.add(CoopRoomMember(room_id=room.id, user_id=current_user.id, display_name=current_user.full_name, joined_at=now, last_seen_at=now))
+    db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{current_user.full_name} đã tạo phòng. Chờ chủ phòng bắt đầu."))
+    db.commit()
+    return {"ok": True, "room_id": room.id, "code": room.code}
+
+
+@app.post("/api/coop/rooms/join")
+async def api_coop_join_room(req: CoopJoinRoomRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    code = re.sub(r"[^A-Z0-9]", "", req.code.upper())
+    # Serialize concurrent joins on PostgreSQL so the 10-member cap cannot be exceeded.
+    room = db.query(CoopRoom).filter(CoopRoom.code == code).with_for_update().first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phòng với mã này.")
+    if room.status == "finished":
+        raise HTTPException(status_code=409, detail="Phòng này đã kết thúc.")
+    _cleanup_stale_room_members(db, room)
+    member = db.query(CoopRoomMember).filter(CoopRoomMember.room_id == room.id, CoopRoomMember.user_id == current_user.id).first()
+    active_members = _room_active_members(db, room.id)
+    if not active_members:
+        room.host_user_id = current_user.id
+    if member and member.left_at is None:
+        member.last_seen_at = _utcnow_naive()
+    else:
+        if len(active_members) >= room.max_members:
+            raise HTTPException(status_code=409, detail=f"Phòng đã đủ {room.max_members} thành viên.")
+        if member:
+            member.left_at = None
+            member.last_seen_at = _utcnow_naive()
+            member.joined_at = _utcnow_naive()
+            member.display_name = current_user.full_name
+        else:
+            db.add(CoopRoomMember(room_id=room.id, user_id=current_user.id, display_name=current_user.full_name, joined_at=_utcnow_naive(), last_seen_at=_utcnow_naive()))
+        db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{current_user.full_name} đã tham gia phòng."))
+    db.commit()
+    return {"ok": True, "room_id": room.id, "code": room.code}
+
+
+@app.get("/api/coop/rooms/{room_id}/state")
+async def api_coop_room_state(room_id: int, after_message_id: int = 0, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    # Lock room while updating presence / auto-finalizing to avoid duplicate grading at timeout.
+    room = db.query(CoopRoom).filter(CoopRoom.id == room_id).with_for_update().first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
+    member = db.query(CoopRoomMember).filter(CoopRoomMember.room_id == room.id, CoopRoomMember.user_id == current_user.id).first()
+    if not member:
+        raise HTTPException(status_code=403, detail="Bạn chưa tham gia phòng này.")
+    if member.left_at is not None:
+        if room.status == "finished":
+            raise HTTPException(status_code=409, detail="Phòng đã kết thúc.")
+        _cleanup_stale_room_members(db, room)
+        active_now = _room_active_members(db, room.id)
+        if len(active_now) >= room.max_members:
+            raise HTTPException(status_code=409, detail=f"Phòng đã đủ {room.max_members} thành viên.")
+        member.left_at = None
+        member.joined_at = _utcnow_naive()
+        db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{member.display_name} đã kết nối lại phòng."))
+    member.last_seen_at = _utcnow_naive()
+    _cleanup_stale_room_members(db, room)
+    exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
+    if room.status == "active" and room.started_at and exam:
+        deadline = room.started_at + timedelta(minutes=max(1, int(exam.duration_minutes or 150)))
+        if _utcnow_naive() >= deadline:
+            _grade_coop_room(db, room)
+    db.commit()
+    return _room_state_payload(db, room, current_user, max(0, after_message_id))
+
+
+@app.get("/api/coop/rooms/{room_id}/exam")
+async def api_coop_room_exam(room_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    room = db.query(CoopRoom).filter(CoopRoom.id == room_id).first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
+    _active_room_member(db, room.id, current_user.id)
+    exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Đề thi của phòng không còn tồn tại.")
+    questions = json.loads(exam.questions_json or "[]")
+    public_questions = []
+    for q in questions:
+        item = dict(q)
+        item.pop("correct_answer", None)
+        item.pop("explanation", None)
+        public_questions.append(item)
+    return {"id": exam.id, "title": exam.title, "duration_minutes": exam.duration_minutes, "total_questions": len(public_questions), "questions": public_questions}
+
+
+@app.post("/api/coop/rooms/{room_id}/start")
+async def api_coop_start_room(room_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    room = db.query(CoopRoom).filter(CoopRoom.id == room_id).with_for_update().first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
+    _active_room_member(db, room.id, current_user.id)
+    if room.host_user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Chỉ chủ phòng mới được bắt đầu.")
+    if room.status != "waiting":
+        raise HTTPException(status_code=409, detail="Phòng không còn ở trạng thái chờ.")
+    room.status = "active"
+    room.started_at = _utcnow_naive()
+    db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content="Chủ phòng đã bắt đầu. Mọi thành viên dùng chung phiếu trả lời."))
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/coop/rooms/{room_id}/answers")
+async def api_coop_update_answer(room_id: int, req: CoopAnswerRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    # Serialize first-answer creation for a room/question unique key.
+    room = db.query(CoopRoom).filter(CoopRoom.id == room_id).with_for_update().first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
+    member = _active_room_member(db, room.id, current_user.id)
+    if room.status != "active":
+        raise HTTPException(status_code=409, detail="Phòng chưa bắt đầu hoặc đã kết thúc.")
+    exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
+    questions = json.loads(exam.questions_json or "[]") if exam else []
+    if not any(int(q.get("number", -1)) == req.question_number for q in questions):
+        raise HTTPException(status_code=400, detail="Câu hỏi không thuộc đề thi.")
+    answer = db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id == room.id, CoopRoomAnswer.question_number == req.question_number).first()
+    if answer:
+        answer.answer = req.answer
+        answer.updated_by = member.display_name
+        answer.updated_at = _utcnow_naive()
+    else:
+        db.add(CoopRoomAnswer(room_id=room.id, question_number=req.question_number, answer=req.answer, updated_by=member.display_name, updated_at=_utcnow_naive()))
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/coop/rooms/{room_id}/chat")
+async def api_coop_room_chat(room_id: int, req: CoopChatRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    room = db.query(CoopRoom).filter(CoopRoom.id == room_id).with_for_update().first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
+    member = _active_room_member(db, room.id, current_user.id)
+    if room.status != "active":
+        raise HTTPException(status_code=409, detail="Chỉ có thể hỏi AI khi phòng đang làm bài.")
+    now = _utcnow_naive()
+    if room.ai_busy_until and room.ai_busy_until > now:
+        raise HTTPException(status_code=429, detail="Trợ lý AI đang trả lời câu hỏi của thành viên khác. Tin nhắn của bạn chưa được gửi, hãy thử lại sau.")
+    last_ai_message = db.query(CoopRoomMessage).filter(
+        CoopRoomMessage.room_id == room.id,
+        CoopRoomMessage.role == "assistant"
+    ).order_by(CoopRoomMessage.id.desc()).first()
+    if last_ai_message and (now - last_ai_message.created_at).total_seconds() < 3:
+        raise HTTPException(status_code=429, detail="Phòng vừa nhận một câu trả lời AI. Vui lòng chờ vài giây trước khi hỏi tiếp để tránh quá tải.")
+    room.ai_busy_until = now + timedelta(seconds=75)
+    db.add(CoopRoomMessage(room_id=room.id, user_id=current_user.id, display_name=member.display_name, role="user", content=req.message.strip()))
+    db.commit()
+
+    try:
+        exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
+        questions = json.loads(exam.questions_json or "[]") if exam else []
+        number_match = re.search(r"(?:câu|question)\s*(?:số\s*)?#?\s*(\d{1,3})", req.message, re.IGNORECASE)
+        context = [f"Phòng Coop {room.code}. Đề: {exam.title if exam else 'V-ACT'}.", "Đây là buổi học nhóm; trả lời để tất cả thành viên trong phòng cùng đọc được."]
+        shared_answers = db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id == room.id).order_by(CoopRoomAnswer.question_number.asc()).all()
+        if shared_answers:
+            context.append("PHIẾU TRẢ LỜI CHUNG HIỆN TẠI: " + "; ".join(f"Câu {a.question_number}: {a.answer} (do {a.updated_by} chọn)" for a in shared_answers[:120]))
+        section = "Tư duy khoa học"
+        if number_match:
+            qnum = int(number_match.group(1))
+            question = next((q for q in questions if int(q.get("number", -1)) == qnum), None)
+            if not question:
+                context.append(f"Đề hiện tại không có câu {qnum}. Hãy thông báo không tìm thấy câu, không tự tạo nội dung câu hỏi.")
+            if question:
+                section = question.get("section") or section
+                context.extend([
+                    f"Câu {qnum}: {question.get('stem', '')}",
+                    f"A. {question.get('options', {}).get('A', '')}",
+                    f"B. {question.get('options', {}).get('B', '')}",
+                    f"C. {question.get('options', {}).get('C', '')}",
+                    f"D. {question.get('options', {}).get('D', '')}",
+                    f"ĐÁP ÁN CHÍNH THỨC: {question.get('correct_answer', 'Chưa có')}",
+                    f"LỜI GIẢI NGUỒN: {question.get('explanation', 'Không có lời giải nguồn; tự giải và ghi rõ.')}",
+                ])
+                if question.get("passage"):
+                    context.insert(2, f"Đoạn dẫn: {question.get('passage')}")
+                if question.get("image_data"):
+                    context.append("Câu có hình; ảnh không được gửi tới model chat. Không suy đoán nếu hình chứa dữ kiện bắt buộc.")
+        recent_messages = db.query(CoopRoomMessage).filter(
+            CoopRoomMessage.room_id == room.id,
+            CoopRoomMessage.id < db.query(func.max(CoopRoomMessage.id)).filter(CoopRoomMessage.room_id == room.id).scalar_subquery()
+        ).order_by(CoopRoomMessage.id.desc()).limit(12).all()
+        recent_messages.reverse()
+        history = "\n".join(f"{m.display_name}: {m.content[:1200]}" for m in recent_messages)
+        prompt = f"""Bạn là gia sư V-ACT trong một phòng học nhóm. Tất cả thành viên nhìn thấy câu trả lời này.
+Hãy giải thích ngắn gọn, chính xác, dùng LaTeX cho công thức. Dùng đáp án và lời giải nguồn làm chuẩn, nếu nguồn mâu thuẫn phải báo rõ. Nếu câu phụ thuộc hình mà ảnh không được gửi thì không đoán.
+NGỮ CẢNH:\n{chr(10).join(context)}
+LỊCH SỬ CHAT PHÒNG:\n{history}
+TIN NHẮN MỚI TỪ {member.display_name}:\n{req.message.strip()}"""
+        ai_result = await AIRouter.ask_tutor(db, section, prompt)
+        db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="Trợ lý AI", role="assistant", content=ai_result.get("reply", "AI không trả nội dung."), provider=ai_result.get("provider")))
+        db.commit()
+        return {"ok": True, "provider": ai_result.get("provider")}
+    except Exception as exc:
+        db.rollback()
+        db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="Trợ lý AI", role="assistant", content=f"⚠️ Không thể trả lời lúc này: {str(exc)[:500]}"))
+        db.commit()
+        return {"ok": False, "message": "AI tạm thời không trả lời được; thông báo đã được gửi vào phòng."}
+    finally:
+        try:
+            refreshed = db.query(CoopRoom).filter(CoopRoom.id == room.id).first()
+            if refreshed:
+                refreshed.ai_busy_until = None
+                db.commit()
+        except Exception:
+            db.rollback()
+
+
+@app.post("/api/coop/rooms/{room_id}/finish")
+async def api_coop_finish_room(room_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    room = db.query(CoopRoom).filter(CoopRoom.id == room_id).with_for_update().first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
+    _active_room_member(db, room.id, current_user.id)
+    if room.host_user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Chỉ chủ phòng mới được kết thúc và chấm điểm.")
+    if room.status not in {"active", "finished"}:
+        raise HTTPException(status_code=409, detail="Phòng chưa bắt đầu nên chưa thể chấm điểm.")
+    result = _grade_coop_room(db, room)
+    db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content="Phòng đã kết thúc. Kết quả của các thành viên đã được ghi vào Lịch sử."))
+    db.commit()
+    return result
+
+
+@app.post("/api/coop/rooms/{room_id}/leave")
+async def api_coop_leave_room(room_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    room = db.query(CoopRoom).filter(CoopRoom.id == room_id).first()
+    if not room:
+        return {"ok": True}
+    member = db.query(CoopRoomMember).filter(CoopRoomMember.room_id == room.id, CoopRoomMember.user_id == current_user.id, CoopRoomMember.left_at.is_(None)).first()
+    if member:
+        member.left_at = _utcnow_naive()
+        db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{member.display_name} đã rời phòng."))
+        db.flush()
+        if room.host_user_id == current_user.id:
+            remaining = _room_active_members(db, room.id)
+            if remaining:
+                room.host_user_id = remaining[0].user_id
+            if remaining:
+                db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{remaining[0].display_name} trở thành chủ phòng mới."))
+    db.commit()
     return {"ok": True}
 
 
@@ -2216,6 +2785,12 @@ async def api_admin_delete_exam(
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
 ):
+    room_ids = [row.id for row in db.query(CoopRoom).filter(CoopRoom.exam_id == exam_id).all()]
+    if room_ids:
+        db.query(CoopRoomMessage).filter(CoopRoomMessage.room_id.in_(room_ids)).delete(synchronize_session=False)
+        db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id.in_(room_ids)).delete(synchronize_session=False)
+        db.query(CoopRoomMember).filter(CoopRoomMember.room_id.in_(room_ids)).delete(synchronize_session=False)
+        db.query(CoopRoom).filter(CoopRoom.id.in_(room_ids)).delete(synchronize_session=False)
     db.query(Submission).filter(Submission.exam_id == exam_id).delete()
     db.query(Mistake).filter(Mistake.exam_id == exam_id).delete()
     db.query(Exam).filter(Exam.id == exam_id).delete()
@@ -2282,6 +2857,17 @@ async def api_admin_delete_user(
         raise HTTPException(status_code=400, detail="Không thể tự xóa tài khoản Admin đang đăng nhập.")
     db.query(Submission).filter(Submission.user_id == user_id).delete()
     db.query(Mistake).filter(Mistake.user_id == user_id).delete()
+    hosted_rooms = db.query(CoopRoom).filter(CoopRoom.host_user_id == user_id).all()
+    for room in hosted_rooms:
+        remaining_members = db.query(CoopRoomMember).filter(
+            CoopRoomMember.room_id == room.id,
+            CoopRoomMember.user_id != user_id,
+            CoopRoomMember.left_at.is_(None)
+        ).order_by(CoopRoomMember.joined_at.asc()).all()
+        room.host_user_id = remaining_members[0].user_id if remaining_members else None
+        if remaining_members:
+            db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"Tài khoản chủ phòng đã bị xóa; {remaining_members[0].display_name} được chuyển quyền chủ phòng."))
+    db.query(CoopRoomMember).filter(CoopRoomMember.user_id == user_id).delete(synchronize_session=False)
     db.delete(target)
     db.commit()
     return {"ok": True, "message": "Đã xóa vĩnh viễn người dùng và toàn bộ dữ liệu liên quan."}
