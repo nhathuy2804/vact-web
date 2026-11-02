@@ -21,7 +21,7 @@ load_dotenv()
 from typing import List, Optional, Dict, Any
 
 import httpx
-from fastapi import FastAPI, Depends, HTTPException, Header, Request
+from fastapi import FastAPI, Depends, HTTPException, Header, Request, WebSocket, WebSocketDisconnect, BackgroundTasks
 from fastapi.responses import HTMLResponse, FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -31,6 +31,8 @@ from sqlalchemy import (
     inspect, text, func, UniqueConstraint
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 # ==============================================================================
 # 1. CẤU HÌNH DATABASE (SUPABASE POSTGRESQL HOẶC SQLITE LOCAL)
@@ -189,6 +191,7 @@ class CoopRoom(Base):
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
     ai_busy_until = Column(DateTime, nullable=True)
+    scope_name = Column(String(80), nullable=False, default="full")
 
 
 class CoopRoomMember(Base):
@@ -251,6 +254,11 @@ def migrate_schema():
                 connection.execute(text(
                     "CREATE INDEX IF NOT EXISTS ix_submissions_scope_name ON submissions (scope_name)"
                 ))
+    if "coop_rooms" in table_names:
+        coop_columns = {column["name"] for column in inspector.get_columns("coop_rooms")}
+        if "scope_name" not in coop_columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE coop_rooms ADD COLUMN scope_name VARCHAR(80) NOT NULL DEFAULT 'full'"))
     if "exams" in table_names:
         exam_columns = {column["name"] for column in inspector.get_columns("exams")}
         if "source_id" not in exam_columns:
@@ -954,7 +962,8 @@ class AIRouter:
     async def call_gemini(
         api_key: str, model: str, prompt: str,
         images_b64: List[str] = None, json_mode: bool = False,
-        request_timeout_seconds: Optional[float] = None
+        request_timeout_seconds: Optional[float] = None,
+        max_output_tokens: Optional[int] = None
     ) -> str:
         if not api_key:
             raise ValueError("Chưa cấu hình Gemini API Key")
@@ -976,6 +985,8 @@ class AIRouter:
         }
         if images_b64:
             payload["generationConfig"]["maxOutputTokens"] = VISION_MAX_OUTPUT_TOKENS
+        elif max_output_tokens is not None:
+            payload["generationConfig"]["maxOutputTokens"] = max(128, int(max_output_tokens))
         if json_mode:
             payload["generationConfig"]["responseMimeType"] = "application/json"
 
@@ -1071,63 +1082,183 @@ class AIRouter:
                 raise RuntimeError(f"{model} trả về nội dung rỗng hoặc không phải văn bản.")
             return content
 
+    @staticmethod
+    async def call_openai_compatible_stream(
+        base_url: str,
+        api_key: str,
+        model: str,
+        prompt: str,
+        max_tokens: Optional[int] = 900,
+        request_timeout_seconds: Optional[float] = 10.0,
+        on_chunk=None,
+    ) -> str:
+        """Stream text deltas from an OpenAI-compatible provider to the room."""
+        if not api_key:
+            raise ValueError(f"Chưa cấu hình API Key cho {base_url}")
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.2,
+            "stream": True,
+        }
+        token_limit_field = "max_completion_tokens" if "openrouter.ai" in base_url.lower() else "max_tokens"
+        if max_tokens is not None:
+            payload[token_limit_field] = max(1, int(max_tokens))
+        timeout = float(request_timeout_seconds or 10.0)
+        chunks = []
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=min(10.0, timeout))) as client:
+            async with client.stream("POST", f"{base_url}/chat/completions", headers=headers, json=payload) as resp:
+                if resp.status_code != 200:
+                    body = (await resp.aread()).decode("utf-8", errors="replace")
+                    raise RuntimeError(f"{model} HTTP {resp.status_code}: {body[:600]}")
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data_line = line[5:].strip()
+                    if not data_line or data_line == "[DONE]":
+                        continue
+                    try:
+                        packet = json.loads(data_line)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = packet.get("choices") or []
+                    if not choices:
+                        continue
+                    finish_reason = choices[0].get("finish_reason")
+                    if finish_reason in {"length", "max_tokens"}:
+                        raise RuntimeError(f"{model} đã chạm giới hạn output token trong luồng streaming.")
+                    delta = (choices[0].get("delta") or {}).get("content")
+                    if isinstance(delta, list):
+                        delta = "".join(item.get("text", "") for item in delta if isinstance(item, dict))
+                    if isinstance(delta, str) and delta:
+                        chunks.append(delta)
+                        if on_chunk:
+                            await on_chunk(delta)
+        result = "".join(chunks).strip()
+        if not result:
+            raise RuntimeError(f"{model} trả về nội dung rỗng trong luồng streaming.")
+        return result
+
     @classmethod
-    async def ask_tutor(cls, db: Session, section: str, prompt: str) -> dict:
-        """
-        Điều phối AI cho Bong bóng Chat trợ giúp dựa theo phân môn:
-        - Toán học / Tư duy khoa học: ưu tiên Groq Qwen và GPT-OSS, sau đó Gemini, xKiro và OpenRouter.
-        - Tiếng Việt / Tiếng Anh: ưu tiên Groq GPT-OSS, sau đó Gemini, Qwen, xKiro và OpenRouter.
+    async def ask_tutor(cls, db: Session, section: str, prompt: str, fast_mode: bool = False, on_chunk=None, on_reset=None) -> dict:
+        """Route tutor requests with bounded fallback and optional streamed Coop output.
+
+        Coop fast mode shortens provider deadlines and output size. Compatible providers
+        stream tokens to the room; calls are still sequential, never speculative/parallel.
         """
         keys = cls.get_keys(db)
-        groq_primary = (f"Groq • {GROQ_CHAT_MODEL}", lambda: cls.call_openai_compatible(
-            "https://api.groq.com/openai/v1", keys["groq"], GROQ_CHAT_MODEL, prompt
-        ))
-        groq_fallback = (f"Groq • {GROQ_CHAT_FALLBACK_MODEL}", lambda: cls.call_openai_compatible(
-            "https://api.groq.com/openai/v1", keys["groq"], GROQ_CHAT_FALLBACK_MODEL, prompt
-        ))
-        gemini_primary = (f"Gemini • {GEMINI_CHAT_MODEL}", lambda: cls.call_gemini(
-            keys["gemini"], GEMINI_CHAT_MODEL, prompt
-        ))
-        gemini_fallback = (f"Gemini • {GEMINI_CHAT_FALLBACK_MODEL}", lambda: cls.call_gemini(
-            keys["gemini"], GEMINI_CHAT_FALLBACK_MODEL, prompt
-        ))
-        xkiro_provider = (f"xKiro • {keys['xkiro_model']}", lambda: cls.call_openai_compatible(
-            keys["xkiro_base_url"], keys["xkiro"], keys["xkiro_model"], prompt
-        ))
-        openrouter_provider = (f"OpenRouter • {OPENROUTER_CHAT_MODEL}", lambda: cls.call_openai_compatible(
-            "https://openrouter.ai/api/v1", keys["openrouter"], OPENROUTER_CHAT_MODEL, prompt
-        ))
-        if section in {"Toán học", "Tư duy khoa học"}:
+        provider_timeout = 9.0 if fast_mode else 18.0
+        max_tokens = 900 if fast_mode else None
+        request_timeout = 10.0 if fast_mode else 32.0
+
+        def compatible_call(label, base_url, api_key, model):
+            normal = lambda: cls.call_openai_compatible(
+                base_url, api_key, model, prompt,
+                max_tokens=max_tokens, request_timeout_seconds=request_timeout
+            )
+            streamed = lambda callback: cls.call_openai_compatible_stream(
+                base_url, api_key, model, prompt,
+                max_tokens=max_tokens or 900, request_timeout_seconds=request_timeout,
+                on_chunk=callback
+            )
+            return (label, normal, streamed)
+
+        def gemini_call(model):
+            normal = lambda: cls.call_gemini(
+                keys["gemini"], model, prompt,
+                request_timeout_seconds=request_timeout,
+                max_output_tokens=max_tokens
+            )
+            return (f"Gemini • {model}", normal, None)
+
+        groq_primary = compatible_call(f"Groq • {GROQ_CHAT_MODEL}", "https://api.groq.com/openai/v1", keys["groq"], GROQ_CHAT_MODEL)
+        groq_fallback = compatible_call(f"Groq • {GROQ_CHAT_FALLBACK_MODEL}", "https://api.groq.com/openai/v1", keys["groq"], GROQ_CHAT_FALLBACK_MODEL)
+        gemini_primary = gemini_call(GEMINI_CHAT_MODEL)
+        gemini_fallback = gemini_call(GEMINI_CHAT_FALLBACK_MODEL)
+        xkiro_provider = compatible_call(f"xKiro • {keys['xkiro_model']}", keys["xkiro_base_url"], keys["xkiro"], keys["xkiro_model"])
+        openrouter_provider = compatible_call(f"OpenRouter • {OPENROUTER_CHAT_MODEL}", "https://openrouter.ai/api/v1", keys["openrouter"], OPENROUTER_CHAT_MODEL)
+        if fast_mode:
+            # Prefer providers that can stream to the room before non-streaming Gemini.
+            # Try the section-preferred Groq model first, then independent providers,
+            # and only then the alternate Groq/Gemini models as fallbacks.
+            if section in {"Toán học", "Tư duy khoa học"}:
+                queue = [groq_fallback, xkiro_provider, openrouter_provider, groq_primary, gemini_primary, gemini_fallback]
+            else:
+                queue = [groq_primary, xkiro_provider, openrouter_provider, groq_fallback, gemini_primary, gemini_fallback]
+            configured = {
+                "Groq": bool(keys["groq"]),
+                "Gemini": bool(keys["gemini"]),
+                "xKiro": bool(keys["xkiro"]),
+                "OpenRouter": bool(keys["openrouter"]),
+            }
+            queue = [item for item in queue if configured.get(item[0].split(" • ", 1)[0], False)]
+        elif section in {"Toán học", "Tư duy khoa học"}:
             queue = [groq_fallback, groq_primary, gemini_primary, xkiro_provider, gemini_fallback, openrouter_provider]
         else:
             queue = [groq_primary, gemini_primary, groq_fallback, xkiro_provider, gemini_fallback, openrouter_provider]
 
         errors = []
-        deadline = time.monotonic() + 55.0
+        total_budget = 30.0 if fast_mode else 55.0
+        queue_wait = 4.0 if fast_mode else float(AI_CHAT_QUEUE_WAIT_SECONDS)
+        deadline = time.monotonic() + total_budget
         remaining = deadline - time.monotonic()
         try:
-            await asyncio.wait_for(
-                AI_CHAT_SEMAPHORE.acquire(),
-                timeout=min(AI_CHAT_QUEUE_WAIT_SECONDS, remaining)
-            )
+            await asyncio.wait_for(AI_CHAT_SEMAPHORE.acquire(), timeout=min(queue_wait, remaining))
         except asyncio.TimeoutError:
             raise HTTPException(
                 status_code=503,
-                detail=f"Hàng chờ AI đang quá tải. Hãy thử lại sau tối đa {AI_CHAT_QUEUE_WAIT_SECONDS} giây."
+                detail=f"Hàng chờ AI đang quá tải. Hãy thử lại sau tối đa {int(queue_wait)} giây."
             )
 
         try:
-            for provider_label, fn in queue:
+            for provider_label, normal_call, stream_call in queue:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    errors.append("Đã hết ngân sách thời gian cho hàng chờ AI (55 giây).")
+                    errors.append(f"Đã hết ngân sách thời gian cho hàng chờ AI ({int(total_budget)} giây).")
                     break
+                chunks_sent = 0
+                async def provider_chunk(chunk):
+                    nonlocal chunks_sent
+                    chunks_sent += 1
+                    if on_chunk:
+                        await on_chunk(chunk)
                 try:
-                    # Sequential fallback is bounded globally; it is not a 0.5-second failover.
-                    answer_text = await asyncio.wait_for(fn(), timeout=min(18.0, remaining))
+                    if fast_mode and on_chunk and stream_call:
+                        call = stream_call(provider_chunk)
+                    else:
+                        call = normal_call()
+                    answer_text = await asyncio.wait_for(call, timeout=min(provider_timeout, remaining))
                     if answer_text and answer_text.strip():
                         return {"reply": answer_text.strip(), "provider": provider_label}
                 except Exception as e:
+                    # Some OpenAI-compatible gateways accept chat completions but do not
+                    # implement SSE. Retry that same provider once without streaming only
+                    # for an explicit unsupported/empty-stream response and only if no
+                    # content was exposed to the room.
+                    error_text = str(e).lower()
+                    stream_not_supported = any(marker in error_text for marker in (
+                        "http 400", "http 404", "http 405", "http 415", "http 422",
+                        "nội dung rỗng trong luồng streaming",
+                    ))
+                    if fast_mode and stream_call and chunks_sent == 0 and stream_not_supported:
+                        retry_remaining = deadline - time.monotonic()
+                        if retry_remaining > 0:
+                            try:
+                                fallback_answer = await asyncio.wait_for(
+                                    normal_call(), timeout=min(provider_timeout, retry_remaining)
+                                )
+                                if fallback_answer and fallback_answer.strip():
+                                    return {"reply": fallback_answer.strip(), "provider": provider_label}
+                            except Exception as fallback_error:
+                                errors.append(f"{provider_label} non-stream fallback: {str(fallback_error)[:220]}")
+                    # If a streamed provider failed after partial output, clear that draft
+                    # before trying the next provider so the final reply is never mixed.
+                    if chunks_sent and on_reset:
+                        try:
+                            await on_reset()
+                        except Exception:
+                            pass
                     if isinstance(e, (asyncio.TimeoutError, httpx.TimeoutException)):
                         reason = "hết thời gian chờ phản hồi (timeout)"
                     elif isinstance(e, httpx.RequestError):
@@ -1139,6 +1270,8 @@ class AIRouter:
         finally:
             AI_CHAT_SEMAPHORE.release()
 
+        if not queue:
+            errors.append("Chưa cấu hình API Key cho bất kỳ nhà cung cấp AI nào.")
         raise HTTPException(
             status_code=503,
             detail="Tất cả các AI trong hàng chờ hiện đều bận hoặc chưa nhập API Key. Chi tiết: " + " | ".join(errors)
@@ -1487,6 +1620,7 @@ class SaveExamRequest(BaseModel):
 class CoopCreateRoomRequest(BaseModel):
     exam_id: int
     max_members: int = Field(default=4, ge=2, le=10)
+    scope_name: str = Field(default="full", max_length=80)
 
 
 class CoopJoinRoomRequest(BaseModel):
@@ -2161,8 +2295,55 @@ async def api_delete_mistake(
 # COOP ROOMS: SHARED ANSWERS, SHARED CHAT, MAX 10 MEMBERS
 # ==============================================================================
 COOP_MEMBER_STALE_SECONDS = 180
-COOP_POLL_RECOMMENDED_SECONDS = 3
+COOP_POLL_RECOMMENDED_SECONDS = 5
 COOP_ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+COOP_SECTION_NAMES = {"Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học"}
+
+
+class CoopWebSocketManager:
+    """In-process room broadcaster; Render Free runs one web-service instance."""
+
+    def __init__(self):
+        self.rooms: Dict[int, Dict[WebSocket, asyncio.Lock]] = {}
+
+    async def connect(self, room_id: int, websocket: WebSocket) -> None:
+        self.rooms.setdefault(room_id, {})[websocket] = asyncio.Lock()
+
+    def disconnect(self, room_id: int, websocket: WebSocket) -> None:
+        room_connections = self.rooms.get(room_id)
+        if room_connections is not None:
+            room_connections.pop(websocket, None)
+            if not room_connections:
+                self.rooms.pop(room_id, None)
+
+    async def send_one(self, websocket: WebSocket, lock: asyncio.Lock, payload: dict) -> bool:
+        try:
+            async with lock:
+                await websocket.send_json(payload)
+            return True
+        except Exception:
+            return False
+
+    async def send_personal(self, room_id: int, websocket: WebSocket, payload: dict) -> bool:
+        lock = self.rooms.get(room_id, {}).get(websocket)
+        if lock is None:
+            return False
+        return await self.send_one(websocket, lock, payload)
+
+    async def broadcast(self, room_id: int, payload: dict) -> None:
+        room_connections = list(self.rooms.get(room_id, {}).items())
+        if not room_connections:
+            return
+        results = await asyncio.gather(*(
+            self.send_one(websocket, lock, payload)
+            for websocket, lock in room_connections
+        ), return_exceptions=True)
+        for (websocket, _), result in zip(room_connections, results):
+            if result is not True:
+                self.disconnect(room_id, websocket)
+
+
+coop_ws_manager = CoopWebSocketManager()
 
 
 def _utcnow_naive() -> datetime:
@@ -2206,6 +2387,38 @@ def _room_active_members(db: Session, room_id: int):
     ).order_by(CoopRoomMember.joined_at.asc(), CoopRoomMember.id.asc()).all()
 
 
+def _coop_scope_questions(all_questions: list, scope_name: str) -> list:
+    if not scope_name or scope_name == "full":
+        return all_questions
+    return [q for q in all_questions if str(q.get("section") or "Tư duy khoa học") == scope_name]
+
+
+def _coop_duration_minutes(exam: Optional[Exam], all_questions: list, scope_name: str) -> int:
+    full_duration = max(1, int(exam.duration_minutes or 150)) if exam else 150
+    if not scope_name or scope_name == "full" or not all_questions:
+        return full_duration
+    selected_count = len(_coop_scope_questions(all_questions, scope_name))
+    if selected_count <= 0:
+        return full_duration
+    # Keep the original exam's time-per-question ratio for a single-section room.
+    return max(1, int((full_duration * selected_count + len(all_questions) - 1) / len(all_questions)))
+
+
+def _coop_message_payload(message: CoopRoomMessage) -> dict:
+    return {
+        "id": message.id,
+        "role": message.role,
+        "display_name": message.display_name,
+        "content": message.content,
+        "provider": message.provider,
+        "created_at": format_datetime_vn(message.created_at, include_time=True),
+    }
+
+
+async def _broadcast_coop_refresh(room_id: int) -> None:
+    await coop_ws_manager.broadcast(room_id, {"type": "refresh"})
+
+
 def _room_state_payload(db: Session, room: CoopRoom, current_user: User, after_message_id: int = 0) -> dict:
     exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
     members = _room_active_members(db, room.id)
@@ -2222,9 +2435,11 @@ def _room_state_payload(db: Session, room: CoopRoom, current_user: User, after_m
     if message_query is not None:
         messages = message_query.order_by(CoopRoomMessage.id.asc()).limit(100).all()
     now = _utcnow_naive()
+    all_questions = json.loads(exam.questions_json or "[]") if exam else []
+    room_duration = _coop_duration_minutes(exam, all_questions, getattr(room, "scope_name", "full") or "full")
     remaining = None
     if room.status == "active" and room.started_at and exam:
-        deadline = room.started_at + timedelta(minutes=max(1, int(exam.duration_minutes or 150)))
+        deadline = room.started_at + timedelta(minutes=room_duration)
         remaining = max(0, int((deadline - now).total_seconds()))
     return {
         "room": {
@@ -2232,28 +2447,26 @@ def _room_state_payload(db: Session, room: CoopRoom, current_user: User, after_m
             "code": room.code,
             "exam_id": room.exam_id,
             "exam_title": exam.title if exam else "Đề thi đã bị xóa",
-            "duration_minutes": exam.duration_minutes if exam else 150,
+            "duration_minutes": room_duration,
+            "scope_name": getattr(room, "scope_name", "full") or "full",
             "max_members": room.max_members,
             "status": room.status,
             "host_user_id": room.host_user_id,
             "current_user_id": current_user.id,
             "remaining_seconds": remaining,
+            "ai_busy": bool(room.ai_busy_until and room.ai_busy_until > now),
             "created_at": format_datetime_vn(room.created_at, include_time=True),
         },
         "members": [{"user_id": m.user_id, "display_name": m.display_name, "is_host": m.user_id == room.host_user_id} for m in members],
-        "answers": {str(a.question_number): {"answer": a.answer, "updated_by": a.updated_by} for a in answer_rows},
-        "messages": [{
-            "id": m.id, "role": m.role, "display_name": m.display_name,
-            "content": m.content, "provider": m.provider,
-            "created_at": format_datetime_vn(m.created_at, include_time=True)
-        } for m in messages],
+        "answers": {str(a.question_number): {"answer": a.answer, "updated_by": a.updated_by, "updated_at": a.updated_at.isoformat() if a.updated_at else None} for a in answer_rows},
+        "messages": [_coop_message_payload(m) for m in messages],
         "next_message_id": max([m.id for m in messages], default=after_message_id),
         "poll_seconds": COOP_POLL_RECOMMENDED_SECONDS,
     }
 
 
 def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
-    """Finalize once and create one full-exam submission per room participant."""
+    """Finalize once and create one full- or section-scoped submission per participant."""
     if room.status == "finished":
         return {"ok": True, "already_finished": True}
     exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
@@ -2262,10 +2475,19 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
         room.finished_at = _utcnow_naive()
         db.commit()
         return {"ok": True, "exam_missing": True}
-    questions = json.loads(exam.questions_json or "[]")
+    all_questions = json.loads(exam.questions_json or "[]")
+    scope_name = getattr(room, "scope_name", "full") or "full"
+    questions = _coop_scope_questions(all_questions, scope_name)
+    if not questions:
+        room.status = "finished"
+        room.finished_at = _utcnow_naive()
+        db.commit()
+        return {"ok": True, "empty_scope": True}
     answers = {str(a.question_number): a.answer for a in db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id == room.id).all()}
     members = db.query(CoopRoomMember).filter(CoopRoomMember.room_id == room.id).all()
     elapsed_seconds = max(0, int((_utcnow_naive() - room.started_at).total_seconds())) if room.started_at else 0
+    room_duration = _coop_duration_minutes(exam, all_questions, scope_name)
+    elapsed_seconds = min(elapsed_seconds, room_duration * 60)
     section_names = ["Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học"]
     for member in members:
         user = db.query(User).filter(User.id == member.user_id).first()
@@ -2319,15 +2541,15 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
             stat["max_score"] = stat["total"] * 10
         db.add(Submission(
             user_id=user.id, exam_id=exam.id, mode="countdown",
-            time_spent_seconds=min(elapsed_seconds, max(0, int(exam.duration_minutes or 150) * 60)), total_score=correct_count * 10,
+            time_spent_seconds=min(elapsed_seconds, room_duration * 60), total_score=correct_count * 10,
             correct_count=correct_count, total_questions=max(1, len(questions)),
             section_scores_json=json.dumps(section_stats, ensure_ascii=False),
-            answers_json=json.dumps(normalized_answers, ensure_ascii=False), scope_name="full"
+            answers_json=json.dumps(normalized_answers, ensure_ascii=False), scope_name=scope_name
         ))
     room.status = "finished"
     room.finished_at = _utcnow_naive()
     db.commit()
-    return {"ok": True, "total_questions": len(questions), "members_graded": len(members), "correct_answer_count": len(answers)}
+    return {"ok": True, "total_questions": len(questions), "members_graded": len(members), "correct_answer_count": len(answers), "scope_name": scope_name}
 
 
 @app.get("/api/coop/my-rooms")
@@ -2340,7 +2562,7 @@ async def api_coop_my_rooms(current_user: User = Depends(get_current_user), db: 
         active = _room_active_members(db, room.id)
         exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
         prior_membership = db.query(CoopRoomMember.id).filter(CoopRoomMember.room_id == room.id, CoopRoomMember.user_id == current_user.id).first()
-        result.append({"id": room.id, "code": room.code, "exam_title": exam.title if exam else "Đề đã xóa", "status": room.status, "max_members": room.max_members, "member_count": len(active), "is_member": bool(prior_membership) and room.status != "finished"})
+        result.append({"id": room.id, "code": room.code, "exam_title": exam.title if exam else "Đề đã xóa", "scope_name": getattr(room, "scope_name", "full") or "full", "status": room.status, "max_members": room.max_members, "member_count": len(active), "is_member": bool(prior_membership) and room.status != "finished"})
     db.commit()
     return {"rooms": result}
 
@@ -2352,11 +2574,17 @@ async def api_coop_create_room(req: CoopCreateRoomRequest, current_user: User = 
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
     if exam.total_questions < 1:
         raise HTTPException(status_code=400, detail="Đề thi chưa có câu hỏi hợp lệ.")
+    all_questions = json.loads(exam.questions_json or "[]")
+    if req.scope_name != "full" and req.scope_name not in COOP_SECTION_NAMES:
+        raise HTTPException(status_code=400, detail="Phạm vi luyện Coop không hợp lệ.")
+    scoped_questions = _coop_scope_questions(all_questions, req.scope_name)
+    if not scoped_questions:
+        raise HTTPException(status_code=400, detail="Đề thi không có câu hỏi thuộc phần đã chọn.")
     room = None
     for _ in range(8):
         code = "".join(secrets.choice(COOP_ROOM_CODE_ALPHABET) for _ in range(6))
         if not db.query(CoopRoom.id).filter(CoopRoom.code == code).first():
-            room = CoopRoom(code=code, exam_id=exam.id, host_user_id=current_user.id, max_members=req.max_members, status="waiting")
+            room = CoopRoom(code=code, exam_id=exam.id, host_user_id=current_user.id, max_members=req.max_members, status="waiting", scope_name=req.scope_name)
             db.add(room)
             try:
                 db.flush()
@@ -2401,6 +2629,7 @@ async def api_coop_join_room(req: CoopJoinRoomRequest, current_user: User = Depe
             db.add(CoopRoomMember(room_id=room.id, user_id=current_user.id, display_name=current_user.full_name, joined_at=_utcnow_naive(), last_seen_at=_utcnow_naive()))
         db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{current_user.full_name} đã tham gia phòng."))
     db.commit()
+    await _broadcast_coop_refresh(room.id)
     return {"ok": True, "room_id": room.id, "code": room.code}
 
 
@@ -2426,12 +2655,17 @@ async def api_coop_room_state(room_id: int, after_message_id: int = 0, current_u
     member.last_seen_at = _utcnow_naive()
     _cleanup_stale_room_members(db, room)
     exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
+    all_questions = json.loads(exam.questions_json or "[]") if exam else []
+    room_duration = _coop_duration_minutes(exam, all_questions, getattr(room, "scope_name", "full") or "full")
     if room.status == "active" and room.started_at and exam:
-        deadline = room.started_at + timedelta(minutes=max(1, int(exam.duration_minutes or 150)))
+        deadline = room.started_at + timedelta(minutes=room_duration)
         if _utcnow_naive() >= deadline:
             _grade_coop_room(db, room)
     db.commit()
-    return _room_state_payload(db, room, current_user, max(0, after_message_id))
+    payload = _room_state_payload(db, room, current_user, max(0, after_message_id))
+    if payload.get("room", {}).get("status") == "finished":
+        await _broadcast_coop_refresh(room.id)
+    return payload
 
 
 @app.get("/api/coop/rooms/{room_id}/exam")
@@ -2443,14 +2677,16 @@ async def api_coop_room_exam(room_id: int, current_user: User = Depends(get_curr
     exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Đề thi của phòng không còn tồn tại.")
-    questions = json.loads(exam.questions_json or "[]")
+    all_questions = json.loads(exam.questions_json or "[]")
+    scope_name = getattr(room, "scope_name", "full") or "full"
+    questions = _coop_scope_questions(all_questions, scope_name)
     public_questions = []
     for q in questions:
         item = dict(q)
         item.pop("correct_answer", None)
         item.pop("explanation", None)
         public_questions.append(item)
-    return {"id": exam.id, "title": exam.title, "duration_minutes": exam.duration_minutes, "total_questions": len(public_questions), "questions": public_questions}
+    return {"id": exam.id, "title": exam.title, "duration_minutes": _coop_duration_minutes(exam, all_questions, scope_name), "scope_name": scope_name, "total_questions": len(public_questions), "questions": public_questions}
 
 
 @app.post("/api/coop/rooms/{room_id}/start")
@@ -2467,35 +2703,245 @@ async def api_coop_start_room(room_id: int, current_user: User = Depends(get_cur
     room.started_at = _utcnow_naive()
     db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content="Chủ phòng đã bắt đầu. Mọi thành viên dùng chung phiếu trả lời."))
     db.commit()
+    await _broadcast_coop_refresh(room.id)
     return {"ok": True}
 
 
 @app.post("/api/coop/rooms/{room_id}/answers")
 async def api_coop_update_answer(room_id: int, req: CoopAnswerRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    # Serialize first-answer creation for a room/question unique key.
-    room = db.query(CoopRoom).filter(CoopRoom.id == room_id).with_for_update().first()
+    # Do not lock the room row: independent questions must be writable in parallel.
+    room = db.query(CoopRoom).filter(CoopRoom.id == room_id).first()
     if not room:
         raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
     member = _active_room_member(db, room.id, current_user.id)
     if room.status != "active":
         raise HTTPException(status_code=409, detail="Phòng chưa bắt đầu hoặc đã kết thúc.")
     exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
-    questions = json.loads(exam.questions_json or "[]") if exam else []
-    if not any(int(q.get("number", -1)) == req.question_number for q in questions):
-        raise HTTPException(status_code=400, detail="Câu hỏi không thuộc đề thi.")
-    answer = db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id == room.id, CoopRoomAnswer.question_number == req.question_number).first()
-    if answer:
-        answer.answer = req.answer
-        answer.updated_by = member.display_name
-        answer.updated_at = _utcnow_naive()
+    all_questions = json.loads(exam.questions_json or "[]") if exam else []
+    scope_name = getattr(room, "scope_name", "full") or "full"
+    allowed_questions = _coop_scope_questions(all_questions, scope_name)
+    if not any(int(q.get("number", -1)) == req.question_number for q in allowed_questions):
+        raise HTTPException(status_code=400, detail="Câu hỏi không thuộc phạm vi luyện của phòng.")
+    values = {
+        "room_id": room.id,
+        "question_number": req.question_number,
+        "answer": req.answer,
+        "updated_by": member.display_name,
+        "updated_at": _utcnow_naive(),
+    }
+    if engine.dialect.name == "postgresql":
+        stmt = pg_insert(CoopRoomAnswer).values(**values).on_conflict_do_update(
+            index_elements=[CoopRoomAnswer.room_id, CoopRoomAnswer.question_number],
+            set_={"answer": values["answer"], "updated_by": values["updated_by"], "updated_at": values["updated_at"]},
+        )
+        db.execute(stmt)
+    elif engine.dialect.name == "sqlite":
+        stmt = sqlite_insert(CoopRoomAnswer).values(**values).on_conflict_do_update(
+            index_elements=[CoopRoomAnswer.room_id, CoopRoomAnswer.question_number],
+            set_={"answer": values["answer"], "updated_by": values["updated_by"], "updated_at": values["updated_at"]},
+        )
+        db.execute(stmt)
     else:
-        db.add(CoopRoomAnswer(room_id=room.id, question_number=req.question_number, answer=req.answer, updated_by=member.display_name, updated_at=_utcnow_naive()))
+        answer_row = db.query(CoopRoomAnswer).filter(
+            CoopRoomAnswer.room_id == room.id,
+            CoopRoomAnswer.question_number == req.question_number,
+        ).first()
+        if answer_row:
+            answer_row.answer = req.answer
+            answer_row.updated_by = member.display_name
+            answer_row.updated_at = values["updated_at"]
+        else:
+            db.add(CoopRoomAnswer(**values))
     db.commit()
+    await coop_ws_manager.broadcast(room.id, {
+        "type": "answer_updated",
+        "question_number": req.question_number,
+        "answer": req.answer,
+        "updated_by": member.display_name,
+        "updated_at": values["updated_at"].isoformat(),
+    })
     return {"ok": True}
 
 
+async def _process_coop_ai_message(room_id: int, user_id: int, display_name: str, message: str, user_message_id: int) -> None:
+    """Run a Coop tutor request outside the HTTP request and broadcast its saved reply."""
+    db = SessionLocal()
+    try:
+        room = db.query(CoopRoom).filter(CoopRoom.id == room_id).first()
+        exam = db.query(Exam).filter(Exam.id == room.exam_id).first() if room else None
+        if not room or not exam:
+            raise RuntimeError("Phòng hoặc đề thi không còn tồn tại.")
+        all_questions = json.loads(exam.questions_json or "[]")
+        scope_name = getattr(room, "scope_name", "full") or "full"
+        questions = _coop_scope_questions(all_questions, scope_name)
+        number_match = re.search(r"(?:câu|question)\s*(?:số\s*)?#?\s*(\d{1,3})", message, re.IGNORECASE)
+        context = [
+            f"Phòng Coop {room.code}. Đề: {exam.title}.",
+            f"Phạm vi luyện: {scope_name if scope_name != 'full' else 'Toàn bộ đề'}.",
+            "Đây là buổi học nhóm; trả lời ngắn gọn, rõ các bước và phù hợp để nhiều thành viên cùng đọc.",
+        ]
+        shared_answers = db.query(CoopRoomAnswer).filter(
+            CoopRoomAnswer.room_id == room.id
+        ).order_by(CoopRoomAnswer.question_number.asc()).all()
+        if shared_answers:
+            # Compact representation retains the shared sheet context without a long prose dump.
+            context.append("PHIẾU ĐÁP ÁN CHUNG: " + "; ".join(f"{a.question_number}:{a.answer}" for a in shared_answers[:120]))
+        section = scope_name if scope_name in COOP_SECTION_NAMES else "Tư duy khoa học"
+        if number_match:
+            qnum = int(number_match.group(1))
+            question = next((q for q in questions if int(q.get("number", -1)) == qnum), None)
+            if not question:
+                exists_outside_scope = any(int(q.get("number", -1)) == qnum for q in all_questions)
+                if exists_outside_scope:
+                    context.append(f"Câu {qnum} nằm ngoài phạm vi luyện hiện tại của phòng. Hãy thông báo điều này, không giải câu ngoài phạm vi.")
+                else:
+                    context.append(f"Đề hiện tại không có câu {qnum}. Hãy thông báo không tìm thấy câu, không tự tạo nội dung.")
+            else:
+                section = question.get("section") or section
+                context.extend([
+                    f"Câu {qnum}: {question.get('stem', '')}",
+                    f"A. {question.get('options', {}).get('A', '')}",
+                    f"B. {question.get('options', {}).get('B', '')}",
+                    f"C. {question.get('options', {}).get('C', '')}",
+                    f"D. {question.get('options', {}).get('D', '')}",
+                    f"ĐÁP ÁN CHÍNH THỨC (nguồn V-ACT): {question.get('correct_answer', 'Chưa có')}",
+                    f"LỜI GIẢI NGUỒN: {question.get('explanation', 'Không có lời giải nguồn; tự giải và ghi rõ.')}",
+                ])
+                if question.get("passage"):
+                    context.insert(3, f"Đoạn dẫn: {question.get('passage')}")
+                if question.get("image_data"):
+                    context.append("Câu có hình; ảnh không được gửi tới model chat. Không suy đoán dữ kiện phụ thuộc hình.")
+        recent_messages = db.query(CoopRoomMessage).filter(
+            CoopRoomMessage.room_id == room.id,
+            CoopRoomMessage.id < user_message_id,
+        ).order_by(CoopRoomMessage.id.desc()).limit(6).all()
+        recent_messages.reverse()
+        history = "\n".join(f"{m.display_name}: {m.content[:600]}" for m in recent_messages)
+        prompt = f"""Bạn là gia sư V-ACT trong phòng học nhóm. Tất cả thành viên đều nhìn thấy câu trả lời.
+Giải thích chính xác, đi thẳng vào trọng tâm; dùng LaTeX cho công thức. Ưu tiên đáp án và lời giải nguồn, báo rõ nếu nguồn thiếu hoặc mâu thuẫn. Không tự bịa dữ kiện. Nếu câu phụ thuộc hình mà ảnh không được gửi thì phải nói rõ, không đoán. Câu trả lời nên súc tích, trừ khi người hỏi yêu cầu phân tích sâu.
+NGỮ CẢNH:\n{chr(10).join(context)}
+LỊCH SỬ GẦN ĐÂY:\n{history or 'Chưa có.'}
+TIN NHẮN MỚI TỪ {display_name}:\n{message.strip()}"""
+        async def publish_ai_chunk(chunk: str):
+            await coop_ws_manager.broadcast(room_id, {"type": "ai_delta", "user_message_id": user_message_id, "text": chunk})
+
+        async def reset_ai_draft():
+            await coop_ws_manager.broadcast(room_id, {"type": "ai_reset", "user_message_id": user_message_id})
+
+        ai_result = await AIRouter.ask_tutor(
+            db, section, prompt, fast_mode=True,
+            on_chunk=publish_ai_chunk, on_reset=reset_ai_draft
+        )
+        assistant_message = CoopRoomMessage(
+            room_id=room.id, user_id=None, display_name="Trợ lý AI", role="assistant",
+            content=ai_result.get("reply", "AI không trả nội dung."), provider=ai_result.get("provider")
+        )
+        db.add(assistant_message)
+        db.commit()
+        db.refresh(assistant_message)
+        await coop_ws_manager.broadcast(room_id, {"type": "chat_message", "message": _coop_message_payload(assistant_message)})
+    except Exception as exc:
+        db.rollback()
+        error_message = f"⚠️ Không thể trả lời lúc này: {str(exc)[:500]}"
+        try:
+            assistant_message = CoopRoomMessage(
+                room_id=room_id, user_id=None, display_name="Trợ lý AI", role="assistant", content=error_message
+            )
+            db.add(assistant_message)
+            db.commit()
+            db.refresh(assistant_message)
+            await coop_ws_manager.broadcast(room_id, {"type": "chat_message", "message": _coop_message_payload(assistant_message)})
+        except Exception:
+            db.rollback()
+    finally:
+        try:
+            refreshed = db.query(CoopRoom).filter(CoopRoom.id == room_id).first()
+            if refreshed:
+                refreshed.ai_busy_until = None
+                db.commit()
+        except Exception:
+            db.rollback()
+        db.close()
+        await coop_ws_manager.broadcast(room_id, {"type": "ai_status", "busy": False})
+
+
+@app.websocket("/ws/coop/{room_id}")
+async def websocket_coop_room(websocket: WebSocket, room_id: int):
+    """Authenticated realtime channel; credentials are sent in the first WS frame, not URL params."""
+    await websocket.accept()
+    db = SessionLocal()
+    registered = False
+    try:
+        raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=10)
+        auth_payload = json.loads(raw_auth)
+        if auth_payload.get("type") != "auth":
+            await websocket.close(code=4401, reason="Authentication required")
+            return
+        gate_password = str(auth_payload.get("gate_password") or "")
+        token = str(auth_payload.get("token") or "")
+        if not verify_gate_password_value(gate_password, db):
+            await websocket.close(code=4403, reason="Invalid website access password")
+            return
+        token_data = decode_token(token)
+        if not token_data:
+            await websocket.close(code=4401, reason="Invalid or expired login")
+            return
+        user = db.query(User).filter(User.id == token_data.get("user_id")).first()
+        if not user or not token_data.get("password_fingerprint") or not hmac.compare_digest(
+            str(token_data.get("password_fingerprint")), password_fingerprint(user.password_hash)
+        ):
+            await websocket.close(code=4401, reason="Login expired")
+            return
+        room = db.query(CoopRoom).filter(CoopRoom.id == room_id).first()
+        if not room:
+            await websocket.close(code=4404, reason="Room not found")
+            return
+        member = _active_room_member(db, room.id, user.id)
+        member.last_seen_at = _utcnow_naive()
+        db.commit()
+        await coop_ws_manager.connect(room_id, websocket)
+        registered = True
+        await coop_ws_manager.send_personal(room_id, websocket, {"type": "auth_ok"})
+        await _broadcast_coop_refresh(room_id)
+        while True:
+            raw_message = await websocket.receive_text()
+            try:
+                payload = json.loads(raw_message)
+            except json.JSONDecodeError:
+                continue
+            if payload.get("type") == "heartbeat":
+                db.query(CoopRoomMember).filter(
+                    CoopRoomMember.room_id == room_id,
+                    CoopRoomMember.user_id == user.id,
+                    CoopRoomMember.left_at.is_(None),
+                ).update({"last_seen_at": _utcnow_naive()}, synchronize_session=False)
+                db.commit()
+                await coop_ws_manager.send_personal(room_id, websocket, {"type": "pong"})
+    except WebSocketDisconnect:
+        pass
+    except asyncio.TimeoutError:
+        try:
+            await websocket.close(code=4408, reason="Authentication timeout")
+        except Exception:
+            pass
+    except HTTPException as exc:
+        try:
+            await websocket.close(code=4403 if exc.status_code == 403 else 4401, reason=str(exc.detail)[:120])
+        except Exception:
+            pass
+    except Exception:
+        try:
+            await websocket.close(code=1011, reason="Realtime connection error")
+        except Exception:
+            pass
+    finally:
+        if registered:
+            coop_ws_manager.disconnect(room_id, websocket)
+        db.close()
+
+
 @app.post("/api/coop/rooms/{room_id}/chat")
-async def api_coop_room_chat(room_id: int, req: CoopChatRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def api_coop_room_chat(room_id: int, req: CoopChatRequest, background_tasks: BackgroundTasks, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     room = db.query(CoopRoom).filter(CoopRoom.id == room_id).with_for_update().first()
     if not room:
         raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
@@ -2504,74 +2950,22 @@ async def api_coop_room_chat(room_id: int, req: CoopChatRequest, current_user: U
         raise HTTPException(status_code=409, detail="Chỉ có thể hỏi AI khi phòng đang làm bài.")
     now = _utcnow_naive()
     if room.ai_busy_until and room.ai_busy_until > now:
-        raise HTTPException(status_code=429, detail="Trợ lý AI đang trả lời câu hỏi của thành viên khác. Tin nhắn của bạn chưa được gửi, hãy thử lại sau.")
-    last_ai_message = db.query(CoopRoomMessage).filter(
-        CoopRoomMessage.room_id == room.id,
-        CoopRoomMessage.role == "assistant"
-    ).order_by(CoopRoomMessage.id.desc()).first()
-    if last_ai_message and (now - last_ai_message.created_at).total_seconds() < 3:
-        raise HTTPException(status_code=429, detail="Phòng vừa nhận một câu trả lời AI. Vui lòng chờ vài giây trước khi hỏi tiếp để tránh quá tải.")
-    room.ai_busy_until = now + timedelta(seconds=75)
-    db.add(CoopRoomMessage(room_id=room.id, user_id=current_user.id, display_name=member.display_name, role="user", content=req.message.strip()))
+        raise HTTPException(status_code=429, detail="Trợ lý AI đang trả lời câu hỏi của thành viên khác. Tin nhắn của bạn chưa được gửi, hãy chờ câu trả lời hiện tại.")
+    room.ai_busy_until = now + timedelta(seconds=180)
+    user_message = CoopRoomMessage(
+        room_id=room.id, user_id=current_user.id, display_name=member.display_name,
+        role="user", content=req.message.strip()
+    )
+    db.add(user_message)
     db.commit()
-
-    try:
-        exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
-        questions = json.loads(exam.questions_json or "[]") if exam else []
-        number_match = re.search(r"(?:câu|question)\s*(?:số\s*)?#?\s*(\d{1,3})", req.message, re.IGNORECASE)
-        context = [f"Phòng Coop {room.code}. Đề: {exam.title if exam else 'V-ACT'}.", "Đây là buổi học nhóm; trả lời để tất cả thành viên trong phòng cùng đọc được."]
-        shared_answers = db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id == room.id).order_by(CoopRoomAnswer.question_number.asc()).all()
-        if shared_answers:
-            context.append("PHIẾU TRẢ LỜI CHUNG HIỆN TẠI: " + "; ".join(f"Câu {a.question_number}: {a.answer} (do {a.updated_by} chọn)" for a in shared_answers[:120]))
-        section = "Tư duy khoa học"
-        if number_match:
-            qnum = int(number_match.group(1))
-            question = next((q for q in questions if int(q.get("number", -1)) == qnum), None)
-            if not question:
-                context.append(f"Đề hiện tại không có câu {qnum}. Hãy thông báo không tìm thấy câu, không tự tạo nội dung câu hỏi.")
-            if question:
-                section = question.get("section") or section
-                context.extend([
-                    f"Câu {qnum}: {question.get('stem', '')}",
-                    f"A. {question.get('options', {}).get('A', '')}",
-                    f"B. {question.get('options', {}).get('B', '')}",
-                    f"C. {question.get('options', {}).get('C', '')}",
-                    f"D. {question.get('options', {}).get('D', '')}",
-                    f"ĐÁP ÁN CHÍNH THỨC: {question.get('correct_answer', 'Chưa có')}",
-                    f"LỜI GIẢI NGUỒN: {question.get('explanation', 'Không có lời giải nguồn; tự giải và ghi rõ.')}",
-                ])
-                if question.get("passage"):
-                    context.insert(2, f"Đoạn dẫn: {question.get('passage')}")
-                if question.get("image_data"):
-                    context.append("Câu có hình; ảnh không được gửi tới model chat. Không suy đoán nếu hình chứa dữ kiện bắt buộc.")
-        recent_messages = db.query(CoopRoomMessage).filter(
-            CoopRoomMessage.room_id == room.id,
-            CoopRoomMessage.id < db.query(func.max(CoopRoomMessage.id)).filter(CoopRoomMessage.room_id == room.id).scalar_subquery()
-        ).order_by(CoopRoomMessage.id.desc()).limit(12).all()
-        recent_messages.reverse()
-        history = "\n".join(f"{m.display_name}: {m.content[:1200]}" for m in recent_messages)
-        prompt = f"""Bạn là gia sư V-ACT trong một phòng học nhóm. Tất cả thành viên nhìn thấy câu trả lời này.
-Hãy giải thích ngắn gọn, chính xác, dùng LaTeX cho công thức. Dùng đáp án và lời giải nguồn làm chuẩn, nếu nguồn mâu thuẫn phải báo rõ. Nếu câu phụ thuộc hình mà ảnh không được gửi thì không đoán.
-NGỮ CẢNH:\n{chr(10).join(context)}
-LỊCH SỬ CHAT PHÒNG:\n{history}
-TIN NHẮN MỚI TỪ {member.display_name}:\n{req.message.strip()}"""
-        ai_result = await AIRouter.ask_tutor(db, section, prompt)
-        db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="Trợ lý AI", role="assistant", content=ai_result.get("reply", "AI không trả nội dung."), provider=ai_result.get("provider")))
-        db.commit()
-        return {"ok": True, "provider": ai_result.get("provider")}
-    except Exception as exc:
-        db.rollback()
-        db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="Trợ lý AI", role="assistant", content=f"⚠️ Không thể trả lời lúc này: {str(exc)[:500]}"))
-        db.commit()
-        return {"ok": False, "message": "AI tạm thời không trả lời được; thông báo đã được gửi vào phòng."}
-    finally:
-        try:
-            refreshed = db.query(CoopRoom).filter(CoopRoom.id == room.id).first()
-            if refreshed:
-                refreshed.ai_busy_until = None
-                db.commit()
-        except Exception:
-            db.rollback()
+    db.refresh(user_message)
+    await coop_ws_manager.broadcast(room.id, {"type": "chat_message", "message": _coop_message_payload(user_message)})
+    await coop_ws_manager.broadcast(room.id, {"type": "ai_status", "busy": True})
+    background_tasks.add_task(
+        _process_coop_ai_message,
+        room.id, current_user.id, member.display_name, req.message.strip(), user_message.id
+    )
+    return {"ok": True, "queued": True, "message_id": user_message.id}
 
 
 @app.post("/api/coop/rooms/{room_id}/finish")
@@ -2584,9 +2978,12 @@ async def api_coop_finish_room(room_id: int, current_user: User = Depends(get_cu
         raise HTTPException(status_code=403, detail="Chỉ chủ phòng mới được kết thúc và chấm điểm.")
     if room.status not in {"active", "finished"}:
         raise HTTPException(status_code=409, detail="Phòng chưa bắt đầu nên chưa thể chấm điểm.")
+    if room.status == "active" and room.ai_busy_until and room.ai_busy_until > _utcnow_naive():
+        raise HTTPException(status_code=409, detail="Vui lòng đợi trợ lý AI trả lời xong rồi mới kết thúc phòng.")
     result = _grade_coop_room(db, room)
     db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content="Phòng đã kết thúc. Kết quả của các thành viên đã được ghi vào Lịch sử."))
     db.commit()
+    await _broadcast_coop_refresh(room.id)
     return result
 
 
@@ -2607,6 +3004,7 @@ async def api_coop_leave_room(room_id: int, current_user: User = Depends(get_cur
             if remaining:
                 db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{remaining[0].display_name} trở thành chủ phòng mới."))
     db.commit()
+    await _broadcast_coop_refresh(room.id)
     return {"ok": True}
 
 

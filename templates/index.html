@@ -452,11 +452,31 @@
             <section class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
               <h2 class="font-bold text-slate-900">Tạo phòng mới</h2>
               <div class="space-y-1">
+                <label class="text-xs font-semibold text-slate-600">Lọc thư viện theo nhãn</label>
+                <select x-model="coopCreateSourceFilter" @change="changeCoopCreateSourceFilter()" class="w-full px-3 py-3 rounded-xl border border-slate-300 bg-white text-sm">
+                  <option value="ALL">Tất cả nhãn</option>
+                  <option value="NONE">Chưa gắn nhãn</option>
+                  <template x-for="source in examSources" :key="source.id"><option :value="String(source.id)" x-text="source.name + ' (' + source.exam_count + ')' "></option></template>
+                </select>
+              </div>
+              <div class="space-y-1">
                 <label class="text-xs font-semibold text-slate-600">Đề thi</label>
                 <select x-model="coopCreateExamId" class="w-full px-3 py-3 rounded-xl border border-slate-300 bg-white text-sm">
                   <option value="">-- Chọn đề thi --</option>
-                  <template x-for="ex in exams" :key="ex.id"><option :value="String(ex.id)" x-text="ex.title"></option></template>
+                  <template x-for="ex in filteredCoopExams()" :key="ex.id"><option :value="String(ex.id)" x-text="ex.title"></option></template>
                 </select>
+                <p class="text-[11px] text-slate-400" x-show="filteredCoopExams().length === 0">Không có đề nào thuộc nhãn đang chọn.</p>
+              </div>
+              <div class="space-y-1">
+                <label class="text-xs font-semibold text-slate-600">Phạm vi luyện tập</label>
+                <select x-model="coopScopeName" class="w-full px-3 py-3 rounded-xl border border-slate-300 bg-white text-sm">
+                  <option value="full">Toàn bộ đề thi</option>
+                  <option value="Tiếng Việt">Chỉ Tiếng Việt (phần 1A)</option>
+                  <option value="Tiếng Anh">Chỉ Tiếng Anh (phần 1B)</option>
+                  <option value="Toán học">Chỉ Toán học (phần 2)</option>
+                  <option value="Tư duy khoa học">Chỉ Tư duy khoa học (phần 3)</option>
+                </select>
+                <p class="text-[11px] text-slate-400">Khi chọn một phần, phòng chỉ hiển thị và chấm các câu thuộc phần đó; thời gian được tính theo tỷ lệ số câu của phần trong đề.</p>
               </div>
               <div class="space-y-1">
                 <label class="text-xs font-semibold text-slate-600">Giới hạn thành viên (tính cả chủ phòng)</label>
@@ -486,7 +506,7 @@
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
                   <div class="min-w-0">
                     <div class="font-semibold text-sm text-slate-900" x-text="room.exam_title"></div>
-                    <div class="text-xs text-slate-500 mt-0.5" x-text="'Mã ' + room.code + ' • ' + room.member_count + '/' + room.max_members + ' người' "></div>
+                    <div class="text-xs text-slate-500 mt-0.5" x-text="'Mã ' + room.code + ' • ' + room.member_count + '/' + room.max_members + ' người • ' + (room.scope_name === 'full' ? 'Toàn bộ đề' : 'Luyện riêng: ' + room.scope_name)"></div>
                   </div>
                   <div class="flex items-center gap-2">
                     <span class="text-[11px] font-bold px-2 py-1 rounded-full" :class="room.status === 'active' ? 'bg-emerald-100 text-emerald-700' : (room.status === 'finished' ? 'bg-slate-200 text-slate-600' : 'bg-amber-100 text-amber-800')" x-text="room.status === 'active' ? 'Đang làm' : (room.status === 'finished' ? 'Đã kết thúc' : 'Đang chờ')"></span>
@@ -508,9 +528,14 @@
                   <span class="text-xs font-bold px-2 py-1 rounded-full bg-cyan-100 text-cyan-800">COOP</span>
                   <span class="font-bold text-slate-900" x-text="coopRoom.exam_title"></span>
                 </div>
-                <div class="text-xs text-slate-500 mt-1" x-text="'Mã phòng: ' + coopRoom.code + ' • ' + coopMembers.length + '/' + coopRoom.max_members + ' thành viên'"></div>
+                <div class="flex flex-wrap items-center gap-1.5 mt-1 text-xs text-slate-500">
+                  <span x-text="'Mã phòng: ' + coopRoom.code + ' • ' + coopMembers.length + '/' + coopRoom.max_members + ' thành viên'"></span>
+                  <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold" x-text="coopRoom.scope_name === 'full' ? 'TOÀN BỘ ĐỀ' : 'LUYỆN RIÊNG: ' + coopRoom.scope_name.toUpperCase()"></span>
+                  <span x-show="coopRoom.status === 'active'" x-text="'• ' + coopRoom.duration_minutes + ' phút'"></span>
+                </div>
               </div>
               <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2 py-1 rounded-full text-[10px] font-semibold" :class="coopSocketConnected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'" x-text="coopSocketConnected ? '● Realtime' : '○ Đang kết nối…'"></span>
                 <span x-show="coopRoom.status === 'active'" class="px-3 py-2 rounded-xl bg-slate-900 text-white font-mono font-bold" x-text="formatTime(coopRemainingSeconds || 0)"></span>
                 <button @click="copyCoopCode()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold">Sao chép mã</button>
                 <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'waiting'" @click="startCoopRoom()" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Bắt đầu</button>
@@ -593,6 +618,11 @@
                     <div x-show="msg.provider" class="text-[10px] text-slate-400 mt-1" x-text="msg.provider"></div>
                   </div>
                 </template>
+                <div x-show="coopAiBusy" class="p-3 rounded-xl border border-indigo-100 bg-indigo-50">
+                  <div class="text-[11px] font-bold text-indigo-700 mb-1">Trợ lý AI · đang trả lời</div>
+                  <div x-show="!coopStreamingText" class="text-sm text-indigo-500 animate-pulse">Đang kết nối mô hình và suy nghĩ…</div>
+                  <div x-show="coopStreamingText" class="text-sm text-slate-700 whitespace-pre-wrap break-words" x-text="coopStreamingText"></div>
+                </div>
               </div>
               <form @submit.prevent="sendCoopMessage()" class="border-t border-slate-100 pt-3 space-y-2">
                 <textarea x-model="coopMessageInput" rows="2" maxlength="1500" placeholder="Hỏi AI hoặc thảo luận với cả nhóm… (VD: Giải câu 61)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm resize-y"></textarea>
@@ -1584,6 +1614,8 @@
         coopMessages: [],
         coopRecentRooms: [],
         coopCreateExamId: '',
+        coopCreateSourceFilter: 'ALL',
+        coopScopeName: 'full',
         coopJoinCode: '',
         coopMaxMembers: 4,
         coopCurrentQuestionNumber: 1,
@@ -1591,11 +1623,22 @@
         coopLastMessageId: 0,
         coopMessageInput: '',
         coopAiBusy: false,
+        coopStreamingText: '',
+        coopStreamingUserMessageId: null,
         coopBusy: false,
         coopError: '',
         coopHomeError: '',
         coopPollTimer: null,
         coopPollingBusy: false,
+        coopSocket: null,
+        coopSocketConnected: false,
+        coopRealtimeStatus: '',
+        coopSocketRetry: 0,
+        coopReconnectTimer: null,
+        coopHeartbeatTimer: null,
+        coopCountdownTimer: null,
+        coopDeadlineCheckStarted: false,
+        coopSuppressReconnect: false,
         coopEndMessageId: 0,
         mistakeSectionFilter: 'ALL',
         mistakeStatusFilter: 'unmastered',
@@ -2228,6 +2271,17 @@
           return this.headers();
         },
 
+        filteredCoopExams() {
+          if (this.coopCreateSourceFilter === 'ALL') return this.exams;
+          if (this.coopCreateSourceFilter === 'NONE') return this.exams.filter(ex => !ex.source_id);
+          return this.exams.filter(ex => String(ex.source_id || '') === String(this.coopCreateSourceFilter));
+        },
+
+        changeCoopCreateSourceFilter() {
+          const available = this.filteredCoopExams();
+          if (!available.some(ex => String(ex.id) === String(this.coopCreateExamId))) this.coopCreateExamId = '';
+        },
+
         async loadCoopHome() {
           try {
             const resp = await fetch('/api/coop/my-rooms', { headers: this.headers() });
@@ -2244,7 +2298,7 @@
           if (!this.coopCreateExamId || this.coopBusy) return;
           this.coopBusy = true; this.coopHomeError = '';
           try {
-            const resp = await fetch('/api/coop/rooms', { method: 'POST', headers: this.headers(), body: JSON.stringify({ exam_id: Number(this.coopCreateExamId), max_members: Number(this.coopMaxMembers) }) });
+            const resp = await fetch('/api/coop/rooms', { method: 'POST', headers: this.headers(), body: JSON.stringify({ exam_id: Number(this.coopCreateExamId), max_members: Number(this.coopMaxMembers), scope_name: this.coopScopeName }) });
             const data = await resp.json();
             if (!resp.ok) throw new Error(data.detail || 'Không tạo được phòng.');
             await this.enterCoopRoom(data.room_id);
@@ -2293,13 +2347,144 @@
 
         startCoopPolling() {
           this.stopCoopPolling();
-          this.coopPollTimer = setInterval(() => this.pollCoopRoom(), 3000);
+          this.coopSuppressReconnect = false;
+          // Polling is retained as a low-frequency safety net only while WebSocket is down.
+          this.coopPollTimer = setInterval(() => {
+            if (this.coopRoom && !this.coopSocketConnected) this.pollCoopRoom();
+          }, 5000);
+          this.coopDeadlineCheckStarted = false;
+          this.coopCountdownTimer = setInterval(() => {
+            if (this.coopRoom?.status !== 'active' || typeof this.coopRemainingSeconds !== 'number') return;
+            this.coopRemainingSeconds = Math.max(0, this.coopRemainingSeconds - 1);
+            if (this.coopRemainingSeconds === 0 && !this.coopDeadlineCheckStarted) {
+              this.coopDeadlineCheckStarted = true;
+              this.pollCoopRoom();
+            }
+          }, 1000);
+          this.connectCoopSocket();
         },
 
         stopCoopPolling() {
+          this.coopSuppressReconnect = true;
           if (this.coopPollTimer) clearInterval(this.coopPollTimer);
+          if (this.coopReconnectTimer) clearTimeout(this.coopReconnectTimer);
+          if (this.coopHeartbeatTimer) clearInterval(this.coopHeartbeatTimer);
+          if (this.coopCountdownTimer) clearInterval(this.coopCountdownTimer);
           this.coopPollTimer = null;
+          this.coopReconnectTimer = null;
+          this.coopHeartbeatTimer = null;
+          this.coopCountdownTimer = null;
           this.coopPollingBusy = false;
+          this.coopSocketConnected = false;
+          if (this.coopSocket) {
+            const socket = this.coopSocket;
+            this.coopSocket = null;
+            try { socket.close(1000, 'Leaving Coop room'); } catch (_) {}
+          }
+        },
+
+        connectCoopSocket() {
+          if (!this.coopRoom || this.coopSuppressReconnect || this.coopSocket) return;
+          const roomId = this.coopRoom.id;
+          const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const socket = new WebSocket(`${scheme}//${window.location.host}/ws/coop/${roomId}`);
+          this.coopSocket = socket;
+          this.coopRealtimeStatus = 'Đang kết nối realtime…';
+          socket.onopen = () => {
+            socket.send(JSON.stringify({ type: 'auth', token: this.token, gate_password: this.gatePassword }));
+          };
+          socket.onmessage = (event) => {
+            let payload;
+            try { payload = JSON.parse(event.data); } catch (_) { return; }
+            if (payload.type === 'auth_ok') {
+              if (this.coopSocket !== socket) return;
+              this.coopSocketConnected = true;
+              this.coopSocketRetry = 0;
+              this.coopRealtimeStatus = 'Đã kết nối realtime';
+              if (this.coopHeartbeatTimer) clearInterval(this.coopHeartbeatTimer);
+              this.coopHeartbeatTimer = setInterval(() => {
+                if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'heartbeat' }));
+              }, 25000);
+              this.pollCoopRoom();
+              return;
+            }
+            if (payload.type === 'answer_updated') {
+              const key = String(payload.question_number);
+              const previous = this.coopAnswers[key];
+              const incomingTime = payload.updated_at ? Date.parse(payload.updated_at) : Date.now();
+              const previousTime = previous?.updated_at ? Date.parse(previous.updated_at) : 0;
+              if (!previous || !previousTime || incomingTime >= previousTime) {
+                this.coopAnswers = { ...this.coopAnswers, [key]: { answer: payload.answer, updated_by: payload.updated_by, updated_at: payload.updated_at || new Date().toISOString() } };
+              }
+              return;
+            }
+            if (payload.type === 'chat_message' && payload.message) {
+              this.appendCoopMessage(payload.message);
+              if (payload.message.role === 'assistant') {
+                this.coopStreamingText = '';
+                this.coopStreamingUserMessageId = null;
+                this.coopAiBusy = false;
+              }
+              return;
+            }
+            if (payload.type === 'ai_delta') {
+              if (this.coopStreamingUserMessageId !== payload.user_message_id) {
+                this.coopStreamingUserMessageId = payload.user_message_id;
+                this.coopStreamingText = '';
+              }
+              this.coopStreamingText += payload.text || '';
+              return;
+            }
+            if (payload.type === 'ai_reset') {
+              if (this.coopStreamingUserMessageId === payload.user_message_id) this.coopStreamingText = '';
+              return;
+            }
+            if (payload.type === 'ai_status') {
+              this.coopAiBusy = !!payload.busy;
+              if (!payload.busy) {
+                this.coopStreamingText = '';
+                this.coopStreamingUserMessageId = null;
+              }
+              return;
+            }
+            if (payload.type === 'refresh') {
+              this.pollCoopRoom();
+            }
+          };
+          socket.onerror = () => {
+            this.coopRealtimeStatus = 'Realtime bị gián đoạn, đang thử kết nối lại…';
+          };
+          socket.onclose = (event) => {
+            if (this.coopSocket === socket) this.coopSocket = null;
+            this.coopSocketConnected = false;
+            if (this.coopHeartbeatTimer) clearInterval(this.coopHeartbeatTimer);
+            this.coopHeartbeatTimer = null;
+            if (!this.coopSuppressReconnect && this.coopRoom?.id === roomId && ![4401, 4403, 4404].includes(event.code)) {
+              this.coopRealtimeStatus = 'Mất kết nối realtime, đang kết nối lại…';
+              const delay = Math.min(15000, 1000 * (2 ** Math.min(this.coopSocketRetry, 4)));
+              this.coopSocketRetry += 1;
+              if (this.coopReconnectTimer) clearTimeout(this.coopReconnectTimer);
+              this.coopReconnectTimer = setTimeout(() => {
+                this.coopReconnectTimer = null;
+                this.connectCoopSocket();
+              }, delay);
+            }
+          };
+        },
+
+        appendCoopMessage(message) {
+          if (!message || message.id == null) return;
+          const id = Number(message.id);
+          if (!this.coopMessages.some(existing => Number(existing.id) === id)) {
+            this.coopMessages.push(message);
+            this.coopMessages = this.coopMessages.slice(-80);
+          }
+          this.coopLastMessageId = Math.max(this.coopLastMessageId, id);
+          this.$nextTick(() => {
+            this.renderAllMath();
+            const box = document.getElementById('coop-chat-messages');
+            if (box) box.scrollTop = box.scrollHeight;
+          });
         },
 
         async pollCoopRoom() {
@@ -2313,18 +2498,10 @@
             this.coopMembers = data.members || [];
             this.coopAnswers = data.answers || {};
             this.coopRemainingSeconds = data.room.remaining_seconds;
+            this.coopAiBusy = !!data.room.ai_busy;
             const fresh = data.messages || [];
-            if (fresh.length) {
-              const known = new Set(this.coopMessages.map(m => m.id));
-              fresh.forEach(m => { if (!known.has(m.id)) this.coopMessages.push(m); });
-              this.coopMessages = this.coopMessages.slice(-80);
-              this.coopLastMessageId = Math.max(this.coopLastMessageId, Number(data.next_message_id || 0));
-              this.$nextTick(() => {
-                this.renderAllMath();
-                const box = document.getElementById('coop-chat-messages');
-                if (box) box.scrollTop = box.scrollHeight;
-              });
-            }
+            fresh.forEach(message => this.appendCoopMessage(message));
+            this.coopLastMessageId = Math.max(this.coopLastMessageId, Number(data.next_message_id || 0));
             if (this.coopRoom.status === 'finished') {
               this.stopCoopPolling();
               await Promise.all([this.loadSubmissions(), this.loadMistakes(), this.loadDashboard()]);
@@ -2351,7 +2528,7 @@
         async coopSelectAnswer(questionNumber, answer) {
           if (!this.coopRoom || this.coopRoom.status !== 'active') return;
           const old = this.coopAnswers[questionNumber];
-          this.coopAnswers = { ...this.coopAnswers, [questionNumber]: { answer, updated_by: this.currentUser?.full_name || '' } };
+          this.coopAnswers = { ...this.coopAnswers, [questionNumber]: { answer, updated_by: this.currentUser?.full_name || '', updated_at: null, pending: true } };
           try {
             const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/answers`, { method: 'POST', headers: this.headers(), body: JSON.stringify({ question_number: Number(questionNumber), answer }) });
             const data = await resp.json();
@@ -2397,14 +2574,13 @@
         async sendCoopMessage() {
           const message = this.coopMessageInput.trim();
           if (!message || !this.coopRoom || this.coopAiBusy) return;
-          this.coopAiBusy = true; this.coopMessageInput = ''; this.coopError = '';
+          this.coopAiBusy = true; this.coopStreamingText = ''; this.coopStreamingUserMessageId = null; this.coopMessageInput = ''; this.coopError = '';
           try {
             const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/chat`, { method: 'POST', headers: this.headers(), body: JSON.stringify({ message }) });
             const data = await resp.json();
             if (!resp.ok) throw new Error(data.detail || 'Không gửi được tin nhắn cho AI.');
-            await this.pollCoopRoom();
-          } catch (error) { this.coopError = error.message || 'Không gửi được tin nhắn.'; this.coopMessageInput = message; }
-          finally { this.coopAiBusy = false; }
+            if (!this.coopSocketConnected) await this.pollCoopRoom();
+          } catch (error) { this.coopError = error.message || 'Không gửi được tin nhắn.'; this.coopMessageInput = message; this.coopAiBusy = false; this.coopStreamingText = ''; }
         },
 
         // ===================================================================
