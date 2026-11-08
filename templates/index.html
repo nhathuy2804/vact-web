@@ -139,7 +139,10 @@
     button, select, input, textarea { touch-action: manipulation; }
     .vact-main-nav { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
     .vact-main-nav::-webkit-scrollbar { display: none; }
-    .prose-content { overflow-wrap: anywhere; }
+    .prose-content { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; line-height: 1.7; }
+    .prose-content p { margin-top: 0.25rem; margin-bottom: 0.75rem; line-height: 1.7; }
+    .prose-content p:last-child { margin-bottom: 0; }
+    .prose-content br + br { display: block; content: ""; margin-top: 0.5rem; }
     .prose-content img, .prose-content table { max-width: 100%; }
     .prose-content table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .exam-section-tabs { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -248,59 +251,20 @@
   <!-- ===================================================================== -->
   <div x-show="gateUnlocked && currentUser" x-cloak class="min-h-screen flex flex-col">
 
-    <!-- Thanh điều hướng (Ẩn khi đang trong phòng thi để tập trung tối đa) -->
-    <header x-show="activeTab !== 'exam_room'" class="bg-white border-b border-slate-200 sticky top-0 z-30">
-      <div class="max-w-7xl mx-auto w-full px-3 sm:px-4 min-h-16 py-2 sm:py-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6 min-w-0">
+    <!-- Header trên cùng: Chỉ còn Tên web, Tên tài khoản, Đổi mật khẩu, Đăng xuất -->
+    <header x-show="activeTab !== 'exam_room'" class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
+      <div class="w-full px-4 sm:px-6 min-h-16 py-2.5 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <button @click="sidebarOpen = !sidebarOpen" class="md:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100 transition" aria-label="Menu">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>
+          </button>
           <div class="flex items-center gap-2.5 cursor-pointer shrink-0" @click="switchTab('library')">
-            <img src="/static/favicon-48x48.png" alt="V-ACT" width="36" height="36" class="w-9 h-9 rounded-xl" />
+            <img src="/static/favicon-48x48.png" alt="V-ACT" width="36" height="36" class="w-9 h-9 rounded-xl object-contain" />
             <div>
-              <span class="hidden sm:inline font-bold text-slate-900 text-lg">V-ACT Private Practice</span>
-              <span class="sm:hidden font-bold text-slate-900 text-lg">V-ACT</span>
+              <span class="font-bold text-slate-900 text-base sm:text-lg">V-ACT Private Practice</span>
               <span class="hidden sm:inline-block ml-1.5 text-xs px-2 py-0.5 bg-indigo-50 text-indigo-700 rounded-full font-medium">Chuẩn 2026</span>
             </div>
           </div>
-
-          <nav class="vact-main-nav flex items-center gap-1 sm:gap-2 overflow-x-auto w-full sm:w-auto">
-            <button @click="switchTab('library')"
-              :class="activeTab === 'library' ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
-              class="px-3.5 py-2 rounded-xl text-sm transition whitespace-nowrap shrink-0">
-              📚 Thư viện Đề
-            </button>
-            <button @click="switchTab('practice')"
-              :class="activeTab === 'practice' ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
-              class="px-3.5 py-2 rounded-xl text-sm transition whitespace-nowrap shrink-0">
-              🎯 Luyện theo phần
-            </button>
-            <button @click="switchTab('coop')"
-              :class="activeTab === 'coop' ? 'bg-cyan-50 text-cyan-800 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
-              class="px-3.5 py-2 rounded-xl text-sm transition whitespace-nowrap shrink-0">
-              👥 Coop
-            </button>
-            <button @click="switchTab('dashboard')"
-              :class="activeTab === 'dashboard' ? 'bg-violet-50 text-violet-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
-              class="px-3.5 py-2 rounded-xl text-sm transition whitespace-nowrap">
-              📊 Dashboard
-            </button>
-            <button @click="switchTab('mistakes')"
-              :class="activeTab === 'mistakes' ? 'bg-rose-50 text-rose-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
-              class="px-3.5 py-2 rounded-xl text-sm transition flex items-center gap-1.5 whitespace-nowrap shrink-0">
-              <span>📓 Sổ tay lỗi sai</span>
-              <span x-show="mistakes.filter(m => !m.is_mastered).length > 0"
-                x-text="mistakes.filter(m => !m.is_mastered).length"
-                class="px-1.5 py-0.2 bg-rose-600 text-white text-xs rounded-full"></span>
-            </button>
-            <button @click="switchTab('history')"
-              :class="activeTab === 'history' ? 'bg-sky-50 text-sky-700 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
-              class="px-3.5 py-2 rounded-xl text-sm transition whitespace-nowrap">
-              📈 Lịch sử
-            </button>
-            <button x-show="currentUser && currentUser.role === 'admin'" @click="switchTab('admin')"
-              :class="activeTab === 'admin' ? 'bg-amber-50 text-amber-800 font-semibold' : 'text-slate-600 hover:bg-slate-100'"
-              class="px-3.5 py-2 rounded-xl text-sm transition">
-              ⚙️ Quản trị & Nhập Đề
-            </button>
-          </nav>
         </div>
 
         <div class="flex items-center justify-end gap-2 sm:gap-3 shrink-0">
@@ -309,15 +273,126 @@
             <div class="text-xs text-slate-500" x-text="currentUser?.role === 'admin' ? 'Quản trị viên (Admin)' : 'Thành viên'"></div>
           </div>
           <button @click="accountModalOpen = true; passwordForm = { current_password: '', new_password: '', confirm_password: '' }; passwordMessage = ''; passwordError = ''"
-            class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100 whitespace-nowrap">
+            class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100 transition whitespace-nowrap">
             Đổi mật khẩu
           </button>
-          <button @click="logout()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100">
+          <button @click="logout()" class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-100 transition">
             Đăng xuất
           </button>
         </div>
       </div>
     </header>
+
+    <!-- Layout 2 cột: Cột Sidebar bên trái + Vùng nội dung chính -->
+    <div class="flex-1 flex w-full relative">
+      <!-- SIDEBAR CỘT BÊN TAY TRÁI -->
+      <aside x-show="activeTab !== 'exam_room'"
+        :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
+        class="fixed md:sticky top-16 left-0 z-40 md:z-20 w-64 h-[calc(100dvh-4rem)] bg-white border-r border-slate-200 flex flex-col justify-between p-3.5 transition-transform duration-200 overflow-y-auto shrink-0 shadow-lg md:shadow-none">
+
+        <div class="space-y-1">
+          <div class="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">Danh mục chính</div>
+
+          <button @click="switchTab('library'); sidebarOpen = false;"
+            :class="activeTab === 'library' ? 'bg-indigo-50 text-indigo-700 font-bold border-l-4 border-indigo-600 pl-2.5' : 'text-slate-600 hover:bg-slate-100 font-medium'"
+            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition text-left">
+            <span class="text-base">📚</span>
+            <span>Thư viện Đề</span>
+          </button>
+
+          <button @click="switchTab('practice'); sidebarOpen = false;"
+            :class="activeTab === 'practice' ? 'bg-indigo-50 text-indigo-700 font-bold border-l-4 border-indigo-600 pl-2.5' : 'text-slate-600 hover:bg-slate-100 font-medium'"
+            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition text-left">
+            <span class="text-base">🎯</span>
+            <span>Luyện theo phần</span>
+          </button>
+
+          <button @click="switchTab('coop'); sidebarOpen = false;"
+            :class="activeTab === 'coop' ? 'bg-cyan-50 text-cyan-800 font-bold border-l-4 border-cyan-600 pl-2.5' : 'text-slate-600 hover:bg-slate-100 font-medium'"
+            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition text-left">
+            <span class="text-base">👥</span>
+            <span>Phòng thi Coop</span>
+          </button>
+
+          <button @click="switchTab('dashboard'); sidebarOpen = false;"
+            :class="activeTab === 'dashboard' ? 'bg-violet-50 text-violet-700 font-bold border-l-4 border-violet-600 pl-2.5' : 'text-slate-600 hover:bg-slate-100 font-medium'"
+            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition text-left">
+            <span class="text-base">📊</span>
+            <span>Dashboard</span>
+          </button>
+
+          <button @click="switchTab('mistakes'); sidebarOpen = false;"
+            :class="activeTab === 'mistakes' ? 'bg-rose-50 text-rose-700 font-bold border-l-4 border-rose-600 pl-2.5' : 'text-slate-600 hover:bg-slate-100 font-medium'"
+            class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition text-left">
+            <div class="flex items-center gap-3">
+              <span class="text-base">📓</span>
+              <span>Sổ tay lỗi sai</span>
+            </div>
+            <span x-show="mistakes.filter(m => !m.is_mastered).length > 0"
+              x-text="mistakes.filter(m => !m.is_mastered).length"
+              class="px-2 py-0.5 bg-rose-600 text-white text-xs font-bold rounded-full"></span>
+          </button>
+
+          <button @click="switchTab('study_notes'); sidebarOpen = false;"
+            :class="activeTab === 'study_notes' ? 'bg-indigo-50 text-indigo-700 font-bold border-l-4 border-indigo-600 pl-2.5' : 'text-slate-600 hover:bg-slate-100 font-medium'"
+            class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition text-left">
+            <div class="flex items-center gap-3">
+              <span class="text-base">🧠</span>
+              <span>Sổ tay AI</span>
+            </div>
+            <span x-show="studyNotes.length > 0" x-text="studyNotes.length"
+              class="px-2 py-0.5 bg-indigo-600 text-white text-xs font-bold rounded-full"></span>
+          </button>
+
+          <button @click="switchTab('history'); sidebarOpen = false;"
+            :class="activeTab === 'history' ? 'bg-sky-50 text-sky-700 font-bold border-l-4 border-sky-600 pl-2.5' : 'text-slate-600 hover:bg-slate-100 font-medium'"
+            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition text-left">
+            <span class="text-base">📈</span>
+            <span>Lịch sử làm bài</span>
+          </button>
+
+          <!-- TAB GÓP Ý: Dành cho Học sinh / Thành viên -->
+          <button x-show="currentUser?.role !== 'admin'" @click="switchTab('feedback'); sidebarOpen = false;"
+            :class="activeTab === 'feedback' ? 'bg-amber-50 text-amber-800 font-bold border-l-4 border-amber-600 pl-2.5' : 'text-slate-600 hover:bg-slate-100 font-medium'"
+            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition text-left">
+            <span class="text-base">💬</span>
+            <span>Góp ý & Đánh giá</span>
+          </button>
+
+          <!-- TAB QUẢN LÝ GÓP Ý & QUẢN TRỊ: Dành cho Admin -->
+          <div x-show="currentUser?.role === 'admin'" class="pt-3 mt-2 border-t border-slate-100 space-y-1">
+            <div class="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-amber-700">Khu vực Quản trị</div>
+
+            <button @click="switchTab('admin_feedback'); sidebarOpen = false;"
+              :class="activeTab === 'admin_feedback' ? 'bg-amber-50 text-amber-900 font-bold border-l-4 border-amber-600 pl-2.5' : 'text-slate-600 hover:bg-slate-100 font-medium'"
+              class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition text-left">
+              <div class="flex items-center gap-3">
+                <span class="text-base">📋</span>
+                <span>Tổng hợp Góp ý</span>
+              </div>
+              <span x-show="adminFeedbackSummary.pending_count > 0" x-text="adminFeedbackSummary.pending_count"
+                class="px-2 py-0.5 bg-amber-500 text-white text-xs font-bold rounded-full"></span>
+            </button>
+
+            <button @click="switchTab('admin'); sidebarOpen = false;"
+              :class="activeTab === 'admin' ? 'bg-amber-50 text-amber-900 font-bold border-l-4 border-amber-600 pl-2.5' : 'text-slate-600 hover:bg-slate-100 font-medium'"
+              class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition text-left">
+              <span class="text-base">⚙️</span>
+              <span>Quản trị & Nhập Đề</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="pt-4 border-t border-slate-100 text-center text-xs text-slate-400">
+          V-ACT • Bản chuẩn 2026
+        </div>
+      </aside>
+
+      <!-- Overlay khi mở sidebar trên màn hình di động -->
+      <div x-show="sidebarOpen" @click="sidebarOpen = false" x-cloak class="fixed inset-0 bg-slate-900/40 z-30 md:hidden backdrop-blur-xs"></div>
+
+      <!-- VÙNG NỘI DUNG CHÍNH (MAIN CONTENT) -->
+      <div class="flex-1 min-w-0 flex flex-col">
 
     <!-- =================================================================== -->
     <!-- TAB 1: THƯ VIỆN ĐỀ THI                                              -->
@@ -580,7 +655,8 @@
                 </template>
               </div>
               <template x-if="coopCurrentQuestion()">
-                <article class="border-t border-slate-200 pt-4 space-y-3">
+                <article id="coop-current-question" class="border-t border-slate-200 pt-4 space-y-3"
+                  @mouseup="captureStudyTextSelection()" @touchend="captureStudyTextSelection()">
                   <div class="flex items-center justify-between gap-2">
                     <span class="px-3 py-1 rounded-lg bg-indigo-600 text-white text-sm font-bold" x-text="'Câu ' + coopCurrentQuestion().number"></span>
                     <span class="text-xs text-slate-500" x-text="coopCurrentQuestion().section"></span>
@@ -590,7 +666,7 @@
                   <div x-show="coopCurrentQuestion().image_data" class="flex justify-center"><img :src="coopCurrentQuestion().image_data" class="max-h-72 max-w-full object-contain rounded-xl border p-2"/></div>
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <template x-for="key in ['A','B','C','D']" :key="key">
-                      <button @click="coopSelectAnswer(coopCurrentQuestion().number, key)" class="text-left p-3 rounded-xl border flex items-start gap-2" :class="coopAnswers[coopCurrentQuestion().number]?.answer === key ? 'border-cyan-600 bg-cyan-50 ring-1 ring-cyan-500' : 'border-slate-200 hover:bg-slate-50'">
+                      <button @click="coopSelectAnswerFromOption(coopCurrentQuestion().number, key)" class="text-left p-3 rounded-xl border flex items-start gap-2" :class="coopAnswers[coopCurrentQuestion().number]?.answer === key ? 'border-cyan-600 bg-cyan-50 ring-1 ring-cyan-500' : 'border-slate-200 hover:bg-slate-50'">
                         <span class="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-xs font-bold" x-text="key"></span>
                         <span class="flex-1 text-sm prose-content" x-html="renderRichText(coopCurrentQuestion().options?.[key] || '')"></span>
                       </button>
@@ -634,6 +710,20 @@
         </div>
       </template>
     </main>
+
+      <div x-show="studySelection && activeTab === 'coop'" x-cloak
+        class="fixed z-[55]" :style="`left:${studySelection?.left || 12}px;top:${studySelection?.top || 90}px`">
+        <div class="flex items-center gap-1.5 rounded-xl bg-slate-900 text-white shadow-2xl p-1.5 border border-white/20">
+          <button @mousedown.prevent @click="generateStudyNoteFromSelection()" :disabled="studyNoteGenerating"
+            class="px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-xs font-bold whitespace-nowrap">
+            <span x-text="studyNoteGenerating ? 'Đang tạo ghi chú…' : '🤖 Lưu ghi chú AI'"></span>
+          </button>
+          <button @mousedown.prevent @click="clearStudySelection()" aria-label="Đóng" class="w-8 h-8 rounded-lg hover:bg-white/15 text-white/80">✕</button>
+        </div>
+      </div>
+      <div x-show="studyNoteError && activeTab === 'coop'" x-cloak
+        class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[56] max-w-[92vw] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 px-4 py-2.5 text-xs shadow-lg"
+        x-text="studyNoteError"></div>
 
     <main x-show="activeTab === 'dashboard'" class="max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-8 flex-1 space-y-6">
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -779,9 +869,13 @@
                 <p class="text-xs text-slate-500 mt-1" x-text="attempt.created_at + ' • ' + (attempt.mode === 'countdown' ? 'Thi đếm ngược' : 'Luyện đếm lên') + ' • ' + formatTime(attempt.time_spent_seconds)"></p>
                 <span x-show="attempt.scope_name && attempt.scope_name !== 'full'" class="inline-flex mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700" x-text="'Luyện riêng: ' + attempt.scope_name"></span>
               </div>
-              <div class="text-left md:text-right">
-                <div class="text-2xl font-extrabold text-indigo-700 tabular-nums" x-text="attempt.total_score + ' / ' + attempt.max_score"></div>
-                <div class="text-xs text-slate-500" x-text="attempt.correct_count + '/' + attempt.total_questions + ' câu đúng'"></div>
+              <div class="flex items-center justify-between md:justify-end gap-3">
+                <div class="text-left md:text-right">
+                  <div class="text-2xl font-extrabold text-indigo-700 tabular-nums" x-text="attempt.total_score + ' / ' + attempt.max_score"></div>
+                  <div class="text-xs text-slate-500" x-text="attempt.correct_count + '/' + attempt.total_questions + ' câu đúng'"></div>
+                </div>
+                <button @click="deleteSubmission(attempt)"
+                  class="px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100">🗑 Xóa</button>
               </div>
             </div>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4">
@@ -875,7 +969,8 @@
       <!-- Bố cục 2 cột: Danh sách Câu hỏi (Trái) + Bảng Palette 120 câu (Phải) -->
       <div class="exam-layout max-w-7xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 flex-1">
         <!-- Cột Câu hỏi (8/12) -->
-        <div class="lg:col-span-8 space-y-6" id="exam-questions-container">
+        <div class="lg:col-span-8 space-y-6" id="exam-questions-container"
+          @mouseup="captureStudyTextSelection()" @touchend="captureStudyTextSelection()">
           <template x-for="(q, idx) in filteredExamQuestions()" :key="q.number">
             <div :id="'q-card-' + q.number" class="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm space-y-4">
 
@@ -918,7 +1013,7 @@
               <div class="grid grid-cols-1 gap-2.5 pt-1">
                 <template x-for="optKey in ['A', 'B', 'C', 'D']" :key="optKey">
                   <button type="button"
-                    @click="selectAnswer(q.number, optKey)"
+                    @click="selectAnswerFromOption(q.number, optKey)"
                     :disabled="examSubmitted"
                     :class="getOptionStyle(q, optKey)"
                     class="w-full text-left p-3.5 rounded-xl border transition flex items-start gap-3">
@@ -940,8 +1035,11 @@
                   </div>
                   <span class="text-emerald-700" x-text="'Đáp án đúng: ' + q.correct_answer"></span>
                 </div>
-                <div x-show="q.explanation" class="text-sm text-slate-700 prose-content pt-1 border-t border-slate-200/70">
+                <div x-show="q.explanation || q.explanation_image_data" class="text-sm text-slate-700 prose-content pt-2 border-t border-slate-200/70">
                   <div class="text-xs font-bold uppercase text-slate-500 mb-1">Lời giải chi tiết:</div>
+                  <div x-show="q.explanation_image_data" class="my-3 flex justify-center">
+                    <img :src="q.explanation_image_data" alt="Hình minh họa lời giải" class="max-h-72 rounded-xl border border-slate-200 shadow-sm object-contain bg-white p-2" />
+                  </div>
                   <div x-html="renderRichText(q.explanation)"></div>
                 </div>
               </div>
@@ -982,6 +1080,21 @@
           </div>
         </div>
       </div>
+
+      <!-- Nút lưu ghi chú xuất hiện khi người học bôi chọn chữ trong nội dung câu hỏi -->
+      <div x-show="studySelection && activeTab === 'exam_room'" x-cloak
+        class="fixed z-[55]" :style="`left:${studySelection?.left || 12}px;top:${studySelection?.top || 90}px`">
+        <div class="flex items-center gap-1.5 rounded-xl bg-slate-900 text-white shadow-2xl p-1.5 border border-white/20">
+          <button @mousedown.prevent @click="generateStudyNoteFromSelection()" :disabled="studyNoteGenerating"
+            class="px-3 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 disabled:opacity-60 text-xs font-bold whitespace-nowrap">
+            <span x-text="studyNoteGenerating ? 'Đang tạo ghi chú…' : '🤖 Lưu ghi chú AI'"></span>
+          </button>
+          <button @mousedown.prevent @click="clearStudySelection()" aria-label="Đóng" class="w-8 h-8 rounded-lg hover:bg-white/15 text-white/80">✕</button>
+        </div>
+      </div>
+      <div x-show="studyNoteError && activeTab === 'exam_room'" x-cloak
+        class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[56] max-w-[92vw] rounded-xl bg-rose-50 border border-rose-200 text-rose-700 px-4 py-2.5 text-xs shadow-lg"
+        x-text="studyNoteError"></div>
     </div>
 
     <!-- =================================================================== -->
@@ -1075,8 +1188,12 @@
                 <span class="text-rose-600" x-text="'Lần làm đề bạn chọn: ' + m.user_answer"></span>
                 <span class="text-emerald-700" x-text="'Đáp án đúng: ' + m.correct_answer"></span>
               </div>
-              <div x-show="m.question.explanation" class="prose-content text-slate-700 pt-2 border-t border-slate-200"
-                x-html="renderRichText(m.question.explanation)"></div>
+              <div x-show="m.question.explanation || m.question.explanation_image_data" class="prose-content text-slate-700 pt-2 border-t border-slate-200">
+                <div x-show="m.question.explanation_image_data" class="my-3 flex justify-center">
+                  <img :src="m.question.explanation_image_data" alt="Hình minh họa lời giải" class="max-h-64 rounded-xl border border-slate-200 p-2 bg-white object-contain" />
+                </div>
+                <div x-html="renderRichText(m.question.explanation)"></div>
+              </div>
             </div>
 
             <!-- Ô ghi chú kinh nghiệm cá nhân -->
@@ -1090,6 +1207,82 @@
           </div>
         </template>
       </div>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- TAB: SỔ TAY GHI CHÚ AI                                             -->
+    <!-- =================================================================== -->
+    <main x-show="activeTab === 'study_notes'" class="max-w-5xl w-full mx-auto px-3 sm:px-4 py-4 sm:py-8 flex-1">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
+        <div>
+          <h1 class="text-2xl font-bold text-slate-900">🧠 Sổ tay ghi chú AI</h1>
+          <p class="text-sm text-slate-500 mt-1">Bôi chọn từ, cụm từ, vế câu, cấu trúc hoặc thuật ngữ trong lúc làm bài rồi chọn “Lưu ghi chú AI”. Bạn có thể sửa lại mọi nội dung.</p>
+        </div>
+        <button @click="loadStudyNotes()" class="self-start px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold hover:bg-slate-50">↻ Làm mới</button>
+      </div>
+
+      <div class="bg-indigo-50 border border-indigo-100 rounded-2xl p-3.5 mb-4 text-xs text-indigo-900">
+        <div class="font-bold mb-1">Cách sử dụng</div>
+        <p>Trong phòng làm bài, dùng chuột hoặc nhấn giữ để bôi chọn nội dung. Nút <strong>🤖 Lưu ghi chú AI</strong> sẽ xuất hiện gần đoạn được chọn. AI tạo mục từ, nghĩa tiếng Việt, cấu trúc/cách dùng và ví dụ.</p>
+      </div>
+
+      <div x-show="studyNotesLoading" class="text-center py-10 text-sm text-slate-500">Đang tải sổ tay…</div>
+      <div x-show="!studyNotesLoading && studyNotes.length === 0" class="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+        <div class="text-4xl mb-2">📚</div>
+        <h3 class="font-bold text-slate-800">Sổ tay của bạn đang trống</h3>
+        <p class="text-xs text-slate-500 mt-1">Hãy vào một đề thi, bôi chọn nội dung hữu ích và lưu bằng AI.</p>
+      </div>
+
+      <div class="space-y-2.5" x-show="!studyNotesLoading && studyNotes.length > 0">
+        <template x-for="note in studyNotes" :key="note.id">
+          <article class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="flex items-start gap-3 p-3.5 sm:p-4">
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2 mb-1">
+                  <h3 class="font-bold text-sm text-slate-900 break-words" x-text="note.expression"></h3>
+                  <span x-show="note.section" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600" x-text="note.section"></span>
+                </div>
+                <p class="text-xs text-slate-600 leading-relaxed" x-text="studyNotePreview(note)"></p>
+              </div>
+              <button @click="expandedStudyNoteId = expandedStudyNoteId === note.id ? null : note.id; $nextTick(() => renderAllMath())"
+                class="shrink-0 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-bold hover:bg-indigo-100"
+                x-text="expandedStudyNoteId === note.id ? 'Thu gọn' : 'Xem thêm'"></button>
+            </div>
+
+            <div x-show="expandedStudyNoteId === note.id" class="border-t border-slate-100 p-3.5 sm:p-4 bg-slate-50/70 space-y-3">
+              <div x-show="note.selected_text && note.selected_text !== note.expression" class="rounded-lg bg-white border border-slate-200 p-3">
+                <div class="text-[10px] uppercase tracking-wide font-bold text-slate-400 mb-1">Đoạn đã bôi chọn trong đề</div>
+                <p class="text-xs text-slate-700 whitespace-pre-wrap" x-text="note.selected_text"></p>
+              </div>
+              <div x-show="note.exam_title || note.question_number" class="text-[10px] text-slate-400" x-text="[note.exam_title, note.question_number ? 'Câu ' + note.question_number : ''].filter(Boolean).join(' • ')"></div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Từ / cụm từ / cấu trúc</label>
+                <input x-model="note.expression" maxlength="300" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Nghĩa tiếng Việt</label>
+                <textarea x-model="note.meaning_vi" rows="2" maxlength="3000" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs leading-relaxed"></textarea>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Cấu trúc / cách dùng</label>
+                <textarea x-model="note.usage" rows="3" maxlength="4000" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs leading-relaxed"></textarea>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Ví dụ</label>
+                <textarea x-model="note.example" rows="3" maxlength="3000" class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs leading-relaxed"></textarea>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span class="text-[10px] text-slate-400" x-text="'Cập nhật: ' + (note.updated_at || note.created_at || '')"></span>
+                <div class="flex items-center gap-2">
+                  <button @click="deleteStudyNote(note)" class="px-3 py-2 rounded-lg border border-rose-200 bg-white text-rose-700 text-xs font-semibold hover:bg-rose-50">🗑 Xóa</button>
+                  <button @click="saveStudyNote(note)" :disabled="studyNoteSavingId === note.id" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold" x-text="studyNoteSavingId === note.id ? 'Đang lưu…' : 'Lưu chỉnh sửa'"></button>
+                </div>
+              </div>
+            </div>
+          </article>
+        </template>
+      </div>
+      <p x-show="studyNotePageError" x-text="studyNotePageError" class="mt-3 text-xs text-rose-600"></p>
     </main>
 
     <!-- =================================================================== -->
@@ -1282,8 +1475,8 @@
               </div>
 
               <div>
-                <label class="block text-xs font-semibold text-slate-500 mb-1">Đoạn văn / Bảng dữ liệu dùng chung (Nếu có):</label>
-                <textarea x-model="q.passage" rows="2" class="w-full p-2.5 rounded-xl border border-slate-200 text-xs font-mono"></textarea>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Đoạn văn / Bảng dữ liệu dùng chung (Hỗ trợ cách dòng \n, Markdown, TeX $...$):</label>
+                <textarea x-model="q.passage" rows="4" placeholder="Nhập đoạn văn, bài thơ hoặc bảng dữ liệu dùng chung..." class="w-full p-2.5 rounded-xl border border-slate-200 text-xs font-mono leading-relaxed"></textarea>
               </div>
 
               <div>
@@ -1308,6 +1501,28 @@
               <div>
                 <label class="block text-xs font-semibold text-slate-500 mb-1">Lời giải chi tiết:</label>
                 <textarea x-model="q.explanation" rows="2" class="w-full p-2.5 rounded-xl border border-slate-200 text-xs"></textarea>
+              </div>
+
+              <!-- Hình vẽ trong phần giải thích -->
+              <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-semibold text-slate-600">Hình vẽ minh họa lời giải (Nếu có):</span>
+                  <button x-show="q.explanation_image_data" @click="q.explanation_image_data = null" class="text-xs text-rose-600 hover:underline">Xóa ảnh giải thích</button>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" @click="openManualCropper(q, 'explanation_image_data')" x-show="pdfTotalPages > 0"
+                    class="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-semibold">
+                    ✂️ Cắt hình lời giải từ PDF
+                  </button>
+                  <label class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer shadow-2xs">
+                    📁 Chọn ảnh từ máy tính (WebP/PNG/JPG)
+                    <input type="file" accept="image/*" class="hidden" @change="uploadExplanationImage($event, q)" />
+                  </label>
+                </div>
+                <div x-show="q.explanation_image_data" class="flex items-center gap-4 bg-white p-2.5 rounded-lg border border-slate-200">
+                  <img :src="q.explanation_image_data" class="max-h-36 rounded-lg border bg-white p-1 object-contain" />
+                  <span class="text-xs text-emerald-700 font-medium">✓ Đã đính kèm ảnh hình vẽ trong phần giải thích</span>
+                </div>
               </div>
             </div>
           </template>
@@ -1429,6 +1644,212 @@
         </div>
       </div>
     </main>
+
+    <!-- =================================================================== -->
+    <!-- TAB GÓP Ý & ĐÁNH GIÁ (DÀNH CHO HỌC SINH / THÀNH VIÊN)               -->
+    <!-- =================================================================== -->
+    <main x-show="activeTab === 'feedback'" class="max-w-4xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10 flex-1 space-y-6">
+      <div class="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-6">
+        <div>
+          <h1 class="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2.5">
+            <span>💬</span>
+            <span>Góp ý & Đánh giá Trải nghiệm</span>
+          </h1>
+          <p class="text-sm text-slate-500 mt-1">Ý kiến đóng góp của bạn giúp hệ thống luyện thi V-ACT hoàn thiện chất lượng câu hỏi, lời giải và trải nghiệm tốt nhất.</p>
+        </div>
+
+        <form @submit.prevent="submitFeedback()" class="space-y-6">
+          <!-- 1. Đánh giá thang 5 sao -->
+          <div>
+            <label class="block text-sm font-bold text-slate-700 mb-2">1. Mức độ hài lòng của bạn (Thang điểm 5 sao):</label>
+            <div class="flex items-center gap-2">
+              <template x-for="star in [1, 2, 3, 4, 5]" :key="star">
+                <button type="button" @click="feedbackForm.rating = star" @mouseenter="hoverRating = star" @mouseleave="hoverRating = 0"
+                  class="text-3xl sm:text-4xl transition transform hover:scale-110 focus:outline-none">
+                  <span :class="(hoverRating || feedbackForm.rating) >= star ? 'text-amber-400' : 'text-slate-200'">★</span>
+                </button>
+              </template>
+              <span class="ml-3 text-sm font-semibold text-slate-600" x-text="getRatingLabel(hoverRating || feedbackForm.rating)"></span>
+            </div>
+          </div>
+
+          <!-- 2. Lựa chọn loại góp ý -->
+          <div>
+            <label class="block text-sm font-bold text-slate-700 mb-2">2. Bạn muốn góp ý về phần nào?</label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <template x-for="cat in feedbackCategories" :key="cat.id">
+                <label class="flex items-center gap-3 p-3.5 rounded-xl border cursor-pointer transition"
+                  :class="feedbackForm.category === cat.id ? 'border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-500' : 'border-slate-200 hover:bg-slate-50'">
+                  <input type="radio" :value="cat.id" x-model="feedbackForm.category" class="text-indigo-600 focus:ring-indigo-500" />
+                  <div>
+                    <div class="text-sm font-bold text-slate-800" x-text="cat.name"></div>
+                    <div class="text-xs text-slate-500" x-text="cat.desc"></div>
+                  </div>
+                </label>
+              </template>
+            </div>
+          </div>
+
+          <!-- 3. Nội dung chi tiết -->
+          <div>
+            <label class="block text-sm font-bold text-slate-700 mb-2">3. Nội dung chi tiết:</label>
+            <textarea x-model="feedbackForm.content" required rows="4"
+              placeholder="Mô tả cụ thể câu hỏi bị lỗi (số câu, tên đề), lỗi hiển thị, đề xuất tính năng mới hoặc chia sẻ cảm nhận của bạn..."
+              class="w-full p-3.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"></textarea>
+          </div>
+
+          <div x-show="feedbackSuccess" class="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-medium flex items-center gap-2">
+            <span>✓ Cảm ơn bạn! Góp ý của bạn đã được gửi thành công và đang được ban quản trị tiếp nhận.</span>
+          </div>
+          <div x-show="feedbackError" class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-medium" x-text="feedbackError"></div>
+
+          <div class="flex justify-end">
+            <button type="submit" :disabled="feedbackSubmitting"
+              class="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white font-bold text-sm shadow-sm transition flex items-center gap-2">
+              <span x-show="feedbackSubmitting" class="animate-spin">⏳</span>
+              <span>Gửi Góp Ý</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Lịch sử góp ý của người dùng -->
+      <div class="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-4">
+        <h2 class="text-base font-bold text-slate-900">Lịch sử góp ý của bạn</h2>
+        <template x-if="myFeedbacks.length === 0">
+          <p class="text-xs text-slate-400 italic">Bạn chưa gửi góp ý nào.</p>
+        </template>
+        <div class="space-y-3">
+          <template x-for="fb in myFeedbacks" :key="fb.id">
+            <div class="p-4 rounded-xl border border-slate-100 bg-slate-50 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2">
+                  <span class="text-amber-500 font-bold" x-text="'★'.repeat(fb.rating)"></span>
+                  <span class="px-2 py-0.5 rounded-full font-medium" :class="getCategoryBadgeClass(fb.category)" x-text="getCategoryTitle(fb.category)"></span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="text-slate-400" x-text="formatDate(fb.created_at)"></span>
+                  <span class="px-2 py-0.5 rounded-md font-bold" :class="getStatusBadgeClass(fb.status)" x-text="getStatusTitle(fb.status)"></span>
+                </div>
+              </div>
+              <div class="text-sm text-slate-800" x-text="fb.content"></div>
+              <div x-show="fb.admin_response" class="mt-2 p-2.5 rounded-lg bg-indigo-50/70 border border-indigo-100 text-xs text-indigo-900">
+                <span class="font-bold">Phản hồi từ Admin:</span> <span x-text="fb.admin_response"></span>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- TAB TỔNG HỢP GÓP Ý & ĐÁNH GIÁ (DÀNH CHO ADMIN)                      -->
+    <!-- =================================================================== -->
+    <main x-show="activeTab === 'admin_feedback'" class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10 flex-1 space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 class="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2.5">
+            <span>📋</span>
+            <span>Tổng Hợp Góp Ý & Đánh Giá Người Dùng</span>
+          </h1>
+          <p class="text-sm text-slate-500 mt-1">Báo cáo đánh giá thang 5 sao, các lỗi đề thi, trải nghiệm hệ thống và ý kiến đóng góp từ học sinh.</p>
+        </div>
+        <button @click="loadAdminFeedbacks()" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-2xs transition self-start flex items-center gap-1.5">
+          <span>🔄</span>
+          <span>Làm mới</span>
+        </button>
+      </div>
+
+      <!-- KPI Summary Cards -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+          <div class="text-xs text-slate-500 font-semibold uppercase">Điểm đánh giá TB</div>
+          <div class="text-2xl sm:text-3xl font-extrabold text-amber-500 mt-1 flex items-center gap-1.5">
+            <span x-text="adminFeedbackSummary.average_rating || '5.0'"></span>
+            <span class="text-xl">★</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-1">Thang điểm 5 sao</div>
+        </div>
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+          <div class="text-xs text-slate-500 font-semibold uppercase">Tổng số góp ý</div>
+          <div class="text-2xl sm:text-3xl font-extrabold text-indigo-600 mt-1" x-text="adminFeedbackSummary.total_count || 0"></div>
+          <div class="text-[11px] text-slate-400 mt-1">Lượt phản hồi từ học sinh</div>
+        </div>
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+          <div class="text-xs text-slate-500 font-semibold uppercase">Đang chờ xử lý</div>
+          <div class="text-2xl sm:text-3xl font-extrabold text-rose-600 mt-1" x-text="adminFeedbackSummary.pending_count || 0"></div>
+          <div class="text-[11px] text-slate-400 mt-1">Chưa đánh dấu hoàn thành</div>
+        </div>
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+          <div class="text-xs text-slate-500 font-semibold uppercase">Báo lỗi đề / giải</div>
+          <div class="text-2xl sm:text-3xl font-extrabold text-amber-600 mt-1" x-text="adminFeedbackSummary.category_counts?.exam_error || 0"></div>
+          <div class="text-[11px] text-slate-400 mt-1">Cần đối chiếu file PDF gốc</div>
+        </div>
+      </div>
+
+      <!-- Feedbacks List & Filter -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs p-4 sm:p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2">
+            <label class="text-xs font-semibold text-slate-500">Lọc theo mục:</label>
+            <select x-model="adminFeedbackFilterCat" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs">
+              <option value="ALL">Tất cả danh mục</option>
+              <option value="exam_error">Lỗi đề thi / Lời giải</option>
+              <option value="experience_error">Lỗi trải nghiệm / Giao diện</option>
+              <option value="feature_request">Đóng góp tính năng</option>
+              <option value="general">Tổng quan / Đánh giá chung</option>
+            </select>
+            <select x-model="adminFeedbackFilterStatus" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs">
+              <option value="ALL">Tất cả trạng thái</option>
+              <option value="pending">Đang chờ</option>
+              <option value="reviewed">Đã tiếp nhận</option>
+              <option value="resolved">Đã xử lý</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <template x-for="fb in filteredAdminFeedbacks()" :key="fb.id">
+            <div class="p-4 rounded-xl border border-slate-200 hover:border-slate-300 transition space-y-3 bg-white">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5">
+                  <span class="font-bold text-sm text-slate-900" x-text="fb.full_name || fb.username"></span>
+                  <span class="text-xs text-slate-400" x-text="'(@' + fb.username + ')'"></span>
+                  <span class="text-amber-500 text-sm font-bold" x-text="'★'.repeat(fb.rating)"></span>
+                  <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold" :class="getCategoryBadgeClass(fb.category)" x-text="getCategoryTitle(fb.category)"></span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs text-slate-400" x-text="formatDate(fb.created_at)"></span>
+                  <select :value="fb.status" @change="updateAdminFeedbackStatus(fb.id, $event.target.value)"
+                    class="px-2.5 py-1 rounded-lg border text-xs font-bold" :class="getStatusSelectClass(fb.status)">
+                    <option value="pending">⏳ Đang chờ</option>
+                    <option value="reviewed">👀 Đã tiếp nhận</option>
+                    <option value="resolved">✓ Đã xử lý</option>
+                    <option value="dismissed">✕ Bỏ qua</option>
+                  </select>
+                  <button @click="deleteAdminFeedback(fb.id)" class="text-xs text-rose-600 hover:underline px-2 py-1">Xóa</button>
+                </div>
+              </div>
+              <div class="text-sm text-slate-800 leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-100" x-text="fb.content"></div>
+
+              <!-- Admin Response Input -->
+              <div class="flex items-center gap-2 pt-1">
+                <input type="text" x-model="fb._replyDraft" :placeholder="fb.admin_response ? 'Sửa phản hồi: ' + fb.admin_response : 'Nhập phản hồi gửi học sinh...'"
+                  class="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs focus:ring-1 focus:ring-indigo-500" />
+                <button @click="saveAdminFeedbackResponse(fb)" class="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold whitespace-nowrap">
+                  Lưu phản hồi
+                </button>
+              </div>
+            </div>
+          </template>
+          <template x-if="filteredAdminFeedbacks().length === 0">
+            <p class="text-xs text-slate-400 italic py-6 text-center">Không tìm thấy góp ý nào phù hợp.</p>
+          </template>
+        </div>
+      </div>
+    </main>
+      </div> <!-- end flex-1 min-w-0 flex flex-col -->
+    </div> <!-- end flex-1 flex w-full relative -->
 
     <!-- =================================================================== -->
     <!-- MODAL CẮT ẢNH TRỰC QUAN TỪ TRANG PDF (LƯỚI AN TOÀN CHO ADMIN)       -->
@@ -1603,6 +2024,14 @@
         submissionResult: null,
 
         mistakes: [],
+        studyNotes: [],
+        studyNotesLoading: false,
+        studyNoteGenerating: false,
+        studyNoteSavingId: null,
+        studyNoteError: '',
+        studyNotePageError: '',
+        studySelection: null,
+        expandedStudyNoteId: null,
         submissions: [],
         dashboardData: null,
         dashboardLoading: false,
@@ -1614,6 +2043,36 @@
         coopMessages: [],
         coopRecentRooms: [],
         coopCreateExamId: '',
+
+        sidebarOpen: false,
+        hoverRating: 0,
+        feedbackSubmitting: false,
+        feedbackSuccess: false,
+        feedbackError: '',
+        feedbackForm: {
+          rating: 5,
+          category: 'exam_error',
+          content: ''
+        },
+        feedbackCategories: [
+          { id: 'exam_error', name: '📝 Lỗi đề thi / Lời giải', desc: 'Sai đáp án, thiếu hình vẽ, lỗi công thức' },
+          { id: 'experience_error', name: '💻 Lỗi trải nghiệm / Giao diện', desc: 'Lỗi cuộn trang, nút bấm, hiển thị màn hình' },
+          { id: 'feature_request', name: '💡 Đóng góp tính năng', desc: 'Đề xuất thêm tính năng hỗ trợ học tập mới' },
+          { id: 'general', name: '⭐ Đánh giá chung & Tổng quan', desc: 'Nhận xét chung về hệ thống và độ hài lòng' }
+        ],
+        myFeedbacks: [],
+        adminFeedbacks: [],
+        adminFeedbackSummary: {
+          total_count: 0,
+          average_rating: 5.0,
+          pending_count: 0,
+          rating_counts: {},
+          category_counts: {}
+        },
+        adminFeedbackFilterCat: 'ALL',
+        adminFeedbackFilterStatus: 'ALL',
+        cropTargetField: 'image_data',
+        aiQuestionActiveImages: [],
         coopCreateSourceFilter: 'ALL',
         coopScopeName: 'full',
         coopJoinCode: '',
@@ -1742,6 +2201,7 @@
               this.currentUser = JSON.parse(savedUser);
               await this.loadLibrary();
               await this.loadMistakes();
+              await this.loadStudyNotes();
             } catch (e) {
               this.logout();
             }
@@ -1806,6 +2266,7 @@
             localStorage.setItem('vact_user', JSON.stringify(this.currentUser));
             await this.loadLibrary();
             await this.loadMistakes();
+            await this.loadStudyNotes();
           } catch (e) {
             this.authError = 'Không thể kết nối máy chủ.';
           }
@@ -1831,12 +2292,17 @@
             if (!confirm('Bạn đang ở trong phòng Coop. Rời giao diện này sẽ rời phòng và không còn nhận cập nhật trực tiếp. Tiếp tục?')) return;
             await this.leaveCoopRoom(false);
           }
+          this.sidebarOpen = false;
           this.activeTab = tab;
           if (tab === 'library') await this.loadLibrary();
           if (tab === 'practice' && !this.exams.length) await this.loadLibrary();
           if (tab === 'coop') { if (!this.exams.length) await this.loadLibrary(); await this.loadCoopHome(); }
           if (tab === 'mistakes') await this.loadMistakes();
+          if (tab === 'study_notes') await this.loadStudyNotes();
           if (tab === 'history') await this.loadSubmissions();
+          if (tab === 'feedback') await this.loadMyFeedbacks();
+          if (tab === 'admin_feedback') await this.loadAdminFeedbacks();
+          if (tab !== 'exam_room') this.clearStudySelection();
           if (tab === 'dashboard') await this.loadDashboard();
           this.$nextTick(() => this.renderAllMath());
         },
@@ -1892,6 +2358,19 @@
           if (!resp.ok) return;
           const data = await resp.json();
           this.submissions = data.submissions || [];
+        },
+
+        async deleteSubmission(attempt) {
+          if (!attempt?.id || !confirm(`Xóa lần làm bài “${attempt.exam_title}” ngày ${attempt.created_at}? Kết quả này sẽ không còn xuất hiện trong lịch sử.`)) return;
+          try {
+            const resp = await fetch(`/api/submissions/${attempt.id}`, { method: 'DELETE', headers: this.headers() });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Không thể xóa lần làm bài.');
+            this.submissions = this.submissions.filter(item => item.id !== attempt.id);
+            if (this.dashboardData) await this.loadDashboard();
+          } catch (error) {
+            alert(error.message || 'Không thể xóa lần làm bài.');
+          }
         },
 
         async clearAllSubmissions() {
@@ -2133,6 +2612,17 @@
           const list = this.filteredExamQuestions();
           if (idxInFiltered === 0) return true;
           return list[idxInFiltered - 1].passage !== q.passage;
+        },
+
+        hasActiveTextSelection() {
+          const selection = window.getSelection?.();
+          return !!selection && !selection.isCollapsed && !!String(selection.toString() || '').trim();
+        },
+
+        selectAnswerFromOption(qNum, optKey) {
+          // Selecting text inside an option must not accidentally submit that option as the answer.
+          if (this.hasActiveTextSelection()) return;
+          this.selectAnswer(qNum, optKey);
         },
 
         selectAnswer(qNum, optKey) {
@@ -2525,6 +3015,12 @@
           this.coopCurrentQuestionNumber = this.coopRoomQuestions[next]?.number || this.coopCurrentQuestionNumber;
         },
 
+        async coopSelectAnswerFromOption(questionNumber, answer) {
+          // Preserve text highlighting in answer options; a drag-select is not an answer click.
+          if (this.hasActiveTextSelection()) return;
+          await this.coopSelectAnswer(questionNumber, answer);
+        },
+
         async coopSelectAnswer(questionNumber, answer) {
           if (!this.coopRoom || this.coopRoom.status !== 'active') return;
           const old = this.coopAnswers[questionNumber];
@@ -2581,6 +3077,164 @@
             if (!resp.ok) throw new Error(data.detail || 'Không gửi được tin nhắn cho AI.');
             if (!this.coopSocketConnected) await this.pollCoopRoom();
           } catch (error) { this.coopError = error.message || 'Không gửi được tin nhắn.'; this.coopMessageInput = message; this.coopAiBusy = false; this.coopStreamingText = ''; }
+        },
+
+        // ===================================================================
+        // SỔ TAY GHI CHÚ AI
+        // ===================================================================
+        async loadStudyNotes() {
+          this.studyNotesLoading = true;
+          this.studyNotePageError = '';
+          try {
+            const resp = await fetch('/api/ai-notes', { headers: this.headers() });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Không tải được sổ tay AI.');
+            this.studyNotes = data.notes || [];
+          } catch (error) {
+            this.studyNotePageError = error.message || 'Không thể tải sổ tay AI.';
+          } finally {
+            this.studyNotesLoading = false;
+          }
+        },
+
+        studyNotePreview(note) {
+          const text = String(note.meaning_vi || '').replace(/\s+/g, ' ').trim();
+          return text.length > 150 ? text.slice(0, 150).trimEnd() + '…' : text;
+        },
+
+        captureStudyTextSelection() {
+          if (!['exam_room', 'coop'].includes(this.activeTab) || (this.activeTab === 'exam_room' && this.examSubmitted) || (this.activeTab === 'coop' && this.coopRoom?.status !== 'active') || this.studyNoteGenerating) return;
+          const selection = window.getSelection?.();
+          const selectedText = String(selection?.toString?.() || '').trim();
+          if (!selection || !selectedText || !selection.rangeCount) {
+            if (!this.studyNoteGenerating) this.studySelection = null;
+            return;
+          }
+          if (selectedText.length > 800) {
+            this.studySelection = null;
+            this.studyNoteError = 'Đoạn bôi chọn quá dài. Hãy chọn riêng từ, cụm từ, vế hoặc cấu trúc cần lưu (tối đa 800 ký tự).';
+            return;
+          }
+          const elementOf = node => node?.nodeType === 1 ? node : node?.parentElement;
+          const anchor = elementOf(selection.anchorNode);
+          const focus = elementOf(selection.focusNode);
+          let anchorCard = null;
+          let focusCard = null;
+          let question = null;
+          let questionNumber = null;
+          if (this.activeTab === 'exam_room') {
+            anchorCard = anchor?.closest('#exam-questions-container [id^="q-card-"]');
+            focusCard = focus?.closest('#exam-questions-container [id^="q-card-"]');
+            if (anchorCard && anchorCard === focusCard) {
+              questionNumber = Number(anchorCard.id.replace('q-card-', '')) || null;
+              question = this.currentExam?.questions?.find(q => Number(q.number) === questionNumber);
+            }
+          } else {
+            anchorCard = anchor?.closest('#coop-current-question');
+            focusCard = focus?.closest('#coop-current-question');
+            if (anchorCard && anchorCard === focusCard) {
+              question = this.coopCurrentQuestion();
+              questionNumber = Number(question?.number) || null;
+            }
+          }
+          if (!anchorCard || !focusCard || anchorCard !== focusCard || !anchor?.closest('.prose-content') || !focus?.closest('.prose-content')) {
+            this.studySelection = null;
+            return;
+          }
+          const questionContext = question ? [
+            question.passage ? `Đoạn thông tin: ${question.passage}` : '',
+            question.stem ? `Câu hỏi: ${question.stem}` : '',
+            question.options ? ['A', 'B', 'C', 'D'].map(key => `${key}. ${question.options[key] || ''}`).join('\n') : ''
+          ].filter(Boolean).join('\n\n').slice(0, 3800) : '';
+          const rect = selection.getRangeAt(0).getBoundingClientRect();
+          const buttonWidth = Math.min(220, window.innerWidth - 24);
+          const left = Math.max(12, Math.min(window.innerWidth - buttonWidth - 12, rect.left + rect.width / 2 - buttonWidth / 2));
+          let top = rect.bottom + 10;
+          if (top + 48 > window.innerHeight) top = Math.max(72, rect.top - 54);
+          this.studySelection = {
+            text: selectedText,
+            left: Math.round(left),
+            top: Math.round(top),
+            section: question?.section || '',
+            question_number: questionNumber,
+            question_context: questionContext
+          };
+          this.studyNoteError = '';
+        },
+
+        clearStudySelection() {
+          this.studySelection = null;
+          this.studyNoteError = '';
+          try { window.getSelection?.().removeAllRanges(); } catch (_) {}
+        },
+
+        async generateStudyNoteFromSelection() {
+          if (!this.studySelection?.text || this.studyNoteGenerating) return;
+          const selected = { ...this.studySelection };
+          this.studyNoteGenerating = true;
+          this.studyNoteError = '';
+          try {
+            const resp = await fetch('/api/ai-notes/generate', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({
+                selected_text: selected.text,
+                section: selected.section || '',
+                exam_title: this.activeTab === 'coop' ? (this.coopRoom?.exam_title || '') : (this.currentExam?.title || ''),
+                question_number: selected.question_number || null,
+                question_context: selected.question_context || ''
+              })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'AI chưa thể tạo ghi chú.');
+            if (data.note) this.studyNotes.unshift(data.note);
+            this.expandedStudyNoteId = data.note?.id || null;
+            this.clearStudySelection();
+            this.studyNoteError = '';
+            alert('Đã tạo và lưu ghi chú AI vào Sổ tay AI. Bạn có thể mở rộng để chỉnh sửa.');
+          } catch (error) {
+            this.studyNoteError = error.message || 'Không thể tạo ghi chú AI.';
+          } finally {
+            this.studyNoteGenerating = false;
+          }
+        },
+
+        async saveStudyNote(note) {
+          if (!note?.id) return;
+          this.studyNoteSavingId = note.id;
+          this.studyNotePageError = '';
+          try {
+            const resp = await fetch(`/api/ai-notes/${note.id}`, {
+              method: 'PATCH',
+              headers: this.headers(),
+              body: JSON.stringify({
+                expression: note.expression,
+                meaning_vi: note.meaning_vi,
+                usage: note.usage,
+                example: note.example
+              })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Không thể lưu chỉnh sửa.');
+            this.studyNotes = [data.note, ...this.studyNotes.filter(item => item.id !== note.id)];
+          } catch (error) {
+            this.studyNotePageError = error.message || 'Không thể lưu chỉnh sửa.';
+          } finally {
+            this.studyNoteSavingId = null;
+          }
+        },
+
+        async deleteStudyNote(note) {
+          if (!note?.id || !confirm(`Xóa ghi chú “${note.expression}” khỏi Sổ tay AI?`)) return;
+          try {
+            const resp = await fetch(`/api/ai-notes/${note.id}`, { method: 'DELETE', headers: this.headers() });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Không thể xóa ghi chú.');
+            this.studyNotes = this.studyNotes.filter(item => item.id !== note.id);
+            if (this.expandedStudyNoteId === note.id) this.expandedStudyNoteId = null;
+          } catch (error) {
+            this.studyNotePageError = error.message || 'Không thể xóa ghi chú.';
+          }
         },
 
         // ===================================================================
@@ -2672,18 +3326,29 @@
           this.aiActiveLabel = `Câu ${q.number} (${this.aiActiveSection})`;
           this.aiExamId = this.activeTab === 'exam_room' ? (this.currentExam?.id || null) : null;
           this.aiQuestionNumber = this.aiExamId ? (Number(q.number) || null) : null;
+          
+          this.aiQuestionActiveImages = [];
+          if (q.image_data) this.aiQuestionActiveImages.push(q.image_data);
+          if (q.explanation_image_data) this.aiQuestionActiveImages.push(q.explanation_image_data);
+          if (q.options) {
+            for (const key of ['A', 'B', 'C', 'D']) {
+              if (q[`option_${key}_image_data`]) this.aiQuestionActiveImages.push(q[`option_${key}_image_data`]);
+            }
+          }
+
           this.aiQuestionContext = [
-            q.passage ? `Đoạn thông tin: ${q.passage}` : '',
+            q.passage ? `Đoạn thông tin / bảng dữ liệu: ${q.passage}` : '',
             `Câu ${q.number}: ${q.stem}`,
             `A. ${q.options?.A || ''} | B. ${q.options?.B || ''} | C. ${q.options?.C || ''} | D. ${q.options?.D || ''}`,
             q.correct_answer ? `Đáp án đúng: ${q.correct_answer}` : '',
             q.explanation ? `Lời giải gốc trong đề: ${q.explanation}` : '',
-            q.image_data && !this.examSubmitted ? 'Câu có hình minh họa; chế độ chat không gửi ảnh.' : ''
+            this.aiQuestionActiveImages.length ? `[Câu có kèm ${this.aiQuestionActiveImages.length} hình ảnh đề bài / hình vẽ lời giải]` : ''
           ].filter(Boolean).join('\n');
 
+          const hasImages = this.aiQuestionActiveImages.length > 0;
           this.aiMessages.push({
             role: 'assistant',
-            content: `Mình đã nạp **Câu ${q.number} (${this.aiActiveSection})**. Bạn có thể hỏi trực tiếp cách giải, bản chất công thức hoặc vì sao chọn một phương án.`
+            content: `Mình đã nạp **Câu ${q.number} (${this.aiActiveSection})**${hasImages ? ' cùng hình ảnh minh họa / hình vẽ lời giải' : ''}. Bạn có thể hỏi trực tiếp cách giải, phân tích hình vẽ, công thức hoặc các phương án.`
           });
           this.$nextTick(() => this.renderAllMath());
         },
@@ -2697,7 +3362,6 @@
 
           try {
             // Infer a question number from natural language while an exam is open.
-            // The backend then loads the text/options from PostgreSQL; no image/Vision.
             const numberMatch = text.match(/(?:câu|question)\s*(?:số\s*)?#?\s*(\d{1,3})/i);
             if (numberMatch && this.currentExam && this.activeTab === 'exam_room') {
               const parsedNumber = Number(numberMatch[1]);
@@ -2708,6 +3372,9 @@
               if (matched) {
                 this.aiActiveSection = matched.section || this.aiActiveSection;
                 this.aiActiveLabel = `Câu ${parsedNumber} (${this.aiActiveSection})`;
+                this.aiQuestionActiveImages = [];
+                if (matched.image_data) this.aiQuestionActiveImages.push(matched.image_data);
+                if (matched.explanation_image_data) this.aiQuestionActiveImages.push(matched.explanation_image_data);
               } else {
                 this.aiActiveLabel = `Đang tra câu ${parsedNumber} trong ${this.currentExam.title}`;
               }
@@ -2720,7 +3387,8 @@
                 question_context: this.aiQuestionContext,
                 exam_id: this.aiExamId,
                 question_number: this.aiQuestionNumber,
-                user_message: text
+                user_message: text,
+                images_b64: (this.aiQuestionActiveImages && this.aiQuestionActiveImages.length) ? this.aiQuestionActiveImages : []
               })
             });
             const data = await resp.json();
@@ -2945,6 +3613,7 @@
             score += Math.min(textLength(q.explanation), 3000) * 0.35;
             score += ['A', 'B', 'C', 'D'].includes(String(q.correct_answer || '').toUpperCase()) ? 25 : 0;
             score += q.image_data ? 100 : 0;
+            score += q.explanation_image_data ? 60 : 0;
             return score;
           };
 
@@ -2969,6 +3638,7 @@
           merged.correct_answer = ['A', 'B', 'C', 'D'].includes(String(preferred.correct_answer || '').toUpperCase())
             ? preferred.correct_answer : (secondary.correct_answer || '');
           merged.image_data = incoming.image_data || existing.image_data || null;
+          merged.explanation_image_data = incoming.explanation_image_data || existing.explanation_image_data || null;
           return merged;
         },
 
@@ -3086,8 +3756,9 @@
         },
 
         // Công cụ cắt ảnh trực quan (Lưới an toàn 2 giây)
-        async openManualCropper(q) {
+        async openManualCropper(q, targetField = 'image_data') {
           this.cropTargetQuestion = q;
+          this.cropTargetField = targetField;
           this.cropModalOpen = true;
           this.cropPageNum = this.pdfStartPage || 1;
           await this.$nextTick();
@@ -3153,9 +3824,26 @@
             0, 0, sw, sh
           );
           if (this.cropTargetQuestion) {
-            this.cropTargetQuestion.image_data = out.toDataURL('image/webp', 0.85);
+            const field = this.cropTargetField || 'image_data';
+            this.cropTargetQuestion[field] = out.toDataURL('image/webp', 0.85);
           }
           this.cropModalOpen = false;
+        },
+
+        uploadExplanationImage(e, q) {
+          const file = e.target?.files?.[0];
+          if (!file) return;
+          if (file.size > 2 * 1024 * 1024) {
+            alert('Kích thước ảnh quá lớn (tối đa 2MB).');
+            e.target.value = '';
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            q.explanation_image_data = ev.target.result;
+            e.target.value = '';
+          };
+          reader.readAsDataURL(file);
         },
 
         addBlankQuestion() {
@@ -3170,7 +3858,8 @@
             options: { A: '', B: '', C: '', D: '' },
             correct_answer: '',
             explanation: '',
-            image_data: null
+            image_data: null,
+            explanation_image_data: null
           });
         },
 
@@ -3304,6 +3993,184 @@
         },
 
         // ===================================================================
+        // GÓP Ý & ĐÁNH GIÁ (HỌC VIÊN & QUẢN TRỊ VIÊN)
+        // ===================================================================
+        getRatingLabel(r) {
+          const map = {
+            5: 'Tuyệt vời (5 sao)',
+            4: 'Tốt / Hài lòng (4 sao)',
+            3: 'Bình thường (3 sao)',
+            2: 'Cần cải thiện (2 sao)',
+            1: 'Chưa tốt / Có lỗi (1 sao)'
+          };
+          return map[r] || `${r} sao`;
+        },
+
+        getCategoryTitle(cat) {
+          const map = {
+            'exam_error': 'Lỗi nội dung / đáp án đề thi',
+            'ux_issue': 'Lỗi trải nghiệm / giao diện / tính năng',
+            'general': 'Góp ý chung / Cảm nhận',
+            'feature_request': 'Đề xuất tính năng mới'
+          };
+          return map[cat] || cat || 'Chung';
+        },
+
+        getCategoryBadgeClass(cat) {
+          if (cat === 'exam_error') return 'bg-rose-50 text-rose-700 border-rose-200';
+          if (cat === 'ux_issue') return 'bg-amber-50 text-amber-700 border-amber-200';
+          if (cat === 'feature_request') return 'bg-purple-50 text-purple-700 border-purple-200';
+          return 'bg-blue-50 text-blue-700 border-blue-200';
+        },
+
+        getStatusTitle(st) {
+          const map = {
+            'new': 'Mới tiếp nhận',
+            'reviewing': 'Đang kiểm tra',
+            'resolved': 'Đã xử lý / Tiếp thu',
+            'closed': 'Đã đóng'
+          };
+          return map[st] || st;
+        },
+
+        getStatusBadgeClass(st) {
+          if (st === 'new') return 'bg-rose-100 text-rose-700';
+          if (st === 'reviewing') return 'bg-amber-100 text-amber-800';
+          if (st === 'resolved') return 'bg-emerald-100 text-emerald-700';
+          return 'bg-slate-100 text-slate-600';
+        },
+
+        getStatusSelectClass(st) {
+          if (st === 'new') return 'bg-rose-50 text-rose-800 border-rose-300';
+          if (st === 'reviewing') return 'bg-amber-50 text-amber-900 border-amber-300';
+          if (st === 'resolved') return 'bg-emerald-50 text-emerald-900 border-emerald-300';
+          return 'bg-slate-50 text-slate-700 border-slate-300';
+        },
+
+        filteredAdminFeedbacks() {
+          return this.adminFeedbacks.filter(fb => {
+            if (this.adminFeedbackFilterCat !== 'all' && fb.category !== this.adminFeedbackFilterCat) return false;
+            if (this.adminFeedbackFilterStatus !== 'all' && fb.status !== this.adminFeedbackFilterStatus) return false;
+            return true;
+          });
+        },
+
+        async submitFeedback() {
+          this.feedbackError = '';
+          this.feedbackSuccess = '';
+          const content = this.feedbackForm.content.trim();
+          if (!content) {
+            this.feedbackError = 'Vui lòng nhập nội dung chi tiết góp ý của bạn.';
+            return;
+          }
+          this.feedbackSubmitting = true;
+          try {
+            const resp = await fetch('/api/feedback', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({
+                rating: this.feedbackForm.rating,
+                category: this.feedbackForm.category,
+                content: content
+              })
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || 'Không thể gửi góp ý.');
+            this.feedbackSuccess = 'Cảm ơn bạn! Ý kiến đóng góp quý báu của bạn đã được gửi tới ban quản trị V-ACT.';
+            this.feedbackForm.content = '';
+            this.feedbackForm.rating = 5;
+            await this.loadMyFeedbacks();
+          } catch (e) {
+            this.feedbackError = e.message || 'Lỗi kết nối khi gửi góp ý.';
+          } finally {
+            this.feedbackSubmitting = false;
+          }
+        },
+
+        async loadMyFeedbacks() {
+          try {
+            const resp = await fetch('/api/feedback/my', { headers: this.headers() });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            this.myFeedbacks = data.feedbacks || [];
+          } catch (e) {
+            console.error('Lỗi tải danh sách góp ý của tôi:', e);
+          }
+        },
+
+        async loadAdminFeedbacks() {
+          try {
+            const resp = await fetch('/api/admin/feedbacks', { headers: this.headers() });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            this.adminFeedbacks = data.feedbacks || [];
+            if (data.summary) {
+              this.adminFeedbackSummary = data.summary;
+            }
+          } catch (e) {
+            console.error('Lỗi tải danh sách góp ý quản trị:', e);
+          }
+        },
+
+        async updateAdminFeedbackStatus(id, newStatus) {
+          try {
+            const resp = await fetch(`/api/admin/feedbacks/${id}`, {
+              method: 'PATCH',
+              headers: this.headers(),
+              body: JSON.stringify({ status: newStatus })
+            });
+            if (resp.ok) {
+              await this.loadAdminFeedbacks();
+            } else {
+              const err = await resp.json().catch(() => ({}));
+              alert(err.detail || 'Không thể cập nhật trạng thái góp ý.');
+            }
+          } catch (e) {
+            alert('Lỗi kết nối khi cập nhật trạng thái.');
+          }
+        },
+
+        async saveAdminFeedbackResponse(fb) {
+          try {
+            const resp = await fetch(`/api/admin/feedbacks/${fb.id}`, {
+              method: 'PATCH',
+              headers: this.headers(),
+              body: JSON.stringify({
+                status: fb.status,
+                admin_response: fb.admin_response
+              })
+            });
+            if (resp.ok) {
+              alert('Đã lưu phản hồi cho học viên thành công!');
+              await this.loadAdminFeedbacks();
+            } else {
+              const err = await resp.json().catch(() => ({}));
+              alert(err.detail || 'Không thể lưu phản hồi.');
+            }
+          } catch (e) {
+            alert('Lỗi kết nối khi lưu phản hồi.');
+          }
+        },
+
+        async deleteAdminFeedback(id) {
+          if (!confirm('Bạn có chắc chắn muốn xóa vĩnh viễn góp ý này?')) return;
+          try {
+            const resp = await fetch(`/api/admin/feedbacks/${id}`, {
+              method: 'DELETE',
+              headers: this.headers()
+            });
+            if (resp.ok) {
+              await this.loadAdminFeedbacks();
+            } else {
+              const err = await resp.json().catch(() => ({}));
+              alert(err.detail || 'Không thể xóa góp ý.');
+            }
+          } catch (e) {
+            alert('Lỗi kết nối khi xóa góp ý.');
+          }
+        },
+
+        // ===================================================================
         // TIỆN ÍCH HIỂN THỊ TOÁN (KATEX), BẢNG MARKDOWN & ĐỒNG HỒ
         // ===================================================================
         formatTime(sec) {
@@ -3361,11 +4228,16 @@
             });
 
             if (window.marked && window.DOMPurify) {
-              let html = window.marked.parse(protectedText);
+              if (window.marked.setOptions) {
+                window.marked.setOptions({ breaks: true, gfm: true });
+              }
+              let html = window.marked.parse(protectedText, { breaks: true, gfm: true });
               html = window.DOMPurify.sanitize(html, {
                 USE_PROFILES: { html: true },
-                FORBID_TAGS: ['img', 'iframe', 'style', 'video', 'audio'],
-                FORBID_ATTR: ['style']
+                ADD_TAGS: ['img'],
+                ADD_ATTR: ['src', 'alt', 'title', 'class', 'width', 'height', 'loading'],
+                FORBID_TAGS: ['iframe', 'style', 'video', 'audio', 'script'],
+                FORBID_ATTR: ['style', 'onerror', 'onload', 'onclick']
               });
               // The spans are generated by this function, not supplied HTML.
               return restoreMath(html);
