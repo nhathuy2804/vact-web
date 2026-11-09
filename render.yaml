@@ -66,3 +66,5 @@ services:
         value: "60"
       - key: VISION_HTTP_TIMEOUT_SECONDS
         value: "65"
+      - key: REDIS_URL
+        sync: false
