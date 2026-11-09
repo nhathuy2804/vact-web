@@ -456,13 +456,15 @@
               </div>
 
               <div class="grid grid-cols-2 gap-2">
-                <button @click="startExam(ex.id, 'countdown')"
-                  class="py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold text-center transition">
-                  ⏳ Thi Đếm Ngược
+                <button @click="startExam(ex.id, 'countdown')" :disabled="enteringExamId === ex.id"
+                  class="py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold text-center transition flex items-center justify-center gap-1.5 disabled:opacity-50">
+                  <span x-show="enteringExamId === ex.id" class="inline-block animate-spin">⏳</span>
+                  <span>⏳ Thi Đếm Ngược</span>
                 </button>
-                <button @click="startExam(ex.id, 'countup')"
-                  class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold text-center transition">
-                  ♾️ Luyện Đếm Lên
+                <button @click="startExam(ex.id, 'countup')" :disabled="enteringExamId === ex.id"
+                  class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold text-center transition flex items-center justify-center gap-1.5 disabled:opacity-50">
+                  <span x-show="enteringExamId === ex.id" class="inline-block animate-spin">⏳</span>
+                  <span>♾️ Luyện Đếm Lên</span>
                 </button>
               </div>
 
@@ -559,14 +561,57 @@
                   <template x-for="n in [2,3,4,5,6,7,8,9,10]" :key="n"><option :value="n" x-text="n + ' thành viên'"></option></template>
                 </select>
               </div>
-              <button @click="createCoopRoom()" :disabled="!coopCreateExamId || coopBusy" class="w-full py-3 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white text-sm font-bold disabled:opacity-50">＋ Tạo phòng Coop</button>
+
+              <!-- Tùy chỉnh chế độ đồng hồ & thời gian Coop -->
+              <div class="space-y-1">
+                <label class="text-xs font-semibold text-slate-600">Chế độ đồng hồ tính giờ</label>
+                <div class="grid grid-cols-2 gap-2">
+                  <button type="button" @click="coopTimerMode = 'countdown'"
+                    :class="coopTimerMode === 'countdown' ? 'bg-indigo-50 border-indigo-600 text-indigo-700 font-bold ring-1 ring-indigo-500' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'"
+                    class="py-2.5 px-3 rounded-xl border text-xs text-center transition flex items-center justify-center gap-1.5">
+                    <span>⏳ Đếm ngược</span>
+                  </button>
+                  <button type="button" @click="coopTimerMode = 'countup'"
+                    :class="coopTimerMode === 'countup' ? 'bg-indigo-50 border-indigo-600 text-indigo-700 font-bold ring-1 ring-indigo-500' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'"
+                    class="py-2.5 px-3 rounded-xl border text-xs text-center transition flex items-center justify-center gap-1.5">
+                    <span>⏱ Đếm lên (Bấm giờ)</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="space-y-1" x-show="coopTimerMode === 'countdown'">
+                <label class="text-xs font-semibold text-slate-600">Thời gian làm bài (Phút)</label>
+                <select x-model.number="coopCustomDuration" class="w-full px-3 py-3 rounded-xl border border-slate-300 bg-white text-sm">
+                  <option :value="0">Mặc định theo đề / phân môn đã chọn</option>
+                  <option :value="15">15 phút</option>
+                  <option :value="30">30 phút</option>
+                  <option :value="45">45 phút</option>
+                  <option :value="60">60 phút (1 giờ)</option>
+                  <option :value="90">90 phút (1.5 giờ)</option>
+                  <option :value="120">120 phút (2 giờ)</option>
+                  <option :value="150">150 phút (chuẩn ĐGNL ĐHQG)</option>
+                  <option :value="180">180 phút (3 giờ)</option>
+                </select>
+              </div>
+
+              <p class="text-[11px] text-slate-400" x-show="coopTimerMode === 'countup'">
+                ⏱ Ở chế độ <strong>Đếm lên</strong>, đồng hồ sẽ bấm giờ từ 00:00 cho đến khi chủ phòng kết thúc & nộp bài.
+              </p>
+
+              <button @click="createCoopRoom()" :disabled="!coopCreateExamId || coopBusy" class="w-full py-3 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-2">
+                <span x-show="coopBusy" class="animate-spin">⏳</span>
+                <span>＋ Tạo phòng Coop</span>
+              </button>
               <p x-show="coopHomeError" x-text="coopHomeError" class="text-xs text-rose-600"></p>
             </section>
             <section class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
               <h2 class="font-bold text-slate-900">Tham gia bằng mã phòng</h2>
               <label class="text-xs font-semibold text-slate-600">Mã gồm 6 ký tự</label>
               <input x-model="coopJoinCode" maxlength="12" placeholder="VD: A7K2PQ" class="w-full px-3 py-3 rounded-xl border border-slate-300 uppercase tracking-[.2em] font-bold text-center text-lg" />
-              <button @click="joinCoopRoom()" :disabled="coopJoinCode.trim().length < 6 || coopBusy" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-50">Tham gia phòng</button>
+              <button @click="joinCoopRoom()" :disabled="coopJoinCode.trim().length < 6 || coopBusy" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-2">
+                <span x-show="coopBusy" class="animate-spin">⏳</span>
+                <span>Tham gia phòng</span>
+              </button>
               <p class="text-xs text-slate-500">Phòng có tối đa 10 người. Khi phòng đã bắt đầu, thành viên mới vẫn có thể vào và xem tiến độ chung nếu còn chỗ.</p>
             </section>
           </div>
@@ -578,14 +623,34 @@
             <div x-show="coopRecentRooms.length === 0" class="text-sm text-slate-500 py-5 text-center">Bạn chưa tham gia phòng Coop nào.</div>
             <div class="space-y-2">
               <template x-for="room in coopRecentRooms" :key="room.id">
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <div class="min-w-0">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 hover:bg-slate-50/80 transition">
+                  <div class="min-w-0 flex-1">
                     <div class="font-semibold text-sm text-slate-900" x-text="room.exam_title"></div>
                     <div class="text-xs text-slate-500 mt-0.5" x-text="'Mã ' + room.code + ' • ' + room.member_count + '/' + room.max_members + ' người • ' + (room.scope_name === 'full' ? 'Toàn bộ đề' : 'Luyện riêng: ' + room.scope_name)"></div>
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 mt-1.5">
+                      <span x-show="room.started_at || room.created_at" class="flex items-center gap-1">
+                        <span>🕒 Mở:</span>
+                        <strong class="font-medium text-slate-700" x-text="room.started_at || room.created_at"></strong>
+                      </span>
+                      <span x-show="room.finished_at" class="flex items-center gap-1 text-slate-600">
+                        <span>🏁 Kết thúc:</span>
+                        <strong class="font-medium text-slate-800" x-text="room.finished_at"></strong>
+                      </span>
+                    </div>
                   </div>
-                  <div class="flex items-center gap-2">
-                    <span class="text-[11px] font-bold px-2 py-1 rounded-full" :class="room.status === 'active' ? 'bg-emerald-100 text-emerald-700' : (room.status === 'finished' ? 'bg-slate-200 text-slate-600' : 'bg-amber-100 text-amber-800')" x-text="room.status === 'active' ? 'Đang làm' : (room.status === 'finished' ? 'Đã kết thúc' : 'Đang chờ')"></span>
-                    <button x-show="room.status !== 'finished' && room.is_member" @click="enterCoopRoom(room.id)" class="px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold">Mở phòng</button>
+                  <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <span class="text-[11px] font-bold px-2.5 py-1 rounded-full" :class="room.status === 'active' ? 'bg-emerald-100 text-emerald-700' : (room.status === 'finished' ? 'bg-slate-200 text-slate-600' : 'bg-amber-100 text-amber-800')" x-text="room.status === 'active' ? 'Đang làm' : (room.status === 'finished' ? 'Đã kết thúc' : 'Đang chờ')"></span>
+                    <button x-show="room.status !== 'finished' && room.is_member" @click="enterCoopRoom(room.id)" :disabled="coopBusy && enteringCoopRoomId === room.id" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-50 transition shadow-2xs">
+                      <span x-show="coopBusy && enteringCoopRoomId === room.id" class="animate-spin">⏳</span>
+                      <span>Vào phòng</span>
+                    </button>
+                    <button x-show="room.status === 'finished' && room.is_member" @click="reviewFinishedCoopRoom(room.id)" :disabled="coopBusy && enteringCoopRoomId === room.id" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition shadow-2xs">
+                      <span x-show="coopBusy && enteringCoopRoomId === room.id" class="animate-spin">⏳</span>
+                      <span>📖 Xem lại</span>
+                    </button>
+                    <button x-show="room.is_host || currentUser?.role === 'admin'" @click="deleteCoopRoom(room.id)" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold border border-rose-200 flex items-center gap-1 transition" title="Xóa phòng thi này">
+                      <span>🗑 Xóa</span>
+                    </button>
                   </div>
                 </div>
               </template>
@@ -606,16 +671,19 @@
                 <div class="flex flex-wrap items-center gap-1.5 mt-1 text-xs text-slate-500">
                   <span x-text="'Mã phòng: ' + coopRoom.code + ' • ' + coopMembers.length + '/' + coopRoom.max_members + ' thành viên'"></span>
                   <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold" x-text="coopRoom.scope_name === 'full' ? 'TOÀN BỘ ĐỀ' : 'LUYỆN RIÊNG: ' + coopRoom.scope_name.toUpperCase()"></span>
-                  <span x-show="coopRoom.status === 'active'" x-text="'• ' + coopRoom.duration_minutes + ' phút'"></span>
+                  <span x-show="coopRoom.status === 'active'" x-text="coopRoom.timer_mode === 'countup' ? '• Đếm lên' : ('• ' + coopRoom.duration_minutes + ' phút')"></span>
                 </div>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <span class="px-2 py-1 rounded-full text-[10px] font-semibold" :class="coopSocketConnected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'" x-text="coopSocketConnected ? '● Realtime' : '○ Đang kết nối…'"></span>
-                <span x-show="coopRoom.status === 'active'" class="px-3 py-2 rounded-xl bg-slate-900 text-white font-mono font-bold" x-text="formatTime(coopRemainingSeconds || 0)"></span>
-                <button @click="copyCoopCode()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold">Sao chép mã</button>
-                <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'waiting'" @click="startCoopRoom()" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Bắt đầu</button>
-                <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'active'" @click="finishCoopRoom()" class="px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">Kết thúc & chấm điểm</button>
-                <button @click="leaveCoopRoom()" class="px-3 py-2 rounded-xl border border-rose-200 text-rose-700 text-xs font-bold">Rời phòng</button>
+                <span x-show="coopRoom.status === 'active'" class="px-3 py-2 rounded-xl bg-slate-900 text-white font-mono font-bold flex items-center gap-1.5" x-text="(coopRoom.timer_mode === 'countup' ? '⏱ ' : '⏳ ') + formatTime(coopRoom.timer_mode === 'countup' ? (coopElapsedSeconds || 0) : (coopRemainingSeconds || 0))"></span>
+                <button @click="copyCoopCode()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold hover:bg-slate-50 transition">Sao chép mã</button>
+                <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'waiting'" @click="startCoopRoom()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition">Bắt đầu</button>
+                <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'active'" @click="finishCoopRoom()" class="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition">Kết thúc & chấm điểm</button>
+                <button x-show="coopRoom.host_user_id === currentUser?.id || currentUser?.role === 'admin'" @click="deleteCoopRoom(coopRoom.id)" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 text-xs font-bold flex items-center gap-1 transition" title="Xóa toàn bộ dữ liệu phòng thi">
+                  <span>🗑 Xóa phòng</span>
+                </button>
+                <button @click="leaveCoopRoom()" class="px-3 py-2 rounded-xl border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-bold transition">Rời phòng</button>
               </div>
             </div>
             <div class="flex flex-wrap gap-1.5">
@@ -631,15 +699,27 @@
             <p class="text-sm text-amber-800">Mời bạn bè tham gia bằng mã phòng. Khi bắt đầu, mọi người sẽ cùng nhìn thấy một phiếu trả lời.</p>
           </div>
 
-          <div x-show="coopRoom.status === 'finished'" class="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 text-center space-y-2">
-            <div class="text-3xl">🏁</div><h2 class="font-bold text-emerald-900">Phòng đã kết thúc</h2>
+          <div x-show="coopRoom.status === 'finished'" class="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 text-center space-y-3">
+            <div class="text-3xl">🏁</div>
+            <h2 class="font-bold text-emerald-900">Phòng đã kết thúc</h2>
             <p class="text-sm text-emerald-800">Kết quả của các thành viên đã được ghi vào Lịch sử cá nhân.</p>
+            <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <button @click="coopReviewMode = !coopReviewMode" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition flex items-center gap-1.5">
+                <span x-text="coopReviewMode ? '📖 Thu gọn bài làm' : '📖 Xem lại bài làm & đáp án chi tiết'"></span>
+              </button>
+              <button x-show="coopRoom.host_user_id === currentUser?.id || currentUser?.role === 'admin'" @click="deleteCoopRoom(coopRoom.id)" class="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 text-xs font-bold transition flex items-center gap-1.5">
+                <span>🗑 Xóa phòng này</span>
+              </button>
+            </div>
           </div>
 
-          <div x-show="coopRoom.status === 'active'" class="grid grid-cols-1 xl:grid-cols-12 gap-3">
+          <div x-show="coopRoom.status === 'active' || (coopRoom.status === 'finished' && coopReviewMode)" class="grid grid-cols-1 xl:grid-cols-12 gap-3">
             <section class="xl:col-span-8 bg-white border border-slate-200 rounded-2xl p-3 sm:p-5 space-y-4 min-w-0">
               <div class="flex items-center justify-between gap-2">
-                <div class="font-bold text-slate-900 text-sm">Phiếu trả lời dùng chung</div>
+                <div class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                  <span x-text="coopRoom.status === 'finished' ? 'Xem lại bài làm phòng Coop' : 'Phiếu trả lời dùng chung'"></span>
+                  <span x-show="coopRoom.status === 'finished'" class="text-xs font-semibold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">Chế độ xem lại</span>
+                </div>
                 <div class="text-xs text-slate-500" x-text="Object.keys(coopAnswers).length + '/' + coopRoomQuestions.length + ' câu đã chọn'"></div>
               </div>
               <div class="space-y-2 max-h-48 overflow-y-auto">
@@ -648,7 +728,10 @@
                     <div class="text-[10px] font-extrabold tracking-wide text-slate-500 uppercase mb-1" x-text="group.name"></div>
                     <div class="grid grid-cols-8 sm:grid-cols-10 md:grid-cols-12 gap-1">
                       <template x-for="q in group.questions" :key="q.number">
-                        <button @click="coopCurrentQuestionNumber = q.number" class="h-8 rounded-md text-[11px] font-bold border" :class="coopCurrentQuestionNumber === q.number ? 'bg-indigo-600 text-white border-indigo-600' : (coopAnswers[q.number] ? 'bg-cyan-100 border-cyan-300 text-cyan-900' : 'bg-slate-50 border-slate-200 text-slate-600')" x-text="q.number"></button>
+                        <button @click="coopCurrentQuestionNumber = q.number" class="h-8 rounded-md text-[11px] font-bold border relative flex items-center justify-center transition" :class="getCoopPaletteButtonStyle(q)">
+                          <span x-text="q.number"></span>
+                          <span x-show="coopFlaggedQuestions.includes(q.number)" class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white"></span>
+                        </button>
                       </template>
                     </div>
                   </div>
@@ -658,8 +741,18 @@
                 <article id="coop-current-question" class="border-t border-slate-200 pt-4 space-y-3"
                   @mouseup="captureStudyTextSelection()" @touchend="captureStudyTextSelection()">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="px-3 py-1 rounded-lg bg-indigo-600 text-white text-sm font-bold" x-text="'Câu ' + coopCurrentQuestion().number"></span>
-                    <span class="text-xs text-slate-500" x-text="coopCurrentQuestion().section"></span>
+                    <div class="flex items-center gap-2">
+                      <span class="px-3 py-1 rounded-lg bg-indigo-600 text-white text-sm font-bold" x-text="'Câu ' + coopCurrentQuestion().number"></span>
+                      <span class="text-xs text-slate-500" x-text="coopCurrentQuestion().section"></span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <button type="button" @click="toggleCoopFlag(coopCurrentQuestion().number)"
+                        :class="coopFlaggedQuestions.includes(coopCurrentQuestion().number) ? 'bg-amber-100 text-amber-800 border-amber-300 font-bold' : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'"
+                        class="px-2.5 py-1 rounded-lg border text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs">
+                        <span>🚩</span>
+                        <span x-text="coopFlaggedQuestions.includes(coopCurrentQuestion().number) ? 'Đã gắn cờ xem lại' : 'Gắn cờ xem lại'"></span>
+                      </button>
+                    </div>
                   </div>
                   <div x-show="coopCurrentQuestion().passage" class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-sm prose-content" x-html="renderRichText(coopCurrentQuestion().passage)"></div>
                   <div class="text-sm leading-relaxed font-medium prose-content" x-html="renderRichText(coopCurrentQuestion().stem)"></div>
@@ -669,16 +762,36 @@
                       <button @click="coopSelectAnswerFromOption(coopCurrentQuestion().number, key)"
                         :disabled="!coopRoom || coopRoom.status !== 'active'"
                         class="text-left p-3 rounded-xl border flex items-start gap-2 transition"
-                        :class="[
-                          coopAnswers[coopCurrentQuestion().number]?.answer === key ? 'border-cyan-600 bg-cyan-50 ring-1 ring-cyan-500' : 'border-slate-200 hover:bg-slate-50',
-                          (!coopRoom || coopRoom.status !== 'active') ? 'opacity-60 cursor-not-allowed' : ''
-                        ]">
-                        <span class="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-xs font-bold" x-text="key"></span>
+                        :class="getCoopOptionStyle(coopCurrentQuestion(), key)">
+                        <span class="w-7 h-7 rounded-lg flex items-center justify-center text-xs transition"
+                          :class="getCoopOptionBadgeStyle(coopCurrentQuestion(), key)"
+                          x-text="key"></span>
                         <span class="flex-1 text-sm prose-content" x-html="renderRichText(coopCurrentQuestion().options?.[key] || '')"></span>
                       </button>
                     </template>
                   </div>
-                  <div x-show="coopAnswers[coopCurrentQuestion().number]" class="text-[11px] text-cyan-800" x-text="'Lựa chọn chung: ' + (coopAnswers[coopCurrentQuestion().number]?.answer || '') + ' • cập nhật bởi ' + (coopAnswers[coopCurrentQuestion().number]?.updated_by || '')"></div>
+                  <div x-show="coopRoom.status === 'active' && coopAnswers[coopCurrentQuestion().number]" class="text-[11px] text-cyan-800" x-text="'Lựa chọn chung: ' + (coopAnswers[coopCurrentQuestion().number]?.answer || '') + ' • cập nhật bởi ' + (coopAnswers[coopCurrentQuestion().number]?.updated_by || '')"></div>
+
+                  <!-- Khung Lời giải chi tiết khi phòng đã kết thúc -->
+                  <div x-show="coopRoom.status === 'finished'" class="mt-4 pt-4 border-t border-slate-200 bg-slate-50 rounded-xl p-4 space-y-2">
+                    <div class="flex items-center justify-between text-sm font-bold">
+                      <div>
+                        <span x-show="coopAnswers[coopCurrentQuestion().number]?.answer === coopCurrentQuestion().correct_answer" class="text-emerald-600">✓ Chính xác!</span>
+                        <span x-show="coopAnswers[coopCurrentQuestion().number]?.answer !== coopCurrentQuestion().correct_answer" class="text-rose-600"
+                          x-text="'✗ Sai (Nhóm chọn: ' + (coopAnswers[coopCurrentQuestion().number]?.answer || 'Bỏ trống') + ')'"></span>
+                      </div>
+                      <span class="text-emerald-700" x-text="'Đáp án đúng: ' + (coopCurrentQuestion().correct_answer || 'Chưa cập nhật')"></span>
+                    </div>
+                    <div x-show="coopAnswers[coopCurrentQuestion().number]?.updated_by" class="text-[11px] text-slate-500" x-text="'Người chốt đáp án trong phòng: ' + coopAnswers[coopCurrentQuestion().number].updated_by"></div>
+                    <div x-show="coopCurrentQuestion().explanation || coopCurrentQuestion().explanation_image_data" class="text-sm text-slate-700 prose-content pt-2 border-t border-slate-200/70">
+                      <div class="text-xs font-bold uppercase text-slate-500 mb-1">Lời giải chi tiết:</div>
+                      <div x-show="coopCurrentQuestion().explanation_image_data" class="my-3 flex justify-center">
+                        <img :src="coopCurrentQuestion().explanation_image_data" alt="Hình minh họa lời giải" class="max-h-72 rounded-xl border border-slate-200 shadow-sm object-contain bg-white p-2" />
+                      </div>
+                      <div x-html="renderRichText(coopCurrentQuestion().explanation)"></div>
+                    </div>
+                  </div>
+
                   <div class="flex items-center justify-between gap-2 pt-2">
                     <button @click="coopMoveQuestion(-1)" class="px-3 py-2 rounded-lg border text-xs font-semibold">← Câu trước</button>
                     <button @click="coopMoveQuestion(1)" class="px-3 py-2 rounded-lg border text-xs font-semibold">Câu tiếp →</button>
@@ -698,6 +811,12 @@
                     <div class="flex justify-between gap-2 mb-1"><span class="text-[11px] font-bold text-slate-600" x-text="msg.display_name"></span><span class="text-[10px] text-slate-400" x-text="msg.created_at"></span></div>
                     <div class="text-sm prose-content break-words" x-html="renderRichText(msg.content)"></div>
                     <div x-show="msg.provider" class="text-[10px] text-slate-400 mt-1" x-text="msg.provider"></div>
+                    <div x-show="msg.role === 'assistant'" class="pt-1 mt-1 border-t border-indigo-100 flex items-center justify-end">
+                      <button type="button" @click="saveNoteFromAiReply(msg.content)"
+                        class="text-[11px] font-semibold text-indigo-700 hover:text-indigo-900 flex items-center gap-1 hover:underline">
+                        <span>📌 Lưu vào Sổ tay AI</span>
+                      </button>
+                    </div>
                   </div>
                 </template>
                 <div x-show="coopAiBusy" class="p-3 rounded-xl border border-indigo-100 bg-indigo-50">
@@ -706,10 +825,13 @@
                   <div x-show="coopStreamingText" class="text-sm text-slate-700 whitespace-pre-wrap break-words" x-text="coopStreamingText"></div>
                 </div>
               </div>
-              <form @submit.prevent="sendCoopMessage()" class="border-t border-slate-100 pt-3 space-y-2">
+              <form x-show="coopRoom.status === 'active'" @submit.prevent="sendCoopMessage()" class="border-t border-slate-100 pt-3 space-y-2">
                 <textarea x-model="coopMessageInput" rows="2" maxlength="1500" placeholder="Hỏi AI hoặc thảo luận với cả nhóm… (VD: Giải câu 61)" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm resize-y"></textarea>
                 <button type="submit" :disabled="!coopMessageInput.trim() || coopAiBusy" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:opacity-50">Gửi cho cả phòng</button>
               </form>
+              <div x-show="coopRoom.status === 'finished'" class="border-t border-slate-100 pt-3 text-center text-xs text-slate-500 py-2">
+                Phòng đã kết thúc. Bạn có thể xem lại toàn bộ lịch sử trao đổi và lời giải chi tiết của các câu.
+              </div>
             </section>
           </div>
           <p x-show="coopError" x-text="coopError" class="text-xs text-rose-600"></p>
@@ -1799,17 +1921,18 @@
           <div class="flex items-center gap-2">
             <label class="text-xs font-semibold text-slate-500">Lọc theo mục:</label>
             <select x-model="adminFeedbackFilterCat" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs">
-              <option value="ALL">Tất cả danh mục</option>
+              <option value="all">Tất cả danh mục</option>
               <option value="exam_error">Lỗi đề thi / Lời giải</option>
               <option value="experience_error">Lỗi trải nghiệm / Giao diện</option>
               <option value="feature_request">Đóng góp tính năng</option>
               <option value="general">Tổng quan / Đánh giá chung</option>
             </select>
             <select x-model="adminFeedbackFilterStatus" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs">
-              <option value="ALL">Tất cả trạng thái</option>
+              <option value="all">Tất cả trạng thái</option>
               <option value="pending">Đang chờ</option>
               <option value="reviewed">Đã tiếp nhận</option>
               <option value="resolved">Đã xử lý</option>
+              <option value="dismissed">Đã đóng / Bỏ qua</option>
             </select>
           </div>
         </div>
@@ -1902,9 +2025,9 @@
         <span>🤖 Gia sư AI V-ACT</span>
       </button>
 
-      <!-- Khung cửa sổ Chat -->
+      <!-- Khung cửa sổ Chat & Ghi chú nhanh -->
       <div x-show="aiChatOpen" x-cloak
-        class="w-[92vw] sm:w-[420px] h-[540px] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+        class="w-[92vw] sm:w-[440px] h-[560px] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
         <div class="px-4 py-3 bg-gradient-to-r from-indigo-600 to-indigo-800 text-white flex items-center justify-between">
           <div>
             <div class="font-bold text-sm flex items-center gap-1.5">
@@ -1915,36 +2038,127 @@
           <button @click="aiChatOpen = false" class="text-white/80 hover:text-white text-lg font-bold px-2">✕</button>
         </div>
 
-        <!-- Danh sách tin nhắn -->
-        <div class="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50" id="ai-chat-messages">
-          <template x-for="(msg, i) in aiMessages" :key="i">
-            <div :class="msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'">
-              <div :class="msg.role === 'user' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-800 border border-slate-200'"
-                class="max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm shadow-sm space-y-1">
-                <div x-show="msg.provider" class="text-[10px] font-bold text-indigo-600 uppercase tracking-wider" x-text="msg.provider"></div>
-                <div class="prose-content leading-relaxed" x-html="renderRichText(msg.content)"></div>
-              </div>
-            </div>
-          </template>
-          <div x-show="aiLoading" class="flex justify-start">
-            <div class="bg-white border border-slate-200 rounded-2xl px-4 py-2.5 text-xs text-slate-500 animate-pulse">
-              Đang suy luận qua hàng chờ AI...
-            </div>
-          </div>
+        <!-- Thanh Tabs: Trợ lý hỏi đáp vs Lưu ghi chú AI -->
+        <div class="flex border-b border-slate-200 bg-slate-100 text-xs font-semibold">
+          <button type="button" @click="aiModalTab = 'chat'"
+            class="flex-1 py-2.5 text-center transition flex items-center justify-center gap-1.5"
+            :class="aiModalTab === 'chat' ? 'bg-white text-indigo-700 font-bold border-b-2 border-indigo-600 shadow-2xs' : 'text-slate-600 hover:text-slate-900'">
+            <span>💬 Trợ lý hỏi đáp</span>
+          </button>
+          <button type="button" @click="aiModalTab = 'quick_note'"
+            class="flex-1 py-2.5 text-center transition flex items-center justify-center gap-1.5"
+            :class="aiModalTab === 'quick_note' ? 'bg-white text-indigo-700 font-bold border-b-2 border-indigo-600 shadow-2xs' : 'text-slate-600 hover:text-slate-900'">
+            <span>📝 Lưu ghi chú AI</span>
+            <span class="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-100 text-amber-800 font-bold">Mới</span>
+          </button>
         </div>
 
-        <!-- Ô nhập câu hỏi -->
-        <form @submit.prevent="sendAiMessage()" class="p-3 bg-white border-t border-slate-200 flex gap-2">
-          <input type="text" x-model="aiInput" placeholder="Ví dụ: Giải câu 61, vì sao chọn B?..."
-            class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
-          <button type="submit" :disabled="aiLoading"
-            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white text-xs font-bold">
-            Gửi
-          </button>
-        </form>
+        <!-- TAB 1: TRỢ LÝ HỎI ĐÁP -->
+        <div x-show="aiModalTab === 'chat'" class="flex-1 flex flex-col min-h-0">
+          <div class="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50" id="ai-chat-messages">
+            <template x-for="(msg, i) in aiMessages" :key="i">
+              <div :class="msg.role === 'user' ? 'flex justify-end' : 'flex justify-start'">
+                <div :class="msg.role === 'user' ? 'bg-indigo-600 text-white' : 'bg-white text-slate-800 border border-slate-200'"
+                  class="max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm shadow-sm space-y-1.5">
+                  <div x-show="msg.provider" class="text-[10px] font-bold text-indigo-600 uppercase tracking-wider" x-text="msg.provider"></div>
+                  <div class="prose-content leading-relaxed" x-html="renderRichText(msg.content)"></div>
+                  <div x-show="msg.role === 'assistant'" class="pt-1 mt-1 border-t border-slate-100 flex items-center justify-end">
+                    <button type="button" @click="saveNoteFromAiReply(msg.content)"
+                      class="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 hover:underline">
+                      <span>📌 Lưu kiến thức này vào Sổ tay</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </template>
+            <div x-show="aiLoading" class="flex justify-start">
+              <div class="bg-white border border-slate-200 rounded-2xl px-4 py-2.5 text-xs text-slate-500 animate-pulse">
+                Đang suy luận qua hàng chờ AI...
+              </div>
+            </div>
+          </div>
+
+          <form @submit.prevent="sendAiMessage()" class="p-3 bg-white border-t border-slate-200 flex gap-2">
+            <input type="text" x-model="aiInput" placeholder="Ví dụ: Giải câu 61, vì sao chọn B?..."
+              class="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none" />
+            <button type="submit" :disabled="aiLoading"
+              class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white text-xs font-bold">
+              Gửi
+            </button>
+          </form>
+        </div>
+
+        <!-- TAB 2: LƯU GHI CHÚ THỦ CÔNG (ĐIỀN TỪ KHÔNG CẦN TÔ ĐOẠN) -->
+        <div x-show="aiModalTab === 'quick_note'" class="flex-1 p-4 overflow-y-auto bg-slate-50 flex flex-col justify-between space-y-3">
+          <div class="space-y-3">
+            <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-900 leading-relaxed">
+              💡 <strong>Lưu ghi chú trực tiếp:</strong> Nhập từ, cụm từ, thuật ngữ hoặc kiến thức cần nhớ. AI sẽ tự động phân tích nghĩa tiếng Việt, cách dùng và ví dụ minh họa để thêm vào Sổ tay AI của bạn.
+            </div>
+
+            <div class="space-y-1">
+              <label class="block text-xs font-bold text-slate-700">Thuật ngữ / Từ vựng / Kiến thức cần lưu *</label>
+              <input type="text" x-model="manualNoteTerm" maxlength="300" placeholder="VD: Khúc xạ ánh sáng, Parabola, Metaphor, Tứ giác nội tiếp..."
+                class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white font-medium" />
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div class="space-y-1">
+                <label class="block text-xs font-semibold text-slate-600">Phân môn</label>
+                <select x-model="manualNoteSection" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-white">
+                  <option value="Toán học">Toán học</option>
+                  <option value="Tiếng Việt">Tiếng Việt</option>
+                  <option value="Tiếng Anh">Tiếng Anh</option>
+                  <option value="Tư duy khoa học">Tư duy khoa học</option>
+                  <option value="Khác">Khác / Tổng quát</option>
+                </select>
+              </div>
+              <div class="space-y-1">
+                <label class="block text-xs font-semibold text-slate-600">Câu hỏi liên quan</label>
+                <input type="text" x-model="manualNoteQuestionNumber" placeholder="VD: Câu 15 (tùy chọn)"
+                  class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-white" />
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <label class="block text-xs font-semibold text-slate-600">Ngữ cảnh / Đoạn trích (tùy chọn)</label>
+              <textarea x-model="manualNoteContext" rows="3" maxlength="1500" placeholder="Dán câu hỏi hoặc giải thích liên quan để AI phân tích chuẩn xác hơn..."
+                class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white resize-y"></textarea>
+            </div>
+
+            <div x-show="manualNoteSuccess" class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between gap-2">
+              <span x-text="manualNoteSuccess"></span>
+              <button @click="switchTab('study_notes'); aiChatOpen = false;" class="underline font-bold text-emerald-900 shrink-0">Xem Sổ tay</button>
+            </div>
+            <div x-show="manualNoteError" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs" x-text="manualNoteError"></div>
+          </div>
+
+          <div class="pt-2">
+            <button type="button" @click="submitManualStudyNote()" :disabled="manualNoteGenerating || !manualNoteTerm.trim()"
+              class="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white text-xs font-bold transition flex items-center justify-center gap-2 shadow-sm">
+              <span x-show="manualNoteGenerating" class="animate-spin">⏳</span>
+              <span x-text="manualNoteGenerating ? 'AI đang phân tích & tạo ghi chú…' : '🤖 AI tạo & Lưu vào Sổ tay'"></span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
+  </div>
+
+  <!-- VÒNG XOAY CHỜ TOÀN CỤC (GLOBAL LOADING SPINNER) -->
+  <div x-show="globalLoading" x-cloak class="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-sm flex flex-col items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl p-6 sm:p-8 flex flex-col items-center max-w-sm w-full space-y-4 text-center">
+      <div class="relative w-14 h-14 flex items-center justify-center">
+        <svg class="animate-spin w-12 h-12 text-indigo-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+        </svg>
+      </div>
+      <div class="space-y-1">
+        <h3 class="font-bold text-slate-800 text-base" x-text="globalLoadingTitle || 'Đang tải dữ liệu…'"></h3>
+        <p class="text-xs text-slate-500" x-text="globalLoadingSubtitle || 'Vui lòng chờ trong giây lát...'"></p>
+      </div>
+    </div>
   </div>
 
   <!-- MODAL ĐỔI MẬT KHẨU TÀI KHOẢN -->
@@ -2043,6 +2257,7 @@
         dashboardLoading: false,
         dashboardError: '',
         coopRoom: null,
+        coopReviewMode: false,
         coopRoomQuestions: [],
         coopMembers: [],
         coopAnswers: {},
@@ -2068,6 +2283,13 @@
         ],
         myFeedbacks: [],
         adminFeedbacks: [],
+        // Loading States
+        globalLoading: false,
+        globalLoadingTitle: '',
+        globalLoadingSubtitle: '',
+        enteringExamId: null,
+        enteringCoopRoomId: null,
+
         adminFeedbackSummary: {
           total_count: 0,
           average_rating: 5.0,
@@ -2075,12 +2297,16 @@
           rating_counts: {},
           category_counts: {}
         },
-        adminFeedbackFilterCat: 'ALL',
-        adminFeedbackFilterStatus: 'ALL',
+        adminFeedbackFilterCat: 'all',
+        adminFeedbackFilterStatus: 'all',
         cropTargetField: 'image_data',
         aiQuestionActiveImages: [],
         coopCreateSourceFilter: 'ALL',
         coopScopeName: 'full',
+        coopTimerMode: 'countdown',
+        coopCustomDuration: 0,
+        coopElapsedSeconds: 0,
+        coopFlaggedQuestions: [],
         coopJoinCode: '',
         coopMaxMembers: 4,
         coopCurrentQuestionNumber: 1,
@@ -2110,8 +2336,16 @@
         mistakeRetryMode: false,
         mistakeRetryAnswers: {},
 
-        // AI Chat Bubble
+        // AI Chat Bubble & Sổ tay thủ công
         aiChatOpen: false,
+        aiModalTab: 'chat',
+        manualNoteTerm: '',
+        manualNoteSection: 'Toán học',
+        manualNoteQuestionNumber: '',
+        manualNoteContext: '',
+        manualNoteGenerating: false,
+        manualNoteSuccess: '',
+        manualNoteError: '',
         aiActiveSection: 'Toán học',
         aiActiveLabel: '',
         aiQuestionContext: '',
@@ -2208,6 +2442,9 @@
               await this.loadLibrary();
               await this.loadMistakes();
               await this.loadStudyNotes();
+              if (this.currentUser?.role === 'admin') {
+                this.loadAdminFeedbacks();
+              }
             } catch (e) {
               this.logout();
             }
@@ -2273,6 +2510,9 @@
             await this.loadLibrary();
             await this.loadMistakes();
             await this.loadStudyNotes();
+            if (this.currentUser?.role === 'admin') {
+              this.loadAdminFeedbacks();
+            }
           } catch (e) {
             this.authError = 'Không thể kết nối máy chủ.';
           }
@@ -2495,9 +2735,20 @@
         },
 
         async startExam(examId, mode, scopeSection = null) {
-          const resp = await fetch(`/api/exams/${examId}`, { headers: this.headers() });
-          if (!resp.ok) return alert('Không thể tải đề thi.');
-          const loadedExam = await resp.json();
+          this.enteringExamId = examId;
+          this.showGlobalLoading('Đang chuẩn bị đề thi…', 'Đang tải toàn bộ câu hỏi, công thức và dữ liệu minh họa...');
+          let loadedExam = null;
+          try {
+            const resp = await fetch(`/api/exams/${examId}`, { headers: this.headers() });
+            if (!resp.ok) return alert('Không thể tải đề thi.');
+            loadedExam = await resp.json();
+          } catch (e) {
+            return alert('Lỗi kết nối khi tải đề thi.');
+          } finally {
+            this.hideGlobalLoading();
+            this.enteringExamId = null;
+          }
+
           const fullQuestionList = loadedExam.questions || [];
           const scopedQuestions = scopeSection ? fullQuestionList.filter(q => q.section === scopeSection) : fullQuestionList;
           if (!scopedQuestions.length) return alert('Đề này không có câu hỏi thuộc phân môn đã chọn.');
@@ -2793,18 +3044,33 @@
         async createCoopRoom() {
           if (!this.coopCreateExamId || this.coopBusy) return;
           this.coopBusy = true; this.coopHomeError = '';
+          this.showGlobalLoading('Đang khởi tạo phòng Coop…', 'Đang tạo phòng thi và mã mời thành viên...');
           try {
-            const resp = await fetch('/api/coop/rooms', { method: 'POST', headers: this.headers(), body: JSON.stringify({ exam_id: Number(this.coopCreateExamId), max_members: Number(this.coopMaxMembers), scope_name: this.coopScopeName }) });
+            const resp = await fetch('/api/coop/rooms', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({
+                exam_id: Number(this.coopCreateExamId),
+                max_members: Number(this.coopMaxMembers),
+                scope_name: this.coopScopeName,
+                duration_minutes: this.coopCustomDuration > 0 ? Number(this.coopCustomDuration) : null,
+                timer_mode: this.coopTimerMode
+              })
+            });
             const data = await resp.json();
             if (!resp.ok) throw new Error(data.detail || 'Không tạo được phòng.');
             await this.enterCoopRoom(data.room_id);
           } catch (error) { this.coopHomeError = error.message || 'Không tạo được phòng.'; }
-          finally { this.coopBusy = false; }
+          finally {
+            this.coopBusy = false;
+            this.hideGlobalLoading();
+          }
         },
 
         async joinCoopRoom() {
           if (this.coopBusy) return;
           this.coopBusy = true; this.coopHomeError = '';
+          this.showGlobalLoading('Đang tham gia phòng Coop…', 'Đang xác thực mã phòng và kết nối...');
           try {
             const resp = await fetch('/api/coop/rooms/join', { method: 'POST', headers: this.headers(), body: JSON.stringify({ code: this.coopJoinCode.trim().toUpperCase() }) });
             const data = await resp.json();
@@ -2812,12 +3078,17 @@
             this.coopJoinCode = '';
             await this.enterCoopRoom(data.room_id);
           } catch (error) { this.coopHomeError = error.message || 'Không tham gia được phòng.'; }
-          finally { this.coopBusy = false; }
+          finally {
+            this.coopBusy = false;
+            this.hideGlobalLoading();
+          }
         },
 
         async enterCoopRoom(roomId) {
           this.stopCoopPolling();
           this.coopError = '';
+          this.enteringCoopRoomId = roomId;
+          this.showGlobalLoading('Đang tải phòng Coop…', 'Đang đồng bộ đề thi và phiếu trả lời dùng chung...');
           try {
             const [examResp, stateResp] = await Promise.all([
               fetch(`/api/coop/rooms/${roomId}/exam`, { headers: this.headers() }),
@@ -2827,18 +3098,58 @@
             if (!examResp.ok) throw new Error(examData.detail || 'Không tải được đề trong phòng.');
             if (!stateResp.ok) throw new Error(stateData.detail || 'Không tải được trạng thái phòng.');
             this.coopRoom = stateData.room;
+            this.coopReviewMode = (stateData.room.status === 'finished');
             this.coopRoomQuestions = examData.questions || [];
             this.coopMembers = stateData.members || [];
             this.coopAnswers = stateData.answers || {};
             this.coopMessages = stateData.messages || [];
             this.coopLastMessageId = Number(stateData.next_message_id || 0);
             this.coopRemainingSeconds = stateData.room.remaining_seconds;
+            this.coopElapsedSeconds = stateData.room.elapsed_seconds || 0;
+            this.coopFlaggedQuestions = stateData.room.flagged_questions || [];
             this.coopCurrentQuestionNumber = this.coopRoomQuestions[0]?.number || 1;
             this.coopAiBusy = false;
             this.activeTab = 'coop';
             this.startCoopPolling();
             this.$nextTick(() => this.renderAllMath());
           } catch (error) { this.coopError = error.message || 'Không mở được phòng.'; await this.loadCoopHome(); }
+          finally {
+            this.enteringCoopRoomId = null;
+            this.hideGlobalLoading();
+          }
+        },
+
+        async reviewFinishedCoopRoom(roomId) {
+          this.coopReviewMode = true;
+          await this.enterCoopRoom(roomId);
+        },
+
+        async deleteCoopRoom(roomId) {
+          if (!roomId) return;
+          if (!confirm('Bạn có chắc chắn muốn xóa phòng Coop này? Toàn bộ phiếu làm bài, tin nhắn và lịch sử liên quan đến phòng sẽ bị xóa.')) return;
+          this.showGlobalLoading('Đang xóa phòng…', 'Đang dọn dẹp dữ liệu phòng Coop...');
+          try {
+            const resp = await fetch(`/api/coop/rooms/${roomId}`, {
+              method: 'DELETE',
+              headers: this.headers()
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || 'Không thể xóa phòng.');
+            if (this.coopRoom && Number(this.coopRoom.id) === Number(roomId)) {
+              this.stopCoopPolling();
+              this.coopRoom = null;
+              this.coopRoomQuestions = [];
+              this.coopMembers = [];
+              this.coopAnswers = {};
+              this.coopMessages = [];
+              this.coopLastMessageId = 0;
+            }
+            await this.loadCoopHome();
+          } catch (error) {
+            alert(error.message || 'Lỗi khi xóa phòng.');
+          } finally {
+            this.hideGlobalLoading();
+          }
         },
 
         startCoopPolling() {
@@ -2850,11 +3161,15 @@
           }, 5000);
           this.coopDeadlineCheckStarted = false;
           this.coopCountdownTimer = setInterval(() => {
-            if (this.coopRoom?.status !== 'active' || typeof this.coopRemainingSeconds !== 'number') return;
-            this.coopRemainingSeconds = Math.max(0, this.coopRemainingSeconds - 1);
-            if (this.coopRemainingSeconds === 0 && !this.coopDeadlineCheckStarted) {
-              this.coopDeadlineCheckStarted = true;
-              this.pollCoopRoom();
+            if (this.coopRoom?.status !== 'active') return;
+            if (this.coopRoom?.timer_mode === 'countup') {
+              this.coopElapsedSeconds = (this.coopElapsedSeconds || 0) + 1;
+            } else if (typeof this.coopRemainingSeconds === 'number') {
+              this.coopRemainingSeconds = Math.max(0, this.coopRemainingSeconds - 1);
+              if (this.coopRemainingSeconds === 0 && !this.coopDeadlineCheckStarted) {
+                this.coopDeadlineCheckStarted = true;
+                this.pollCoopRoom();
+              }
             }
           }, 1000);
           this.connectCoopSocket();
@@ -2889,7 +3204,7 @@
           socket.onopen = () => {
             socket.send(JSON.stringify({ type: 'auth', token: this.token, gate_password: this.gatePassword }));
           };
-          socket.onmessage = (event) => {
+          socket.onmessage = async (event) => {
             let payload;
             try { payload = JSON.parse(event.data); } catch (_) { return; }
             if (payload.type === 'auth_ok') {
@@ -2945,6 +3260,23 @@
             }
             if (payload.type === 'refresh') {
               this.pollCoopRoom();
+              return;
+            }
+            if (payload.type === 'flags_updated' && Array.isArray(payload.flagged_questions)) {
+              this.coopFlaggedQuestions = payload.flagged_questions;
+              return;
+            }
+            if (payload.type === 'room_deleted') {
+              alert('Phòng Coop này đã được chủ phòng hoặc quản trị viên xóa.');
+              this.stopCoopPolling();
+              this.coopRoom = null;
+              this.coopRoomQuestions = [];
+              this.coopMembers = [];
+              this.coopAnswers = {};
+              this.coopMessages = [];
+              this.coopLastMessageId = 0;
+              await this.loadCoopHome();
+              return;
             }
           };
           socket.onerror = () => {
@@ -2994,16 +3326,57 @@
             this.coopMembers = data.members || [];
             this.coopAnswers = data.answers || {};
             this.coopRemainingSeconds = data.room.remaining_seconds;
+            if (typeof data.room.elapsed_seconds === 'number') {
+              this.coopElapsedSeconds = data.room.elapsed_seconds;
+            }
+            if (Array.isArray(data.room.flagged_questions)) {
+              this.coopFlaggedQuestions = data.room.flagged_questions;
+            }
             this.coopAiBusy = !!data.room.ai_busy;
             const fresh = data.messages || [];
             fresh.forEach(message => this.appendCoopMessage(message));
             this.coopLastMessageId = Math.max(this.coopLastMessageId, Number(data.next_message_id || 0));
             if (this.coopRoom.status === 'finished') {
               this.stopCoopPolling();
+              try {
+                const examResp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/exam`, { headers: this.headers() });
+                if (examResp.ok) {
+                  const examData = await examResp.json();
+                  this.coopRoomQuestions = examData.questions || [];
+                }
+              } catch (_) {}
+              this.coopReviewMode = true;
+              this.$nextTick(() => this.renderAllMath());
               await Promise.all([this.loadSubmissions(), this.loadMistakes(), this.loadDashboard()]);
             }
           } catch (error) { this.coopError = error.message || 'Mất kết nối với phòng.'; }
           finally { this.coopPollingBusy = false; }
+        },
+
+        async toggleCoopFlag(qNum) {
+          if (!this.coopRoom) return;
+          const num = Number(qNum);
+          const idx = this.coopFlaggedQuestions.indexOf(num);
+          if (idx >= 0) {
+            this.coopFlaggedQuestions.splice(idx, 1);
+          } else {
+            this.coopFlaggedQuestions.push(num);
+          }
+          try {
+            const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/flags`, {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({ question_number: num })
+            });
+            if (resp.ok) {
+              const data = await resp.json();
+              if (Array.isArray(data.flagged_questions)) {
+                this.coopFlaggedQuestions = data.flagged_questions;
+              }
+            }
+          } catch (e) {
+            console.error('Lỗi khi gắn cờ câu hỏi coop:', e);
+          }
         },
 
         coopPaletteSections() {
@@ -3057,10 +3430,15 @@
 
         async finishCoopRoom() {
           if (!this.coopRoom || !confirm('Kết thúc phòng và chấm điểm chung cho tất cả thành viên đã tham gia?')) return;
-          const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/finish`, { method: 'POST', headers: this.headers() });
-          const data = await resp.json();
-          if (!resp.ok) return alert(data.detail || 'Không thể kết thúc phòng.');
-          await this.pollCoopRoom();
+          this.showGlobalLoading('Đang kết thúc phòng…', 'Đang chấm điểm và tổng kết kết quả thi...');
+          try {
+            const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/finish`, { method: 'POST', headers: this.headers() });
+            const data = await resp.json();
+            if (!resp.ok) return alert(data.detail || 'Không thể kết thúc phòng.');
+            await this.pollCoopRoom();
+          } finally {
+            this.hideGlobalLoading();
+          }
         },
 
         async leaveCoopRoom(confirmLeave = true) {
@@ -3089,6 +3467,65 @@
             if (!resp.ok) throw new Error(data.detail || 'Không gửi được tin nhắn cho AI.');
             if (!this.coopSocketConnected) await this.pollCoopRoom();
           } catch (error) { this.coopError = error.message || 'Không gửi được tin nhắn.'; this.coopMessageInput = message; this.coopAiBusy = false; this.coopStreamingText = ''; }
+        },
+
+        getCoopAnswer(qNumber) {
+          if (!this.coopAnswers) return null;
+          return this.coopAnswers[qNumber] || this.coopAnswers[String(qNumber)] || null;
+        },
+
+        getCoopOptionStyle(q, optKey) {
+          if (!this.coopRoom || !q) return 'border-slate-200';
+          const entry = this.getCoopAnswer(q.number);
+          const chosen = entry?.answer;
+          if (this.coopRoom.status !== 'finished') {
+            return chosen === optKey
+              ? 'border-cyan-600 bg-cyan-50/70 ring-1 ring-cyan-500 font-semibold'
+              : 'border-slate-200 hover:bg-slate-50';
+          }
+          if (optKey === q.correct_answer) {
+            return 'border-emerald-500 bg-emerald-50 ring-1 ring-emerald-500 font-semibold';
+          }
+          if (chosen === optKey && chosen !== q.correct_answer) {
+            return 'border-rose-400 bg-rose-50 font-semibold';
+          }
+          return 'border-slate-200 opacity-75';
+        },
+
+        getCoopOptionBadgeStyle(q, optKey) {
+          if (!this.coopRoom || !q) return 'bg-slate-100 text-slate-700';
+          const entry = this.getCoopAnswer(q.number);
+          const chosen = entry?.answer;
+          if (this.coopRoom.status !== 'finished') {
+            return chosen === optKey ? 'bg-cyan-600 text-white font-bold' : 'bg-slate-100 text-slate-700';
+          }
+          if (optKey === q.correct_answer) return 'bg-emerald-600 text-white font-bold';
+          if (chosen === optKey && chosen !== q.correct_answer) return 'bg-rose-600 text-white font-bold';
+          return 'bg-slate-100 text-slate-600';
+        },
+
+        getCoopPaletteButtonStyle(q) {
+          if (!this.coopRoom || !q) return 'bg-slate-50 border-slate-200 text-slate-600';
+          const entry = this.getCoopAnswer(q.number);
+          const chosen = entry?.answer;
+          const isSelected = (Number(this.coopCurrentQuestionNumber) === Number(q.number));
+          if (this.coopRoom.status !== 'finished') {
+            if (isSelected) return 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-300';
+            return chosen ? 'bg-cyan-100 border-cyan-300 text-cyan-900' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100';
+          }
+          if (!chosen) {
+            return isSelected
+              ? 'bg-slate-200 border-slate-400 text-slate-800 ring-2 ring-slate-400 font-bold'
+              : 'bg-slate-100 border-slate-200 text-slate-500';
+          }
+          if (q.correct_answer && chosen === q.correct_answer) {
+            return isSelected
+              ? 'bg-emerald-600 text-white border-emerald-700 ring-2 ring-emerald-400 font-bold'
+              : 'bg-emerald-100 border-emerald-300 text-emerald-800 font-bold';
+          }
+          return isSelected
+            ? 'bg-rose-600 text-white border-rose-700 ring-2 ring-rose-400 font-bold'
+            : 'bg-rose-100 border-rose-300 text-rose-800 font-bold';
         },
 
         // ===================================================================
@@ -3422,6 +3859,77 @@
               const box = document.getElementById('ai-chat-messages');
               if (box) box.scrollTop = box.scrollHeight;
             });
+          }
+        },
+
+        showGlobalLoading(title = 'Đang tải dữ liệu…', subtitle = 'Vui lòng chờ trong giây lát...') {
+          this.globalLoadingTitle = title;
+          this.globalLoadingSubtitle = subtitle;
+          this.globalLoading = true;
+        },
+
+        hideGlobalLoading() {
+          this.globalLoading = false;
+        },
+
+        saveNoteFromAiReply(content) {
+          this.aiModalTab = 'quick_note';
+          this.aiChatOpen = true;
+          this.manualNoteContext = (content || '').slice(0, 1000);
+          this.manualNoteTerm = '';
+          this.manualNoteSuccess = '';
+          this.manualNoteError = '';
+          if (this.currentExam) {
+            this.manualNoteSection = this.aiActiveSection || 'Toán học';
+            this.manualNoteQuestionNumber = this.aiQuestionNumber ? `Câu ${this.aiQuestionNumber}` : '';
+          } else if (this.coopRoom) {
+            this.manualNoteSection = this.coopCurrentQuestion()?.section || 'Toán học';
+            this.manualNoteQuestionNumber = `Câu ${this.coopCurrentQuestionNumber}`;
+          }
+          this.$nextTick(() => {
+            this.renderAllMath();
+          });
+        },
+
+        async submitManualStudyNote() {
+          const term = (this.manualNoteTerm || '').trim();
+          if (!term || this.manualNoteGenerating) return;
+          this.manualNoteGenerating = true;
+          this.manualNoteError = '';
+          this.manualNoteSuccess = '';
+
+          let qNum = null;
+          const numMatch = (this.manualNoteQuestionNumber || '').match(/\d+/);
+          if (numMatch) qNum = parseInt(numMatch[0], 10);
+          else if (this.currentExam && this.currentQuestion?.number) qNum = this.currentQuestion.number;
+          else if (this.coopRoom && this.coopCurrentQuestionNumber) qNum = this.coopCurrentQuestionNumber;
+
+          const examTitle = this.currentExam?.title || (this.coopRoom ? ('Phòng Coop: ' + this.coopRoom.code) : '');
+
+          try {
+            const resp = await fetch('/api/ai-notes/generate', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({
+                selected_text: term,
+                section: this.manualNoteSection || 'Toán học',
+                exam_title: examTitle,
+                question_number: qNum,
+                question_context: (this.manualNoteContext || '').trim()
+              })
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || 'Không thể tạo ghi chú AI.');
+            if (data.note) {
+              this.studyNotes.unshift(data.note);
+              this.expandedStudyNoteId = data.note.id;
+            }
+            this.manualNoteSuccess = `✅ Đã lưu “${data.note?.expression || term}” vào Sổ tay AI!`;
+            this.manualNoteTerm = '';
+          } catch (err) {
+            this.manualNoteError = err.message || 'Lỗi khi tạo ghi chú.';
+          } finally {
+            this.manualNoteGenerating = false;
           }
         },
 
@@ -4020,49 +4528,55 @@
 
         getCategoryTitle(cat) {
           const map = {
-            'exam_error': 'Lỗi nội dung / đáp án đề thi',
-            'ux_issue': 'Lỗi trải nghiệm / giao diện / tính năng',
-            'general': 'Góp ý chung / Cảm nhận',
-            'feature_request': 'Đề xuất tính năng mới'
+            'exam_error': 'Lỗi đề thi / Lời giải',
+            'experience_error': 'Lỗi trải nghiệm / Giao diện',
+            'ux_issue': 'Lỗi trải nghiệm / Giao diện',
+            'general': 'Tổng quan / Đánh giá chung',
+            'feature_request': 'Đóng góp tính năng'
           };
           return map[cat] || cat || 'Chung';
         },
 
         getCategoryBadgeClass(cat) {
           if (cat === 'exam_error') return 'bg-rose-50 text-rose-700 border-rose-200';
-          if (cat === 'ux_issue') return 'bg-amber-50 text-amber-700 border-amber-200';
+          if (cat === 'experience_error' || cat === 'ux_issue') return 'bg-amber-50 text-amber-700 border-amber-200';
           if (cat === 'feature_request') return 'bg-purple-50 text-purple-700 border-purple-200';
           return 'bg-blue-50 text-blue-700 border-blue-200';
         },
 
         getStatusTitle(st) {
           const map = {
+            'pending': 'Đang chờ xử lý',
+            'reviewed': 'Đã tiếp nhận',
+            'resolved': 'Đã xử lý / Tiếp thu',
+            'dismissed': 'Đã đóng / Bỏ qua',
             'new': 'Mới tiếp nhận',
             'reviewing': 'Đang kiểm tra',
-            'resolved': 'Đã xử lý / Tiếp thu',
             'closed': 'Đã đóng'
           };
           return map[st] || st;
         },
 
         getStatusBadgeClass(st) {
-          if (st === 'new') return 'bg-rose-100 text-rose-700';
-          if (st === 'reviewing') return 'bg-amber-100 text-amber-800';
+          if (st === 'pending' || st === 'new') return 'bg-rose-100 text-rose-700';
+          if (st === 'reviewed' || st === 'reviewing') return 'bg-amber-100 text-amber-800';
           if (st === 'resolved') return 'bg-emerald-100 text-emerald-700';
           return 'bg-slate-100 text-slate-600';
         },
 
         getStatusSelectClass(st) {
-          if (st === 'new') return 'bg-rose-50 text-rose-800 border-rose-300';
-          if (st === 'reviewing') return 'bg-amber-50 text-amber-900 border-amber-300';
+          if (st === 'pending' || st === 'new') return 'bg-rose-50 text-rose-800 border-rose-300';
+          if (st === 'reviewed' || st === 'reviewing') return 'bg-amber-50 text-amber-900 border-amber-300';
           if (st === 'resolved') return 'bg-emerald-50 text-emerald-900 border-emerald-300';
           return 'bg-slate-50 text-slate-700 border-slate-300';
         },
 
         filteredAdminFeedbacks() {
           return this.adminFeedbacks.filter(fb => {
-            if (this.adminFeedbackFilterCat !== 'all' && fb.category !== this.adminFeedbackFilterCat) return false;
-            if (this.adminFeedbackFilterStatus !== 'all' && fb.status !== this.adminFeedbackFilterStatus) return false;
+            const cat = (this.adminFeedbackFilterCat || 'all').toLowerCase();
+            if (cat !== 'all' && fb.category !== this.adminFeedbackFilterCat) return false;
+            const st = (this.adminFeedbackFilterStatus || 'all').toLowerCase();
+            if (st !== 'all' && fb.status !== this.adminFeedbackFilterStatus) return false;
             return true;
           });
         },
@@ -4116,9 +4630,13 @@
             if (!resp.ok) return;
             const data = await resp.json();
             this.adminFeedbacks = data.feedbacks || [];
-            if (data.summary) {
-              this.adminFeedbackSummary = data.summary;
-            }
+            this.adminFeedbackSummary = data.summary || {
+              total_count: data.total_count || 0,
+              average_rating: data.average_rating || 5.0,
+              pending_count: data.pending_count || 0,
+              rating_counts: data.rating_counts || {},
+              category_counts: data.category_counts || {}
+            };
           } catch (e) {
             console.error('Lỗi tải danh sách góp ý quản trị:', e);
           }
