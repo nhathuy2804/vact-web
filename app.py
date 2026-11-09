@@ -2122,50 +2122,7 @@ COOP_ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 COOP_SECTION_NAMES = {"Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học"}
 
 
-class CoopWebSocketManager:
-    """In-process room broadcaster; Render Free runs one web-service instance."""
-
-    def __init__(self):
-        self.rooms: Dict[int, Dict[WebSocket, asyncio.Lock]] = {}
-
-    async def connect(self, room_id: int, websocket: WebSocket) -> None:
-        self.rooms.setdefault(room_id, {})[websocket] = asyncio.Lock()
-
-    def disconnect(self, room_id: int, websocket: WebSocket) -> None:
-        room_connections = self.rooms.get(room_id)
-        if room_connections is not None:
-            room_connections.pop(websocket, None)
-            if not room_connections:
-                self.rooms.pop(room_id, None)
-
-    async def send_one(self, websocket: WebSocket, lock: asyncio.Lock, payload: dict) -> bool:
-        try:
-            async with lock:
-                await websocket.send_json(payload)
-            return True
-        except Exception:
-            return False
-
-    async def send_personal(self, room_id: int, websocket: WebSocket, payload: dict) -> bool:
-        lock = self.rooms.get(room_id, {}).get(websocket)
-        if lock is None:
-            return False
-        return await self.send_one(websocket, lock, payload)
-
-    async def broadcast(self, room_id: int, payload: dict) -> None:
-        room_connections = list(self.rooms.get(room_id, {}).items())
-        if not room_connections:
-            return
-        results = await asyncio.gather(*(
-            self.send_one(websocket, lock, payload)
-            for websocket, lock in room_connections
-        ), return_exceptions=True)
-        for (websocket, _), result in zip(room_connections, results):
-            if result is not True:
-                self.disconnect(room_id, websocket)
-
-
-coop_ws_manager = CoopWebSocketManager()
+from services.coop_realtime import CoopWebSocketManager, coop_ws_manager
 
 
 def _utcnow_naive() -> datetime:
