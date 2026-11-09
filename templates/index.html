@@ -666,7 +666,13 @@
                   <div x-show="coopCurrentQuestion().image_data" class="flex justify-center"><img :src="coopCurrentQuestion().image_data" class="max-h-72 max-w-full object-contain rounded-xl border p-2"/></div>
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <template x-for="key in ['A','B','C','D']" :key="key">
-                      <button @click="coopSelectAnswerFromOption(coopCurrentQuestion().number, key)" class="text-left p-3 rounded-xl border flex items-start gap-2" :class="coopAnswers[coopCurrentQuestion().number]?.answer === key ? 'border-cyan-600 bg-cyan-50 ring-1 ring-cyan-500' : 'border-slate-200 hover:bg-slate-50'">
+                      <button @click="coopSelectAnswerFromOption(coopCurrentQuestion().number, key)"
+                        :disabled="!coopRoom || coopRoom.status !== 'active'"
+                        class="text-left p-3 rounded-xl border flex items-start gap-2 transition"
+                        :class="[
+                          coopAnswers[coopCurrentQuestion().number]?.answer === key ? 'border-cyan-600 bg-cyan-50 ring-1 ring-cyan-500' : 'border-slate-200 hover:bg-slate-50',
+                          (!coopRoom || coopRoom.status !== 'active') ? 'opacity-60 cursor-not-allowed' : ''
+                        ]">
                         <span class="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-xs font-bold" x-text="key"></span>
                         <span class="flex-1 text-sm prose-content" x-html="renderRichText(coopCurrentQuestion().options?.[key] || '')"></span>
                       </button>
@@ -3028,6 +3034,12 @@
           try {
             const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/answers`, { method: 'POST', headers: this.headers(), body: JSON.stringify({ question_number: Number(questionNumber), answer }) });
             const data = await resp.json();
+            if (resp.status === 409) {
+              // Phòng đã hết giờ hoặc không còn active
+              if (old) this.coopAnswers[questionNumber] = old; else delete this.coopAnswers[questionNumber];
+              await this.pollCoopRoom();
+              return;
+            }
             if (!resp.ok) throw new Error(data.detail || 'Không đồng bộ được đáp án.');
           } catch (error) {
             if (old) this.coopAnswers[questionNumber] = old; else delete this.coopAnswers[questionNumber];
