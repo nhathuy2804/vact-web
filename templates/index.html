@@ -142,6 +142,8 @@
     .prose-content { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; line-height: 1.7; }
     .prose-content p { margin-top: 0.25rem; margin-bottom: 0.75rem; line-height: 1.7; }
     .prose-content p:last-child { margin-bottom: 0; }
+    .prose-content strong, .prose-content b { font-weight: 700; color: #0f172a; }
+    .prose-content u { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
     .prose-content br + br { display: block; content: ""; margin-top: 0.5rem; }
     .prose-content img, .prose-content table { max-width: 100%; }
     .prose-content table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -431,11 +433,15 @@
                 <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700"
                   x-text="ex.total_questions + ' câu • ' + ex.duration_minutes + ' phút'"></span>
 
-                <!-- TAG ĐÃ LÀM KÈM ĐIỂM SỐ -->
-                <span x-show="ex.attempt_count > 0"
+                <!-- TAG TRẠNG THÁI HOÀN THÀNH ĐỀ -->
+                <span x-show="ex.is_fully_completed"
                   class="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300"
-                  x-text="'✓ Đã làm • ' + ex.best_score + '/' + ex.max_score + 'đ'"></span>
-                <span x-show="ex.attempt_count === 0"
+                  x-text="ex.best_score !== null && ex.best_score !== undefined ? ('✓ Đã làm • ' + ex.best_score + '/' + ex.max_score + 'đ') : '✓ Đã làm (đủ ' + (ex.completed_section_count || 4) + '/' + (ex.total_section_count || 4) + ' phần)'"></span>
+                <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) > 0"
+                  class="text-xs font-bold px-2.5 py-1 rounded-full bg-sky-100 text-sky-800 border border-sky-300 max-w-[70%] truncate"
+                  :title="ex.completion_tag"
+                  x-text="ex.completion_tag"></span>
+                <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) === 0"
                   class="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-50 text-amber-700">Chưa làm</span>
               </div>
 
@@ -678,7 +684,10 @@
                 <span class="px-2 py-1 rounded-full text-[10px] font-semibold" :class="coopSocketConnected ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'" x-text="coopSocketConnected ? '● Realtime' : '○ Đang kết nối…'"></span>
                 <span x-show="coopRoom.status === 'active'" class="px-3 py-2 rounded-xl bg-slate-900 text-white font-mono font-bold flex items-center gap-1.5" x-text="(coopRoom.timer_mode === 'countup' ? '⏱ ' : '⏳ ') + formatTime(coopRoom.timer_mode === 'countup' ? (coopElapsedSeconds || 0) : (coopRemainingSeconds || 0))"></span>
                 <button @click="copyCoopCode()" class="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold hover:bg-slate-50 transition">Sao chép mã</button>
-                <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'waiting'" @click="startCoopRoom()" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition">Bắt đầu</button>
+                <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'waiting'" @click="startCoopRoom()" :disabled="coopStarting" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition">
+                  <span x-show="coopStarting" class="animate-spin">⏳</span>
+                  <span x-text="coopStarting ? 'Đang bắt đầu...' : 'Bắt đầu'"></span>
+                </button>
                 <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'active'" @click="finishCoopRoom()" class="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition">Kết thúc & chấm điểm</button>
                 <button x-show="coopRoom.host_user_id === currentUser?.id || currentUser?.role === 'admin'" @click="deleteCoopRoom(coopRoom.id)" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-700 text-xs font-bold flex items-center gap-1 transition" title="Xóa toàn bộ dữ liệu phòng thi">
                   <span>🗑 Xóa phòng</span>
@@ -1603,12 +1612,24 @@
               </div>
 
               <div>
-                <label class="block text-xs font-semibold text-slate-500 mb-1">Đoạn văn / Bảng dữ liệu dùng chung (Hỗ trợ cách dòng \n, Markdown, TeX $...$):</label>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <label class="text-xs font-semibold text-slate-500">Đoạn văn / Bảng dữ liệu dùng chung (cách dòng \n, **in đậm**, &lt;u&gt;gạch chân&lt;/u&gt;, TeX $...$):</label>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" @click="wrapEditorFormat($el.closest('div').parentElement.nextElementSibling, q, 'passage', '**', '**')" class="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-bold" title="Bọc chữ in đậm **...**">B</button>
+                    <button type="button" @click="wrapEditorFormat($el.closest('div').parentElement.nextElementSibling, q, 'passage', '<u>', '</u>')" class="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] underline" title="Bọc chữ gạch chân <u>...</u>">U</button>
+                  </div>
+                </div>
                 <textarea x-model="q.passage" rows="4" placeholder="Nhập đoạn văn, bài thơ hoặc bảng dữ liệu dùng chung..." class="w-full p-2.5 rounded-xl border border-slate-200 text-xs font-mono leading-relaxed"></textarea>
               </div>
 
               <div>
-                <label class="block text-xs font-semibold text-slate-500 mb-1">Nội dung câu hỏi (Công thức kẹp trong $...$):</label>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <label class="text-xs font-semibold text-slate-500">Nội dung câu hỏi (**in đậm**, &lt;u&gt;gạch chân&lt;/u&gt;, TeX $...$):</label>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" @click="wrapEditorFormat($el.closest('div').parentElement.nextElementSibling, q, 'stem', '**', '**')" class="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-bold" title="Bọc chữ in đậm **...**">B</button>
+                    <button type="button" @click="wrapEditorFormat($el.closest('div').parentElement.nextElementSibling, q, 'stem', '<u>', '</u>')" class="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] underline" title="Bọc chữ gạch chân <u>...</u>">U</button>
+                  </div>
+                </div>
                 <textarea x-model="q.stem" rows="2" class="w-full p-2.5 rounded-xl border border-slate-300 text-sm"></textarea>
               </div>
 
@@ -1627,7 +1648,13 @@
               </div>
 
               <div>
-                <label class="block text-xs font-semibold text-slate-500 mb-1">Lời giải chi tiết:</label>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <label class="text-xs font-semibold text-slate-500">Lời giải chi tiết:</label>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" @click="wrapEditorFormat($el.closest('div').parentElement.nextElementSibling, q, 'explanation', '**', '**')" class="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-bold" title="Bọc chữ in đậm **...**">B</button>
+                    <button type="button" @click="wrapEditorFormat($el.closest('div').parentElement.nextElementSibling, q, 'explanation', '<u>', '</u>')" class="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] underline" title="Bọc chữ gạch chân <u>...</u>">U</button>
+                  </div>
+                </div>
                 <textarea x-model="q.explanation" rows="2" class="w-full p-2.5 rounded-xl border border-slate-200 text-xs"></textarea>
               </div>
 
@@ -2289,6 +2316,7 @@
         globalLoadingSubtitle: '',
         enteringExamId: null,
         enteringCoopRoomId: null,
+        coopStarting: false,
 
         adminFeedbackSummary: {
           total_count: 0,
@@ -3087,6 +3115,7 @@
         async enterCoopRoom(roomId) {
           this.stopCoopPolling();
           this.coopError = '';
+          this.coopBusy = true;
           this.enteringCoopRoomId = roomId;
           this.showGlobalLoading('Đang tải phòng Coop…', 'Đang đồng bộ đề thi và phiếu trả lời dùng chung...');
           try {
@@ -3114,6 +3143,7 @@
             this.$nextTick(() => this.renderAllMath());
           } catch (error) { this.coopError = error.message || 'Không mở được phòng.'; await this.loadCoopHome(); }
           finally {
+            this.coopBusy = false;
             this.enteringCoopRoomId = null;
             this.hideGlobalLoading();
           }
@@ -3347,7 +3377,7 @@
               } catch (_) {}
               this.coopReviewMode = true;
               this.$nextTick(() => this.renderAllMath());
-              await Promise.all([this.loadSubmissions(), this.loadMistakes(), this.loadDashboard()]);
+              await Promise.all([this.loadSubmissions(), this.loadMistakes(), this.loadDashboard(), this.loadLibrary()]);
             }
           } catch (error) { this.coopError = error.message || 'Mất kết nối với phòng.'; }
           finally { this.coopPollingBusy = false; }
@@ -3421,11 +3451,23 @@
         },
 
         async startCoopRoom() {
-          if (!this.coopRoom) return;
-          const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/start`, { method: 'POST', headers: this.headers() });
-          const data = await resp.json();
-          if (!resp.ok) return alert(data.detail || 'Không thể bắt đầu phòng.');
-          await this.pollCoopRoom();
+          if (!this.coopRoom || this.coopStarting) return;
+          this.coopStarting = true;
+          this.showGlobalLoading('Đang bắt đầu phòng Coop…', 'Đang kích hoạt đồng hồ và phiếu trả lời dùng chung...');
+          try {
+            const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/start`, { method: 'POST', headers: this.headers() });
+            const data = await resp.json();
+            if (!resp.ok) {
+              alert(data.detail || 'Không thể bắt đầu phòng.');
+              return;
+            }
+            await this.pollCoopRoom();
+          } catch (error) {
+            alert(error.message || 'Không thể bắt đầu phòng.');
+          } finally {
+            this.coopStarting = false;
+            this.hideGlobalLoading();
+          }
         },
 
         async finishCoopRoom() {
@@ -4775,6 +4817,7 @@
 
             // Safe Markdown fallback when public Marked/DOMPurify CDNs are unavailable.
             let fallback = escapeHtml(protectedText);
+            fallback = fallback.replace(/&lt;(\/?(?:u|b|strong|i|em))&gt;/gi, '<$1>');
             fallback = fallback.replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>');
             fallback = fallback.replace(/~~([\s\S]+?)~~/g, '<del>$1</del>');
             fallback = fallback.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
@@ -4787,6 +4830,22 @@
             // Preserve visible source text rather than silently dropping formulas.
             return escapeHtml(String(raw).replace(/&#x20;|&#32;|&nbsp;/gi, ' ')).replace(/\r?\n/g, '<br>');
           }
+        },
+
+        wrapEditorFormat(el, q, field, prefix, suffix) {
+          if (!el || !q) return;
+          const val = String(q[field] || '');
+          const start = typeof el.selectionStart === 'number' ? el.selectionStart : val.length;
+          const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : val.length;
+          const selected = val.slice(start, end);
+          const inner = selected || 'nội dung';
+          q[field] = val.slice(0, start) + prefix + inner + suffix + val.slice(end);
+          this.$nextTick(() => {
+            el.focus();
+            if (typeof el.setSelectionRange === 'function') {
+              el.setSelectionRange(start + prefix.length, start + prefix.length + inner.length);
+            }
+          });
         },
 
         initMathObserver() {

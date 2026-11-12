@@ -1407,20 +1407,21 @@ async def api_change_password(
 async def api_list_exams(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     exams = db.query(Exam).order_by(Exam.id.desc()).all()
     subs = db.query(Submission).filter(
-        Submission.user_id == current_user.id,
-        Submission.scope_name == "full"
+        Submission.user_id == current_user.id
     ).order_by(Submission.created_at.asc(), Submission.id.asc()).all()
 
     sub_map: Dict[int, List[Submission]] = {}
     for s in subs:
         sub_map.setdefault(s.exam_id, []).append(s)
     source_name_by_id = dict(db.query(ExamSource.id, ExamSource.name).all())
+    section_order = ("Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học")
 
     result = []
     for ex in exams:
-        user_subs = sub_map.get(ex.id, [])
-        best_score = max((s.total_score for s in user_subs), default=None)
-        last_score = user_subs[-1].total_score if user_subs else None
+        all_user_subs = sub_map.get(ex.id, [])
+        full_subs = [s for s in all_user_subs if (s.scope_name or "full") == "full"]
+        best_score = max((s.total_score for s in full_subs), default=None)
+        last_score = full_subs[-1].total_score if full_subs else None
         try:
             exam_questions_for_counts = json.loads(ex.questions_json or "[]")
         except (TypeError, json.JSONDecodeError):
@@ -1429,6 +1430,56 @@ async def api_list_exams(current_user: User = Depends(get_current_user), db: Ses
         for question in exam_questions_for_counts:
             section = str(question.get("section") or "Tư duy khoa học")
             section_counts[section] = section_counts.get(section, 0) + 1
+
+        completed_section_set = set()
+        for s in all_user_subs:
+            scope_val = str(s.scope_name or "full").strip()
+            if scope_val == "full":
+                for sec in section_counts:
+                    completed_section_set.add(sec)
+                continue
+            if scope_val in section_order:
+                completed_section_set.add(scope_val)
+            try:
+                sec_scores = json.loads(s.section_scores_json or "{}")
+            except (TypeError, json.JSONDecodeError):
+                sec_scores = {}
+            if isinstance(sec_scores, dict):
+                for sec, info in sec_scores.items():
+                    if not isinstance(info, dict):
+                        continue
+                    done_total = int(info.get("total") or 0)
+                    expected_total = int(section_counts.get(sec, 0) or 0)
+                    if done_total > 0 and (expected_total == 0 or done_total >= expected_total):
+                        completed_section_set.add(sec)
+
+        ordered_completed_sections = [
+            sec for sec in section_order
+            if sec in completed_section_set and (not section_counts or sec in section_counts)
+        ]
+        for sec in sorted(completed_section_set):
+            if sec not in ordered_completed_sections:
+                ordered_completed_sections.append(sec)
+
+        available_sections = [sec for sec in section_order if section_counts.get(sec, 0) > 0]
+        if not available_sections:
+            available_sections = sorted(section_counts.keys())
+
+        completed_count = len(ordered_completed_sections)
+        total_sections_target = len(available_sections) if available_sections else 4
+        is_fully_completed = bool(full_subs) or (
+            total_sections_target > 0 and all(sec in completed_section_set for sec in available_sections)
+        )
+        if not is_fully_completed and completed_count >= 4:
+            is_fully_completed = True
+
+        if is_fully_completed:
+            completion_tag = "Đã làm"
+        elif completed_count > 0:
+            completion_tag = f"Đã làm {completed_count}/{total_sections_target} đề: {', '.join(ordered_completed_sections)}"
+        else:
+            completion_tag = ""
+
         result.append({
             "id": ex.id,
             "title": ex.title,
@@ -1440,9 +1491,15 @@ async def api_list_exams(current_user: User = Depends(get_current_user), db: Ses
             "source_id": ex.source_id,
             "source_name": source_name_by_id.get(ex.source_id) if ex.source_id else None,
             "section_counts": section_counts,
-            "attempt_count": len(user_subs),
+            "attempt_count": len(full_subs),
+            "total_attempt_count": len(all_user_subs),
             "best_score": best_score,
             "last_score": last_score,
+            "completed_sections": ordered_completed_sections,
+            "completed_section_count": completed_count,
+            "total_section_count": total_sections_target,
+            "is_fully_completed": is_fully_completed,
+            "completion_tag": completion_tag,
         })
     return {"exams": result}
 
@@ -2289,6 +2346,10 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
     timer_mode = getattr(room, "timer_mode", "countdown") or "countdown"
     if timer_mode == "countdown":
         elapsed_seconds = min(elapsed_seconds, room_duration * 60)
+    try:
+        flagged_set = {int(n) for n in json.loads(getattr(room, "flagged_questions", "[]") or "[]")}
+    except Exception:
+        flagged_set = set()
     section_names = ["Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học"]
     for member in members:
         user = db.query(User).filter(User.id == member.user_id).first()
@@ -2313,6 +2374,7 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
                 normalized_answers[str(number)] = answer
             correct = (q.get("correct_answer") or "").upper()
             is_correct = bool(answer and answer == correct)
+            is_flagged = number in flagged_set
             if is_correct:
                 correct_count += 1
                 section_stats[section]["correct"] += 1
@@ -2325,14 +2387,14 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
                     old.question_data_json = json.dumps(q, ensure_ascii=False)
                     old.exam_title = exam.title
                     old.section = section
-                    old.is_bookmarked = False
+                    old.is_bookmarked = is_flagged
                 else:
                     db.add(Mistake(
                         user_id=user.id, exam_id=exam.id, exam_title=exam.title,
                         question_number=number, section=section,
                         question_data_json=json.dumps(q, ensure_ascii=False),
                         user_answer=answer or "Bỏ trống", correct_answer=correct,
-                        user_note="", is_mastered=False, is_bookmarked=False
+                        user_note="", is_mastered=False, is_bookmarked=is_flagged
                     ))
             elif number in existing_mistakes:
                 db.delete(existing_mistakes[number])
@@ -2341,8 +2403,8 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
             stat["score"] = stat["correct"] * 10
             stat["max_score"] = stat["total"] * 10
         db.add(Submission(
-            user_id=user.id, exam_id=exam.id, mode="countdown",
-            time_spent_seconds=min(elapsed_seconds, room_duration * 60), total_score=correct_count * 10,
+            user_id=user.id, exam_id=exam.id, mode=timer_mode,
+            time_spent_seconds=elapsed_seconds, total_score=correct_count * 10,
             correct_count=correct_count, total_questions=max(1, len(questions)),
             section_scores_json=json.dumps(section_stats, ensure_ascii=False),
             answers_json=json.dumps(normalized_answers, ensure_ascii=False), scope_name=scope_name

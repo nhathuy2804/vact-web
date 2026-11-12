@@ -450,22 +450,27 @@ QUAN TRỌNG VỀ CÂU HỎI VẮT QUA HAI TRANG:
     {{
       "number": 68,
       "section": "Tiếng Việt | Tiếng Anh | Toán học | Tư duy khoa học",
-      "passage": "Đoạn văn / thông tin chung nếu câu hỏi này thuộc chùm câu hỏi 'Dựa vào thông tin dưới đây...'. Nếu có bảng số liệu trong đoạn thông tin, hãy biểu diễn bảng bằng Markdown Table chuẩn. Nếu câu đơn lẻ thì để chuỗi rỗng ''",
-      "stem": "Nội dung câu hỏi (bỏ chữ '[EMPIRE TEAM]' ở đầu câu). MỌI công thức toán/lý/hóa phải viết ở định dạng LaTeX kẹp giữa dấu $...$ hoặc $$...$$.",
+      "passage": "Đoạn văn / thông tin chung nếu câu hỏi này thuộc chùm câu hỏi 'Dựa vào thông tin dưới đây...'. Giữ nguyên phân đoạn bằng \\n\\n và xuống dòng \\n; giữ chữ IN ĐẬM bằng **chữ đậm** và chữ GẠCH CHÂN bằng <u>chữ gạch chân</u> (đặc biệt các từ in đậm để quy chiếu trong bài đọc hiểu). Nếu có bảng số liệu trong đoạn thông tin, hãy biểu diễn bảng bằng Markdown Table chuẩn. Nếu câu đơn lẻ thì để chuỗi rỗng ''",
+      "stem": "Nội dung câu hỏi (bỏ chữ '[EMPIRE TEAM]' ở đầu câu). Giữ nguyên định dạng IN ĐẬM bằng **...** và GẠCH CHÂN bằng <u>...</u> (VD câu tìm lỗi sai Tiếng Anh: '<u>which</u> ... <u>is</u> ... <u>require</u> ... <u>rather than</u>'). MỌI công thức toán/lý/hóa phải viết ở định dạng LaTeX kẹp giữa dấu $...$ hoặc $$...$$.",
       "options": {{
-        "A": "Nội dung đáp án A (có LaTeX nếu là công thức)",
+        "A": "Nội dung đáp án A (có LaTeX nếu là công thức; giữ **...** hoặc <u>...</u> nếu có)",
         "B": "Nội dung đáp án B",
         "C": "Nội dung đáp án C",
         "D": "Nội dung đáp án D"
       }},
       "correct_answer": "A hoặc B hoặc C hoặc D (Quan sát kỹ chữ cái được tô màu đỏ/vàng, gạch chân, hoặc dòng 'Đáp án: X', 'Chọn X' ở cuối lời giải)",
-      "explanation": "Toàn bộ lời giải chi tiết (nếu có trong trang). Công thức viết dạng LaTeX $...$.",
+      "explanation": "Toàn bộ lời giải chi tiết (nếu có trong trang). Công thức viết dạng LaTeX $...$. Có thể dùng **...** hoặc <u>...</u> để giữ nhấn mạnh.",
       "has_figure": true,
       "figure_page_index": 0,
       "figure_box": [ymin, xmin, ymax, xmax]
     }}
   ]
 }}
+
+QUY TẮC ĐỊNH DẠNG IN ĐẬM & GẠCH CHÂN (BẮT BUỘC GIỮ ĐÚNG ĐỀ GỐC):
+- Nếu trong ảnh trang đề có từ/cụm từ **in đậm** (ví dụ từ quy chiếu như `**There**`, `**it**`, từ nhấn mạnh `**không**`, tiêu đề đoạn...), hãy bọc chính xác bằng `**từ đó**`.
+- Nếu trong ảnh trang đề có từ/cụm từ **gạch chân** (đặc biệt câu Tiếng Anh tìm lỗi sai có A, B, C, D gạch chân dưới câu/cụm từ, hoặc câu Tiếng Việt/Khoa học có phần gạch chân), hãy bọc chính xác phần được gạch chân bằng `<u>cụm từ</u>` (KHÔNG dùng `__cụm từ__` vì dễ nhầm với in đậm hoặc công thức toán).
+- Với câu tìm lỗi sai Tiếng Anh có chữ cái A, B, C, D ghi nhỏ ngay dưới các cụm gạch chân trong câu gốc: giữ nguyên thẻ `<u>...</u>` trong `stem` (và nếu phương án A/B/C/D trong `options` lặp lại từ/cụm từ đó thì ghi đúng nội dung phương án, không tự thêm chữ A/B/C/D vào nội dung phương án).
 
 QUY TẮC QUAN TRỌNG VỀ PHÂN LOẠI PHẦN THI (section):
 - Câu 1 đến 30: "Tiếng Việt"

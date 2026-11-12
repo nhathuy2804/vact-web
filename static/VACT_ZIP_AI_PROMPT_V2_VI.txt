@@ -34,12 +34,13 @@ Mỗi câu gồm:
 - section chính xác theo số câu:
   1–30 = "Tiếng Việt"; 31–60 = "Tiếng Anh";
   61–90 = "Toán học"; 91–120 = "Tư duy khoa học".
-- passage: đoạn thông tin dùng chung; không có thì "".
-- stem: chỉ phần nội dung câu hỏi, không bao gồm A/B/C/D, đáp án hoặc lời giải.
-- options: đủ bốn trường A, B, C, D; mỗi trường chỉ chứa nội dung phương án tương ứng.
+- passage: đoạn thông tin dùng chung; không có thì "". BẮT BUỘC giữ nguyên cấu trúc xuống dòng / cách dòng của bài đọc trong PDF bằng \n\n cho phân đoạn văn bản và \n cho dòng thơ, bảng biểu, liệt kê; giữ từ **in đậm** bằng **...** và <u>gạch chân</u> bằng <u>...</u>.
+- stem: chỉ phần nội dung câu hỏi, không bao gồm A/B/C/D, đáp án hoặc lời giải. BẮT BUỘC giữ từ **in đậm** (ví dụ từ quy chiếu **There**, **không**) bằng **...** và từ/cụm từ **gạch chân** (đặc biệt câu Tiếng Anh tìm lỗi sai có A, B, C, D dưới gạch chân) bằng <u>...</u> (KHÔNG dùng __...__ để gạch chân).
+- options: đủ bốn trường A, B, C, D; mỗi trường chỉ chứa nội dung phương án tương ứng (giữ **...** hoặc <u>...</u> nếu đề gốc có; với câu tìm lỗi sai Tiếng Anh, phương án chỉ ghi đúng cụm từ gạch chân, không lặp chữ cái A/B/C/D vào nội dung phương án).
 - correct_answer: chữ cái A/B/C/D có căn cứ trong đáp án/lời giải nguồn.
-- explanation: lời giải chi tiết đã được kiểm tra; nếu nguồn không có lời giải, để "" hoặc biên soạn lời giải độc lập và ghi nguồn là biên soạn trong metadata/báo cáo.
+- explanation: lời giải chi tiết đã được kiểm tra; nếu nguồn không có lời giải, để "" hoặc biên soạn lời giải độc lập và ghi nguồn là biên soạn trong metadata/báo cáo. Có thể dùng **...** hoặc <u>...</u> để giữ nhấn mạnh.
 - image_file: chỉ dùng khi câu cần hình có thật trong PDF ĐỀ.
+- explanation_image_file: đường dẫn hình vẽ minh họa trong phần lời giải (nếu PDF lời giải có hình vẽ/đồ thị riêng), lưu vào images/solution_XXX.webp.
 
 C. TÁI DỰNG LỜI GIẢI TOÁN — QUY TẮC QUAN TRỌNG NHẤT
 Tuyệt đối KHÔNG sao chép nguyên văn phần công thức từ text parser sang explanation. Nhiều PDF dùng font toán riêng khiến parser trả về các ký tự như , , , hoặc làm rơi số mũ/chỉ số/phân số.

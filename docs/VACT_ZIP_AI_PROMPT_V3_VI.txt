@@ -156,7 +156,13 @@ I. CHUẨN HÓA CÔNG THỨC VÀ CHỐNG LỖI HIỂN THỊ (BỔ SUNG V3)
    - Display: \[ ... \] hoặc $$ ... $$.
    - Không viết công thức chỉ trong ngoặc tròn thông thường nếu có lệnh LaTeX.
 2. Không để các chuỗi HTML entity thay cho delimiter hoặc backslash. Trước khi đóng gói, kiểm tra và chuẩn hóa các trường hợp như `&#92;(`, `&#x5C;(`, `&bsol;(` thành `\(`; `&#36;` thành `$`; `&#x20;` thành dấu cách.
-3. Không dùng `**` để giả lập in đậm bên trong JSON nếu renderer của đích đã hỗ trợ Markdown; nếu dùng Markdown thì phải giữ nguyên công thức đã được bảo vệ. Không đặt ký hiệu math trong code fence/backticks.
+3. Giữ nguyên định dạng **in đậm** và <u>gạch chân</u> đúng theo đề gốc:
+   - Dùng `**từ in đậm**` (ví dụ từ quy chiếu trong bài đọc hiểu như `**There**`, `**it**`, hoặc từ phủ định/nhấn mạnh `**không**`). Không đặt `**` bên trong delimiter toán `$...$`/`\(...\)`.
+   - Dùng thẻ HTML `<u>cụm từ gạch chân</u>` cho mọi phần gạch chân (đặc biệt câu Tiếng Anh tìm lỗi sai có A, B, C, D phía dưới, hoặc câu Tiếng Việt/Khoa học gạch chân bộ phận câu). Tuyệt đối KHÔNG dùng `__cụm từ__` vì Markdown hiểu nhầm là in đậm và gây nhiễu kiểm tra công thức toán.
+   - Không đặt ký hiệu math trong code fence/backticks.
+   - Mẫu câu tìm lỗi sai Tiếng Anh đúng chuẩn V-ACT:
+     `stem`: `She suggested several practical ways <u>which</u> <u>is</u> very helpful for students who <u>require</u> clear feedback <u>rather than</u> vague comments.`
+     `options`: `{"A": "which", "B": "is", "C": "require", "D": "rather than"}`
 4. Ví dụ chuẩn cho câu áp suất:
    - stem: `Một màng cảm biến có diện tích \(S=2{,}0\,\mathrm{cm}^2\) chịu tác dụng của lực \(F=10\,\mathrm{N}\). Tính áp suất tác dụng lên màng cảm biến.`
    - explanation: `Đổi diện tích: \[S=2{,}0\,\mathrm{cm}^2=2{,}0\times10^{-4}\,\mathrm{m}^2.\] Áp suất: \[p=\frac{F}{S}=\frac{10}{2{,}0\times10^{-4}}=5{,}0\times10^4\,\mathrm{Pa}.\] Chọn B.`
