@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-12T22:34:00+07:00",
+  "title": "Design System: V-ACT Private Practice",
+  "extensions": {
+    "colorMeta": {
+      "cinnabar": {
+        "role": "primary",
+        "displayName": "Đỏ Chu Sa",
+        "canonical": "oklch(53% 0.19 28)",
+        "tonalRamp": [
+          "oklch(22% 0.08 28)",
+          "oklch(34% 0.14 28)",
+          "oklch(45% 0.18 28)",
+          "oklch(53% 0.19 28)",
+          "oklch(63% 0.16 28)",
+          "oklch(75% 0.10 28)",
+          "oklch(88% 0.04 28)",
+          "oklch(96% 0.015 28)"
+        ]
+      },
+      "lacquer": {
+        "role": "primary",
+        "displayName": "Đen Sơn Mài",
+        "canonical": "oklch(21% 0.006 286)",
+        "tonalRamp": [
+          "oklch(15% 0.004 286)",
+          "oklch(21% 0.006 286)",
+          "oklch(28% 0.007 286)",
+          "oklch(38% 0.008 286)",
+          "oklch(52% 0.008 286)",
+          "oklch(68% 0.006 286)",
+          "oklch(84% 0.004 286)",
+          "oklch(94% 0.002 286)"
+        ]
+      },
+      "gold": {
+        "role": "secondary",
+        "displayName": "Vàng Kim Học Thuật",
+        "canonical": "oklch(63% 0.12 80)",
+        "tonalRamp": [
+          "oklch(25% 0.05 80)",
+          "oklch(38% 0.08 80)",
+          "oklch(50% 0.11 80)",
+          "oklch(63% 0.12 80)",
+          "oklch(73% 0.10 80)",
+          "oklch(84% 0.07 80)",
+          "oklch(92% 0.04 80)",
+          "oklch(97% 0.02 80)"
+        ]
+      },
+      "jade": {
+        "role": "tertiary",
+        "displayName": "Xanh Ngọc Tiêu Chuẩn",
+        "canonical": "oklch(51% 0.11 163)",
+        "tonalRamp": [
+          "oklch(22% 0.05 163)",
+          "oklch(33% 0.08 163)",
+          "oklch(43% 0.10 163)",
+          "oklch(51% 0.11 163)",
+          "oklch(63% 0.09 163)",
+          "oklch(76% 0.06 163)",
+          "oklch(89% 0.03 163)",
+          "oklch(96% 0.015 163)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Giấy Dó Ấm",
+        "canonical": "oklch(98% 0.008 85)",
+        "tonalRamp": [
+          "oklch(24% 0.01 85)",
+          "oklch(38% 0.012 85)",
+          "oklch(54% 0.014 85)",
+          "oklch(72% 0.014 85)",
+          "oklch(84% 0.015 85)",
+          "oklch(91% 0.012 85)",
+          "oklch(95% 0.010 85)",
+          "oklch(98% 0.008 85)"
+        ]
+      },
+      "paper-soft": {
+        "role": "neutral",
+        "displayName": "Giấy Phủ Dịu",
+        "canonical": "oklch(95% 0.012 85)",
+        "tonalRamp": [
+          "oklch(24% 0.01 85)",
+          "oklch(38% 0.012 85)",
+          "oklch(54% 0.014 85)",
+          "oklch(72% 0.014 85)",
+          "oklch(84% 0.015 85)",
+          "oklch(90% 0.013 85)",
+          "oklch(95% 0.012 85)",
+          "oklch(98% 0.006 85)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display Heading", "purpose": "Tiêu đề cấp trang (Thư viện Đề thi V-ACT, Dashboard Thống kê)." },
+      "headline": { "displayName": "Section Headline", "purpose": "Tiêu đề phần mục, tên đề thi nổi bật và khu vực quản trị." },
+      "title": { "displayName": "Card Title", "purpose": "Tiêu đề thẻ đề thi, khối đoạn văn dùng chung và bảng OMR." },
+      "body": { "displayName": "Editorial Body", "purpose": "Nội dung câu hỏi, đoạn văn đọc hiểu (<=75ch) và lời giải AI." },
+      "label": { "displayName": "Monospace Label & Numerics", "purpose": "Nhãn metadata, breadcrumb, đồng hồ đếm ngược và số câu OMR tabular-nums." }
+    },
+    "shadows": [
+      { "name": "focus-cinnabar", "value": "0 0 0 3px rgba(200, 50, 40, 0.14)", "purpose": "Vòng sáng focus cho ô nhập liệu .vact-input." },
+      { "name": "floating-tutor", "value": "0 10px 25px -5px rgba(24, 24, 27, 0.25)", "purpose": "Độ nổi nhẹ cho nút nổi Gia sư AI V-ACT neo góc màn hình." }
+    ],
+    "motion": [
+      { "name": "transition-surface", "value": "150ms ease", "purpose": "Chuyển đổi màu nền và viền mượt trên nút bấm và ô nhập liệu." },
+      { "name": "transition-press", "value": "120ms ease", "purpose": "Phản hồi bấm nhẹ cho nút chính Đỏ Chu Sa." }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Cinnabar Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Nút hành động chính (Thi Đếm Ngược, Nhập đề mới từ PDF, Mở khóa).",
+      "html": "<button class=\"ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/></svg><span>Thi Đếm Ngược</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 8px; background: var(--vact-cinnabar, #C83228); color: #FBF9F5; border: none; border-radius: 10px; padding: 10px 18px; font-family: 'Be Vietnam Pro', sans-serif; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 150ms ease; } .ds-btn-primary:hover { background: var(--vact-cinnabar-hover, #A8261E); } .ds-btn-primary:focus-visible { outline: 2px solid #C83228; outline-offset: 2px; }"
+    },
+    {
+      "name": "Lacquer Action Button",
+      "kind": "button",
+      "refersTo": "button-lacquer",
+      "description": "Nút sơn mài đen trầm cho tác vụ trọng lượng cao hoặc nút nổi Gia sư AI.",
+      "html": "<button class=\"ds-btn-lacquer\">Vào hệ thống</button>",
+      "css": ".ds-btn-lacquer { display: inline-flex; align-items: center; justify-content: center; background: var(--vact-lacquer, #18181B); color: #FBF9F5; border: none; border-radius: 10px; padding: 10px 16px; font-family: 'Be Vietnam Pro', sans-serif; font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color 150ms ease; } .ds-btn-lacquer:hover { background: #27272A; } .ds-btn-lacquer:focus-visible { outline: 2px solid #C83228; outline-offset: 2px; }"
+    },
+    {
+      "name": "Ghost Paper Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Nút phụ nền trắng viền mảnh dùng trên topbar và thẻ đề.",
+      "html": "<button class=\"ds-btn-ghost\">Luyện Đếm Lên</button>",
+      "css": ".ds-btn-ghost { display: inline-flex; align-items: center; justify-content: center; background: #FFFFFF; color: #18181B; border: 1px solid var(--vact-border-strong, #D0C8B8); border-radius: 10px; padding: 6px 12px; font-family: 'Be Vietnam Pro', sans-serif; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; } .ds-btn-ghost:hover { background: var(--vact-paper-soft, #F3EFE6); border-color: #B8AE9A; } .ds-btn-ghost:focus-visible { outline: 2px solid #C83228; outline-offset: 2px; }"
+    },
+    {
+      "name": "Paper Surface Card",
+      "kind": "card",
+      "refersTo": "card-surface",
+      "description": "Thẻ nội dung phẳng viền 1px chứa đề thi, câu hỏi hoặc bảng thống kê.",
+      "html": "<article class=\"ds-card\"><div class=\"ds-card-meta\"><span>5 CÂU · 15 PHÚT</span><span class=\"ds-badge\">Chưa làm</span></div><h3 class=\"ds-card-title\">Đề Tự Luyện ĐGNL V-ACT Số 1</h3><div class=\"ds-ribbon\"><span></span><span></span><span></span></div></article>",
+      "css": ".ds-card { background: #FFFFFF; border: 1px solid var(--vact-border, #E5E0D5); border-radius: 12px; padding: 20px; color: #18181B; font-family: 'Be Vietnam Pro', sans-serif; display: flex; flex-direction: column; gap: 14px; } .ds-card-meta { display: flex; justify-content: space-between; align-items: center; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 600; color: #52525B; } .ds-badge { background: #F3EFE6; color: #52525B; padding: 3px 8px; border-radius: 6px; font-family: 'Be Vietnam Pro', sans-serif; } .ds-card-title { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.4; } .ds-ribbon { display: grid; grid-template-columns: 60fr 30fr 30fr; gap: 3px; height: 4px; border-radius: 9999px; overflow: hidden; } .ds-ribbon span:nth-child(1) { background: #18181B; } .ds-ribbon span:nth-child(2) { background: #C83228; } .ds-ribbon span:nth-child(3) { background: #B48327; }"
+    },
+    {
+      "name": "V-ACT Text Input",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Ô nhập mật khẩu, bộ lọc và form nhập liệu chuẩn.",
+      "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"Tìm tên hoặc mã đề...\" />",
+      "css": ".ds-input { width: 100%; background: #FFFFFF; border: 1px solid var(--vact-border-strong, #D0C8B8); border-radius: 10px; padding: 10px 12px; color: #18181B; font-family: 'Be Vietnam Pro', sans-serif; font-size: 14px; caret-color: #C83228; transition: border-color 150ms ease, box-shadow 150ms ease; } .ds-input:focus { outline: none; border-color: #C83228; box-shadow: 0 0 0 3px rgba(200, 50, 40, 0.14); }"
+    },
+    {
+      "name": "Lacquer Sidebar Nav Item",
+      "kind": "nav",
+      "description": "Mục điều hướng trên thanh sidebar sơn mài kèm chấm triện đỏ chu sa khi kích hoạt.",
+      "html": "<nav class=\"ds-rail\"><a class=\"ds-nav-item ds-nav-active\" href=\"#\"><span>Thư viện Đề</span><span class=\"ds-seal-dot\"></span></a><a class=\"ds-nav-item\" href=\"#\"><span>Dashboard</span></a></nav>",
+      "css": ".ds-rail { background: #18181B; padding: 12px; border-radius: 12px; display: flex; flex-direction: column; gap: 4px; width: 240px; font-family: 'Be Vietnam Pro', sans-serif; } .ds-nav-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 8px; font-size: 14px; font-weight: 500; color: #A1A1AA; text-decoration: none; transition: background-color 150ms ease, color 150ms ease; } .ds-nav-item:hover { background: #27272A; color: #FBF9F5; } .ds-nav-active { background: #27272A; color: #FBF9F5; font-weight: 600; } .ds-seal-dot { width: 7px; height: 7px; border-radius: 9999px; background: #C83228; }"
+    },
+    {
+      "name": "V-ACT 60:30:30 Structure Ribbon",
+      "kind": "custom",
+      "description": "Dải chia tỷ lệ 60 câu Ngôn ngữ, 30 câu Toán học và 30 câu Tư duy Khoa học.",
+      "html": "<div class=\"ds-ribbon-box\"><div class=\"ds-ribbon-bar\"><span></span><span></span><span></span></div><div class=\"ds-ribbon-legend\"><span>Ngôn ngữ 60</span><span>Toán 30</span><span>Tư duy KH 30</span></div></div>",
+      "css": ".ds-ribbon-box { display: flex; flex-direction: column; gap: 6px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #52525B; } .ds-ribbon-bar { display: grid; grid-template-columns: 60fr 30fr 30fr; gap: 3px; height: 4px; border-radius: 9999px; overflow: hidden; } .ds-ribbon-bar span:nth-child(1) { background: #18181B; } .ds-ribbon-bar span:nth-child(2) { background: #C83228; } .ds-ribbon-bar span:nth-child(3) { background: #B48327; } .ds-ribbon-legend { display: flex; justify-content: space-between; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Sơn Mài & Triện Chu Sa",
+    "overview": "V-ACT Private Practice phục vụ nhóm học sinh ôn thi Đánh giá năng lực ĐHQG TP.HCM trong các phiên làm bài kéo dài tới 150 phút. Hệ thống thị giác đặt nền trên độ tương phản điềm tĩnh giữa thanh điều hướng sơn mài đen trầm và trang làm bài giấy dó ấm, tránh hoàn toàn các dải gradient SaaS hay bảng màu xám-tím gây mỏi mắt khi đọc văn bản dài và công thức Toán/Khoa học.\n\nBố cục chia tách rành mạch: thanh công cụ điều hướng mang sắc tối cố định ở bên trái giữ vai trò khung kỷ luật, còn toàn bộ không gian đọc đề, chọn đáp án OMR, bảng biểu Markdown và công thức KaTeX/MathJax nằm trên mặt giấy sạch sáng với đường phân cách mảnh. Mọi dấu hiệu trang trí thừa hoặc icon emoji nhiều màu được loại bỏ để nhường chỗ cho bộ biểu tượng SVG nét mảnh đồng nhất và số học bảng biểu chính xác.",
+    "keyCharacteristics": [
+      "Độ tương phản học thuật cao: chữ mực đen sâu trên mặt giấy trắng ấm, giảm lóa xanh khi thi thử ban đêm.",
+      "Kỷ luật phân bổ 60:30:30 thể hiện trực tiếp qua dải ba màu Ngôn ngữ — Toán học — Tư duy Khoa học trên thẻ đề và thanh sidebar.",
+      "Ngôn ngữ bấm gọn gàng: viền mảnh 1px tách lớp bề mặt thay vì đổ bóng mờ chồng chéo.",
+      "Hệ thống ký hiệu số cố định chiều rộng (tabular-nums) cho đồng hồ đếm ngược 150 phút, số câu hỏi và bảng điểm quy đổi thang 1200."
+    ],
+    "rules": [
+      {
+        "name": "The Seal Accent Rule",
+        "body": "Đỏ chu sa chỉ xuất hiện tối đa cho 1–2 điểm neo chính trên mỗi màn hình (nút CTA chính hoặc dấu chọn hiện hành); tuyệt đối không tô đỏ toàn mảng lớn hay trộn lẫn với màu tím/xanh dương ngoài bảng màu.",
+        "section": "colors"
+      },
+      {
+        "name": "The Trio Structure Rule",
+        "body": "Mọi biểu diễn cấu trúc 120 câu V-ACT tuân theo đúng tỷ lệ lưới 60fr 30fr 30fr với thứ tự cố định: Ngôn ngữ (Đen Sơn Mài) -> Toán học (Đỏ Chu Sa) -> Tư duy Khoa học (Vàng Kim).",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Digits Rule",
+        "body": "Toàn bộ đồng hồ đếm ngược, số câu đã chọn, tỷ lệ phần trăm và điểm số 1200 bắt buộc áp dụng font-variant-numeric: tabular-nums với JetBrains Mono để các chữ số thẳng hàng tuyệt đối.",
+        "section": "typography"
+      },
+      {
+        "name": "The Readable Measure Rule",
+        "body": "Đoạn văn đọc hiểu và lời giải .prose-content giữ độ rộng tối đa 75ch và line-height: 1.72, bảo vệ dấu gạch chân <u> bằng text-underline-offset: 3px.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline Boundary Rule",
+        "body": "Mọi thẻ nội dung .vact-card và khối phụ .vact-card-soft phân tách bằng viền 1px (#E5E0D5); không xếp nhiều lớp bóng shadow-lg chồng nhau giữa thẻ và nền.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do dùng cặp màu Giấy Dó (#FBF9F5) + Thẻ Trắng (#FFFFFF) + Viền Mảnh (#E5E0D5) cho toàn bộ bề mặt đọc đề và thống kê.",
+      "Do giữ nguyên độ rộng nét SVG 1.5px–2px đồng nhất cho mọi biểu tượng điều hướng và nút công cụ.",
+      "Do bảo toàn thuộc tính tabular-nums (JetBrains Mono) trên mọi đồng hồ, bộ đếm câu hỏi và điểm số.",
+      "Do sử dụng <u> cho phần gạch chân câu tìm lỗi sai và giữ nguyên công thức KaTeX/MathJax trong .prose-content."
+    ],
+    "donts": [
+      "Don't dùng emoji màu làm icon giao diện hoặc nút bấm trong thanh điều hướng và thẻ chức năng.",
+      "Don't thêm thanh nhấn dọc border-l-4 tím/xanh hay gradient trang trí trên thẻ câu hỏi hoặc tiêu đề.",
+      "Don't dùng lớp bóng mờ lớn (shadow-lg, shadow-xl) xếp chồng lên thẻ nội dung đã có viền 1px.",
+      "Don't bỏ qua whitespace-nowrap shrink-0 cho các nút CTA chính trên thanh điều khiển phòng thi hẹp."
+    ]
+  }
+}
