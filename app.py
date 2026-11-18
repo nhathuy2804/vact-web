@@ -20,12 +20,13 @@ import logging
 
 load_dotenv()
 logger = logging.getLogger("uvicorn.error")
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 
 import httpx
 from fastapi import FastAPI, Depends, HTTPException, Header, Request, WebSocket, WebSocketDisconnect, BackgroundTasks
 from fastapi.responses import HTMLResponse, FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import (
@@ -393,21 +394,48 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
+_GATE_PASSWORD_CACHE: Dict[str, Tuple[bool, float]] = {}
+_SITE_PASSWORD_HASH_CACHE: Optional[str] = None
+
+
+def invalidate_gate_password_cache():
+    global _SITE_PASSWORD_HASH_CACHE
+    _GATE_PASSWORD_CACHE.clear()
+    _SITE_PASSWORD_HASH_CACHE = None
+
+
 def verify_gate_password_value(candidate: str, db: Session) -> bool:
-    stored_hash = get_setting(db, "site_password_hash", "")
+    global _SITE_PASSWORD_HASH_CACHE
+    if not candidate:
+        return False
+    now = time.time()
+    cached = _GATE_PASSWORD_CACHE.get(candidate)
+    if cached and cached[1] > now:
+        return cached[0]
+
+    if _SITE_PASSWORD_HASH_CACHE is None:
+        _SITE_PASSWORD_HASH_CACHE = get_setting(db, "site_password_hash", "")
+
+    stored_hash = _SITE_PASSWORD_HASH_CACHE
     if stored_hash:
-        return verify_password(candidate, stored_hash)
+        is_valid = verify_password(candidate, stored_hash)
+        if is_valid:
+            _GATE_PASSWORD_CACHE[candidate] = (True, now + 3600)
+        return is_valid
 
     # Upgrade a legacy plaintext setting when it is first used.
     legacy = get_setting(db, "site_password", "")
     if not legacy:
         return False
     if hmac.compare_digest(candidate, legacy):
-        set_setting(db, "site_password_hash", hash_password(legacy))
+        new_hash = hash_password(legacy)
+        set_setting(db, "site_password_hash", new_hash)
+        _SITE_PASSWORD_HASH_CACHE = new_hash
         old_setting = db.query(SystemSetting).filter(SystemSetting.key == "site_password").first()
         if old_setting:
             db.delete(old_setting)
             db.commit()
+        _GATE_PASSWORD_CACHE[candidate] = (True, now + 3600)
         return True
     return False
 
@@ -1076,6 +1104,17 @@ from services.ai_router import AIRouter
 # 6. KHỞI TẠO FASTAPI & MIDDLEWARE BẢO MẬT
 # ==============================================================================
 app = FastAPI(title="V-ACT Private Practice Platform")
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+@app.middleware("http")
+async def add_performance_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800")
+    elif path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-cache, no-store, must-revalidate")
+    return response
 
 @app.on_event("startup")
 async def app_startup():
@@ -1290,19 +1329,28 @@ class AdminSettingsRequest(BaseModel):
 # ==============================================================================
 # 8. CÁC API ENDPOINTS
 # ==============================================================================
-@app.get("/", response_class=HTMLResponse)
-async def serve_spa(request: Request):
-    html_path = Path(__file__).resolve().parent / "templates" / "index.html"
-    page_html = html_path.read_text(encoding="utf-8")
+_CACHED_SPA_TEMPLATE: Optional[str] = None
+
+
+def get_spa_html(request: Request) -> str:
+    global _CACHED_SPA_TEMPLATE
+    if _CACHED_SPA_TEMPLATE is None:
+        html_path = Path(__file__).resolve().parent / "templates" / "index.html"
+        _CACHED_SPA_TEMPLATE = html_path.read_text(encoding="utf-8")
     base_url = get_public_base_url(request)
     verification_token = os.getenv("GOOGLE_SITE_VERIFICATION", "").strip()
     verification_meta = (
         f'<meta name="google-site-verification" content="{html_module.escape(verification_token, quote=True)}" />'
         if verification_token else ""
     )
-    page_html = page_html.replace("__PUBLIC_BASE_URL__", html_module.escape(base_url, quote=True))
+    page_html = _CACHED_SPA_TEMPLATE.replace("__PUBLIC_BASE_URL__", html_module.escape(base_url, quote=True))
     page_html = page_html.replace("__GOOGLE_SITE_VERIFICATION_META__", verification_meta)
-    return HTMLResponse(content=page_html)
+    return page_html
+
+
+@app.get("/", response_class=HTMLResponse)
+async def serve_spa(request: Request):
+    return HTMLResponse(content=get_spa_html(request), headers={"Cache-Control": "no-cache"})
 
 
 @app.api_route("/cron/ping", methods=["GET", "HEAD"], include_in_schema=False)
@@ -1403,33 +1451,58 @@ async def api_change_password(
     }
 
 
+_EXAM_SECTION_COUNTS_CACHE: Dict[int, Dict[str, int]] = {}
+
+
 @app.get("/api/exams")
 async def api_list_exams(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    exams = db.query(Exam).order_by(Exam.id.desc()).all()
-    subs = db.query(Submission).filter(
+    exam_rows = db.query(
+        Exam.id,
+        Exam.title,
+        Exam.description,
+        Exam.duration_minutes,
+        Exam.total_questions,
+        Exam.source_id,
+        Exam.created_at
+    ).order_by(Exam.id.desc()).all()
+
+    missing_ids = [ex.id for ex in exam_rows if ex.id not in _EXAM_SECTION_COUNTS_CACHE]
+    if missing_ids:
+        missing_exams = db.query(Exam.id, Exam.questions_json).filter(Exam.id.in_(missing_ids)).all()
+        for mid, q_json in missing_exams:
+            try:
+                q_list = json.loads(q_json or "[]")
+            except Exception:
+                q_list = []
+            sc = {}
+            for q in q_list:
+                sec = str(q.get("section") or "Tư duy khoa học")
+                sc[sec] = sc.get(sec, 0) + 1
+            _EXAM_SECTION_COUNTS_CACHE[mid] = sc
+
+    subs = db.query(
+        Submission.id,
+        Submission.exam_id,
+        Submission.scope_name,
+        Submission.total_score,
+        Submission.section_scores_json
+    ).filter(
         Submission.user_id == current_user.id
     ).order_by(Submission.created_at.asc(), Submission.id.asc()).all()
 
-    sub_map: Dict[int, List[Submission]] = {}
+    sub_map: Dict[int, List[Any]] = {}
     for s in subs:
         sub_map.setdefault(s.exam_id, []).append(s)
     source_name_by_id = dict(db.query(ExamSource.id, ExamSource.name).all())
     section_order = ("Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học")
 
     result = []
-    for ex in exams:
+    for ex in exam_rows:
         all_user_subs = sub_map.get(ex.id, [])
         full_subs = [s for s in all_user_subs if (s.scope_name or "full") == "full"]
         best_score = max((s.total_score for s in full_subs), default=None)
         last_score = full_subs[-1].total_score if full_subs else None
-        try:
-            exam_questions_for_counts = json.loads(ex.questions_json or "[]")
-        except (TypeError, json.JSONDecodeError):
-            exam_questions_for_counts = []
-        section_counts = {}
-        for question in exam_questions_for_counts:
-            section = str(question.get("section") or "Tư duy khoa học")
-            section_counts[section] = section_counts.get(section, 0) + 1
+        section_counts = _EXAM_SECTION_COUNTS_CACHE.get(ex.id, {})
 
         completed_section_set = set()
         for s in all_user_subs:
@@ -1732,14 +1805,24 @@ async def api_list_submissions(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    rows = db.query(Submission).filter(
+    rows = db.query(
+        Submission.id,
+        Submission.exam_id,
+        Submission.mode,
+        Submission.time_spent_seconds,
+        Submission.total_score,
+        Submission.correct_count,
+        Submission.total_questions,
+        Submission.scope_name,
+        Submission.section_scores_json,
+        Submission.created_at
+    ).filter(
         Submission.user_id == current_user.id
     ).order_by(Submission.created_at.desc(), Submission.id.desc()).limit(100).all()
     exam_ids = {row.exam_id for row in rows}
-    exam_titles = {
-        exam.id: exam.title
-        for exam in db.query(Exam).filter(Exam.id.in_(exam_ids)).all()
-    } if exam_ids else {}
+    exam_titles = dict(
+        db.query(Exam.id, Exam.title).filter(Exam.id.in_(exam_ids)).all()
+    ) if exam_ids else {}
     return {
         "submissions": [
             {
@@ -2526,6 +2609,22 @@ async def api_coop_join_room(req: CoopJoinRoomRequest, current_user: User = Depe
     db.commit()
     await _broadcast_coop_refresh(room.id)
     return {"ok": True, "room_id": room.id, "code": room.code}
+
+
+@app.get("/api/coop/rooms/by-code/{code}")
+async def api_coop_room_by_code(code: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    clean_code = re.sub(r"[^A-Z0-9]", "", code.upper())
+    room = db.query(CoopRoom).filter(CoopRoom.code == clean_code).first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phòng với mã này.")
+    return {
+        "room_id": room.id,
+        "code": room.code,
+        "status": room.status,
+        "exam_title": room.exam_title,
+        "scope_name": room.scope_name or "full",
+        "is_finished": room.status == "finished"
+    }
 
 
 @app.get("/api/coop/rooms/{room_id}/state")
@@ -3353,6 +3452,7 @@ async def api_admin_save_exam(
         db.add(ex)
     db.commit()
     db.refresh(ex)
+    _EXAM_SECTION_COUNTS_CACHE.pop(ex.id, None)
     return {"ok": True, "exam_id": ex.id}
 
 
@@ -3372,6 +3472,7 @@ async def api_admin_delete_exam(
     db.query(Mistake).filter(Mistake.exam_id == exam_id).delete()
     db.query(Exam).filter(Exam.id == exam_id).delete()
     db.commit()
+    _EXAM_SECTION_COUNTS_CACHE.pop(exam_id, None)
     return {"ok": True}
 
 
@@ -3483,6 +3584,7 @@ async def api_admin_save_settings(
         if legacy_gate:
             db.delete(legacy_gate)
             db.commit()
+        invalidate_gate_password_cache()
 
     # Blank API-key inputs mean "keep existing". Secrets are never returned to the browser.
     for field, val in values.items():
@@ -3506,6 +3608,13 @@ async def api_admin_save_settings(
                 raise HTTPException(status_code=400, detail="Tên model xKiro không được vượt quá 128 ký tự.")
             set_setting(db, field, val.strip())
     return {"ok": True}
+
+
+@app.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)
+async def serve_spa_catch_all(request: Request, full_path: str):
+    if full_path.startswith(("api/", "static/", "ws/", "docs", "redoc", "openapi.json")):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return HTMLResponse(content=get_spa_html(request), headers={"Cache-Control": "no-cache"})
 
 
 if __name__ == "__main__":

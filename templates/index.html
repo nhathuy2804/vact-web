@@ -29,6 +29,14 @@
   <!-- Google Search Console: set GOOGLE_SITE_VERIFICATION on Render to insert its exact token here. -->
   __GOOGLE_SITE_VERIFICATION_META__
 
+  <!-- Preconnect to CDNs for rapid asset fetching -->
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="dns-prefetch" href="https://cdn.jsdelivr.net" />
+  <link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin />
+  <link rel="dns-prefetch" href="https://cdn.tailwindcss.com" />
+  <link rel="preconnect" href="https://unpkg.com" crossorigin />
+  <link rel="dns-prefetch" href="https://unpkg.com" />
+
   <!-- Google Fonts: Be Vietnam Pro (Vietnamese-first UI) & JetBrains Mono (Tabular timers/scores) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -98,20 +106,6 @@
 
   <!-- Sanitize Markdown/AI output before inserting it into Alpine x-html -->
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js"></script>
-
-  <!-- PDF.js v6 (module build). The importer awaits this promise before reading a PDF. -->
-  <script>
-    window.pdfjsReady = import('https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/build/pdf.mjs')
-      .then(pdfjs => {
-        pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/build/pdf.worker.mjs';
-        window.pdfjsLib = pdfjs;
-        return pdfjs;
-      })
-      .catch(error => {
-        window.pdfjsLoadError = error;
-        return null;
-      });
-  </script>
 
   <!-- Local MathJax fallback: formulas still render when public CDNs are blocked.
        The local bundle and its fonts are served by this app, not fetched at runtime. -->
@@ -1656,19 +1650,19 @@
     <!-- =================================================================== -->
     <main x-show="activeTab === 'admin'" class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-7 flex-1 space-y-6">
       <div class="flex flex-wrap items-center gap-2 border-b border-[#E5E0D5] pb-4">
-        <button @click="adminSubTab = 'importer'"
+        <button @click="switchAdminSubTab('importer')"
           :class="adminSubTab === 'importer' ? 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:border-[#D0C8B8] hover:text-[#18181B]'"
           class="px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition inline-flex items-center gap-2">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
           1. Nhập & Chỉnh sửa Đề
         </button>
-        <button @click="adminSubTab = 'users'; loadAdminUsers()"
+        <button @click="switchAdminSubTab('users')"
           :class="adminSubTab === 'users' ? 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:border-[#D0C8B8] hover:text-[#18181B]'"
           class="px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition inline-flex items-center gap-2">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
           2. Quản lý & Xóa Dữ liệu
         </button>
-        <button @click="adminSubTab = 'settings'; loadAdminSettings()"
+        <button @click="switchAdminSubTab('settings')"
           :class="adminSubTab === 'settings' ? 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:border-[#D0C8B8] hover:text-[#18181B]'"
           class="px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition inline-flex items-center gap-2">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
@@ -2471,6 +2465,7 @@
 
         activeTab: 'library',
         adminSubTab: 'importer',
+        pendingRoutePath: '',
 
         exams: [],
         examSources: [],
@@ -2666,9 +2661,7 @@
           // Keep math rendering synchronized with Alpine's asynchronous x-html/x-for updates.
           window.__vactAppInstance = this;
           this.initMathObserver();
-          // Persist the current draft when the tab is refreshed or closed.
-          // If the browser restores this page from BFCache, restart its timer only
-          // after the user returns to the active exam room.
+
           if (!this._vactDraftLifecycleBound) {
             this._vactDraftLifecycleBound = true;
             window.addEventListener('pagehide', () => {
@@ -2685,28 +2678,66 @@
                 this.startTimerLoop();
               }
             });
+            window.addEventListener('popstate', () => {
+              this.applyRouteFromUrl(false);
+            });
           }
+
           const savedGate = localStorage.getItem('vact_gate_pwd');
           if (savedGate) {
+            this.gatePassword = savedGate;
             this.gatePasswordInput = savedGate;
-            await this.unlockGate(true);
+            this.gateUnlocked = true;
           }
+
           const savedToken = localStorage.getItem('vact_token');
           const savedUser = localStorage.getItem('vact_user');
           if (savedToken && savedUser && this.gateUnlocked) {
             try {
               this.token = savedToken;
               this.currentUser = JSON.parse(savedUser);
-              await this.loadLibrary();
-              await this.loadMistakes();
-              await this.loadStudyNotes();
-              if (this.currentUser?.role === 'admin') {
-                this.loadAdminFeedbacks();
-              }
+
+              // 1. Tải ngay giao diện và dữ liệu theo đúng đường dẫn URL
+              await this.applyRouteFromUrl(true);
+
+              // 2. Chạy tải ngầm các dữ liệu phụ không gây cản trở trải nghiệm ban đầu
+              Promise.all([
+                this.loadStudyNotes(),
+                this.currentUser?.role === 'admin' ? this.loadAdminFeedbacks() : null
+              ]).catch(() => {});
             } catch (e) {
               this.logout();
             }
+          } else {
+            const path = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+            if (path !== '/') {
+              this.pendingRoutePath = path;
+            }
           }
+        },
+
+        tabToPath(tab, subTab = null) {
+          if (tab === 'library') return '/';
+          if (tab === 'practice') return '/practice';
+          if (tab === 'coop') {
+            if (this.coopRoom?.code) return '/room/' + encodeURIComponent(this.coopRoom.code);
+            return '/coop';
+          }
+          if (tab === 'dashboard') return '/dashboard';
+          if (tab === 'mistakes') return '/mistakes';
+          if (tab === 'study_notes') return '/study-notes';
+          if (tab === 'history') return '/history';
+          if (tab === 'feedback') return '/feedback';
+          if (tab === 'admin_feedback') return '/admin/feedback';
+          if (tab === 'admin') {
+            const sub = subTab || this.adminSubTab || 'importer';
+            return sub === 'importer' ? '/admin' : '/admin/' + sub;
+          }
+          if (tab === 'exam_room') {
+            if (this.currentExam?.id) return '/exam/' + this.currentExam.id;
+            return '/';
+          }
+          return '/';
         },
 
         headers() {
@@ -2735,6 +2766,10 @@
             this.gatePassword = this.gatePasswordInput;
             this.gateUnlocked = true;
             localStorage.setItem('vact_gate_pwd', this.gatePassword);
+
+            if (this.token && this.currentUser) {
+              await this.applyRouteFromUrl(true);
+            }
           } catch (e) {
             if (!silent) this.gateError = 'Lỗi kết nối tới máy chủ.';
           }
@@ -2765,12 +2800,18 @@
             this.currentUser = data.user;
             localStorage.setItem('vact_token', this.token);
             localStorage.setItem('vact_user', JSON.stringify(this.currentUser));
-            await this.loadLibrary();
-            await this.loadMistakes();
-            await this.loadStudyNotes();
-            if (this.currentUser?.role === 'admin') {
-              this.loadAdminFeedbacks();
+
+            if (this.pendingRoutePath) {
+              const target = this.pendingRoutePath;
+              this.pendingRoutePath = '';
+              history.replaceState(null, '', target);
             }
+
+            await this.applyRouteFromUrl(true);
+            Promise.all([
+              this.loadStudyNotes(),
+              this.currentUser?.role === 'admin' ? this.loadAdminFeedbacks() : null
+            ]).catch(() => {});
           } catch (e) {
             this.authError = 'Không thể kết nối máy chủ.';
           }
@@ -2789,15 +2830,26 @@
           this.currentUser = null;
           this.currentExam = null;
           this.activeTab = 'library';
+          if (window.location.pathname !== '/') {
+            history.pushState(null, '', '/');
+          }
         },
 
-        async switchTab(tab) {
+        async switchTab(tab, updateUrl = true) {
           if (this.coopRoom && tab !== 'coop') {
             if (!confirm('Bạn đang ở trong phòng Coop. Rời giao diện này sẽ rời phòng và không còn nhận cập nhật trực tiếp. Tiếp tục?')) return;
             await this.leaveCoopRoom(false);
           }
           this.sidebarOpen = false;
           this.activeTab = tab;
+
+          if (updateUrl) {
+            const targetPath = this.tabToPath(tab);
+            if (window.location.pathname !== targetPath) {
+              history.pushState({ tab, subTab: this.adminSubTab }, '', targetPath);
+            }
+          }
+
           if (tab === 'library') await this.loadLibrary();
           if (tab === 'practice' && !this.exams.length) await this.loadLibrary();
           if (tab === 'coop') { if (!this.exams.length) await this.loadLibrary(); await this.loadCoopHome(); }
@@ -2809,6 +2861,108 @@
           if (tab !== 'exam_room') this.clearStudySelection();
           if (tab === 'dashboard') await this.loadDashboard();
           this.$nextTick(() => this.renderAllMath());
+        },
+
+        switchAdminSubTab(sub, updateUrl = true) {
+          this.adminSubTab = sub;
+          if (sub === 'users') this.loadAdminUsers();
+          if (sub === 'settings') this.loadAdminSettings();
+          if (updateUrl && this.activeTab === 'admin') {
+            const targetPath = sub === 'importer' ? '/admin' : '/admin/' + sub;
+            if (window.location.pathname !== targetPath) {
+              history.pushState({ tab: 'admin', subTab: sub }, '', targetPath);
+            }
+          }
+        },
+
+        async applyRouteFromUrl(isInitial = false) {
+          const rawPath = window.location.pathname || '/';
+          const path = rawPath.replace(/\/+$/, '') || '/';
+
+          // 1. Kiểm tra URL phòng thi Coop: /room/{code} hoặc /coop/room/{code}
+          const roomMatch = path.match(/^\/(?:coop\/)?room\/([A-Za-z0-9]+)$/i);
+          if (roomMatch) {
+            const code = roomMatch[1].toUpperCase();
+            if (this.token && this.gateUnlocked) {
+              await this.joinAndEnterRoomByCode(code);
+            } else {
+              this.pendingRoutePath = path;
+            }
+            return;
+          }
+
+          // 2. Kiểm tra URL phòng thi Solo: /exam/{id}
+          const examMatch = path.match(/^\/exam\/(\d+)$/);
+          if (examMatch) {
+            const examId = Number(examMatch[1]);
+            if (this.token && this.gateUnlocked) {
+              if (!this.currentExam || this.currentExam.id !== examId) {
+                await this.startExam(examId, 'countdown');
+              }
+            } else {
+              this.pendingRoutePath = path;
+            }
+            return;
+          }
+
+          // 3. Kiểm tra URL Admin có phân quyền bảo vệ
+          if (path.startsWith('/admin')) {
+            if (this.currentUser && this.currentUser.role !== 'admin') {
+              alert('Bạn không có quyền truy cập trang quản trị.');
+              return this.switchTab('library', true);
+            }
+            if (path === '/admin/feedback') {
+              return this.switchTab('admin_feedback', false);
+            }
+            if (path === '/admin/users') {
+              this.adminSubTab = 'users';
+              this.loadAdminUsers();
+              return this.switchTab('admin', false);
+            }
+            if (path === '/admin/settings') {
+              this.adminSubTab = 'settings';
+              this.loadAdminSettings();
+              return this.switchTab('admin', false);
+            }
+            this.adminSubTab = 'importer';
+            return this.switchTab('admin', false);
+          }
+
+          // 4. Ánh xạ các Tab thông thường
+          const routeMap = {
+            '/': 'library',
+            '/practice': 'practice',
+            '/coop': 'coop',
+            '/dashboard': 'dashboard',
+            '/mistakes': 'mistakes',
+            '/study-notes': 'study_notes',
+            '/notes': 'study_notes',
+            '/history': 'history',
+            '/feedback': 'feedback'
+          };
+
+          const targetTab = routeMap[path] || 'library';
+          if (targetTab !== this.activeTab || isInitial) {
+            await this.switchTab(targetTab, false);
+          }
+        },
+
+        async joinAndEnterRoomByCode(code) {
+          this.showGlobalLoading('Đang vào phòng…', 'Đang kết nối tới mã phòng ' + code);
+          try {
+            const resp = await fetch('/api/coop/rooms/join', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({ code })
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.detail || 'Không thể tham gia phòng.');
+            await this.enterCoopRoom(data.room_id);
+          } catch (err) {
+            this.hideGlobalLoading();
+            alert(err.message || 'Không tìm thấy phòng.');
+            await this.switchTab('coop', true);
+          }
         },
 
         async loadDashboard() {
@@ -3087,6 +3241,9 @@
           this.saveExamDraft();
 
           this.activeTab = 'exam_room';
+          if (window.location.pathname !== '/exam/' + examId) {
+            history.pushState({ tab: 'exam_room', examId }, '', '/exam/' + examId);
+          }
           this.$nextTick(() => this.renderAllMath());
           if (restoredDraft) {
             this.parseStatusText = '';
@@ -3369,6 +3526,12 @@
             this.coopCurrentQuestionNumber = this.coopRoomQuestions[0]?.number || 1;
             this.coopAiBusy = false;
             this.activeTab = 'coop';
+            if (this.coopRoom?.code) {
+              const roomPath = '/room/' + encodeURIComponent(this.coopRoom.code);
+              if (window.location.pathname !== roomPath) {
+                history.pushState({ tab: 'coop', roomCode: this.coopRoom.code }, '', roomPath);
+              }
+            }
             this.startCoopPolling();
             this.$nextTick(() => this.renderAllMath());
           } catch (error) { this.coopError = error.message || 'Không mở được phòng.'; await this.loadCoopHome(); }
@@ -3720,13 +3883,21 @@
           this.stopCoopPolling();
           try { await fetch(`/api/coop/rooms/${roomId}/leave`, { method: 'POST', headers: this.headers() }); } catch (_) {}
           this.coopRoom = null; this.coopRoomQuestions = []; this.coopMembers = []; this.coopAnswers = {}; this.coopMessages = []; this.coopLastMessageId = 0;
+          if (window.location.pathname.startsWith('/room/') || window.location.pathname.startsWith('/coop/room/')) {
+            history.pushState({ tab: 'coop' }, '', '/coop');
+          }
           if (confirmLeave) await this.loadCoopHome();
         },
 
         async copyCoopCode() {
           if (!this.coopRoom?.code) return;
-          try { await navigator.clipboard.writeText(this.coopRoom.code); alert('Đã sao chép mã phòng ' + this.coopRoom.code); }
-          catch (_) { prompt('Sao chép mã phòng:', this.coopRoom.code); }
+          const shareUrl = window.location.origin + '/room/' + encodeURIComponent(this.coopRoom.code);
+          try {
+            await navigator.clipboard.writeText(shareUrl);
+            alert('Đã sao chép liên kết phòng:\n' + shareUrl + '\n(Mã: ' + this.coopRoom.code + ')');
+          } catch (_) {
+            prompt('Sao chép liên kết phòng:', shareUrl);
+          }
         },
 
         async sendCoopMessage() {
@@ -4318,6 +4489,18 @@
           }
           let pdfLoadingTask = null;
           try {
+            if (!window.pdfjsLib && !window.pdfjsReady) {
+              window.pdfjsReady = import('https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/build/pdf.mjs')
+                .then(pdfjs => {
+                  pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/build/pdf.worker.mjs';
+                  window.pdfjsLib = pdfjs;
+                  return pdfjs;
+                })
+                .catch(error => {
+                  window.pdfjsLoadError = error;
+                  return null;
+                });
+            }
             const pdfjs = window.pdfjsLib || (window.pdfjsReady ? await window.pdfjsReady : null);
             if (!pdfjs) throw new Error(window.pdfjsLoadError ? `Không tải được PDF.js: ${window.pdfjsLoadError.message}` : 'Không tải được PDF.js. Kiểm tra kết nối CDN rồi tải lại trang.');
 
