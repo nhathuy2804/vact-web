@@ -2427,6 +2427,23 @@
             </div>
           </div>
 
+          <!-- Thanh tùy chọn đính kèm ảnh & chuyển Model Thị giác -->
+          <div class="px-3 py-2 bg-[#F3EFE6] border-t border-[#E5E0D5] flex items-center justify-between text-xs">
+            <label class="flex items-center gap-2 cursor-pointer select-none">
+              <input type="checkbox" x-model="aiIncludeImage" class="rounded border-[#D0C8B8] text-[#C83228] focus:ring-0 focus:ring-offset-0">
+              <span class="text-xs font-medium text-[#18181B] flex items-center gap-1.5">
+                <span>Kèm hình ảnh câu hỏi</span>
+                <span class="text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold"
+                  :class="aiIncludeImage ? 'bg-[#FDF2F1] text-[#C83228] border border-[#F3C5C0]' : 'bg-white text-[#71717A] border border-[#E5E0D5]'"
+                  x-text="aiIncludeImage ? 'Model Thị giác' : 'Model Văn bản nhanh'"></span>
+              </span>
+            </label>
+            <template x-if="aiQuestionActiveImages && aiQuestionActiveImages.length > 0">
+              <span class="text-[11px] text-[#8E6518] bg-[#FBF6E9] px-2 py-0.5 rounded border border-[#E5D9BC] font-medium"
+                x-text="`Đề có ${aiQuestionActiveImages.length} ảnh`"></span>
+            </template>
+          </div>
+
           <form @submit.prevent="sendAiMessage()" class="p-3 bg-white border-t border-[#E5E0D5] flex gap-2">
             <input type="text" x-model="aiInput" placeholder="Ví dụ: Giải câu 61, vì sao chọn B?..."
               class="vact-input flex-1 px-3.5 py-2 text-xs sm:text-sm" />
@@ -2582,7 +2599,8 @@
   <!-- ===================================================================== -->
   <!-- 1. Nút nổi mở Bảng trắng (Floating Action Button) khi ở exam_room hoặc coop -->
   <div x-show="['exam_room', 'coop'].includes(activeTab) && !whiteboardOpen" x-cloak
-    class="fixed bottom-6 right-6 z-40">
+    class="fixed z-40 transition-all duration-200"
+    :class="aiChatOpen ? 'bottom-5 left-5 sm:left-auto sm:right-[465px] sm:bottom-5' : 'bottom-20 right-5 sm:bottom-20 sm:right-6'">
     <button type="button" @click="openWhiteboard()"
       class="p-3.5 rounded-full bg-[#18181B] hover:bg-[#27272A] text-white shadow-xl flex items-center gap-2 transition hover:scale-105 border border-white/20 group"
       title="Mở Bảng trắng / Nháp">
@@ -2593,7 +2611,8 @@
 
   <!-- 2. Nút nổi khi Bảng trắng đang thu nhỏ (Minimized) -->
   <div x-show="['exam_room', 'coop'].includes(activeTab) && whiteboardOpen && whiteboardMinimized" x-cloak
-    class="fixed bottom-6 right-6 z-[60]">
+    class="fixed z-[60] transition-all duration-200"
+    :class="aiChatOpen ? 'bottom-5 left-5 sm:left-auto sm:right-[465px] sm:bottom-5' : 'bottom-20 right-5 sm:bottom-20 sm:right-6'">
     <button type="button" @click="whiteboardMinimized = false; $nextTick(() => resizeWhiteboardCanvas())"
       class="px-4 py-2.5 rounded-full bg-[#18181B] hover:bg-[#27272A] text-white shadow-2xl flex items-center gap-2 border border-white/20 transition hover:scale-105">
       <span>✏️</span>
@@ -3172,6 +3191,7 @@
         aiExamId: null,
         aiQuestionNumber: null,
         aiInput: '',
+        aiIncludeImage: false,
         aiLoading: false,
         aiMessages: [
           { role: 'assistant', content: 'Chào bạn! Khi đang làm đề, bạn có thể mở trợ lý và hỏi trực tiếp **“giải câu 61”**. Mình sẽ tự lấy phần chữ, đoạn dẫn và phương án từ đề đang mở — không gửi hình ảnh và không dùng Vision. Bạn cũng có thể bấm “Hỏi AI câu này” ngay trên từng câu.' }
@@ -5793,6 +5813,7 @@
           this.aiActiveLabel = `Câu ${q.number} (${this.aiActiveSection})`;
           this.aiExamId = this.activeTab === 'exam_room' ? (this.currentExam?.id || null) : null;
           this.aiQuestionNumber = this.aiExamId ? (Number(q.number) || null) : null;
+          this.aiIncludeImage = false;
           
           this.aiQuestionActiveImages = [];
           if (q.image_data) this.aiQuestionActiveImages.push(q.image_data);
@@ -5815,7 +5836,7 @@
           const hasImages = this.aiQuestionActiveImages.length > 0;
           this.aiMessages.push({
             role: 'assistant',
-            content: `Mình đã nạp **Câu ${q.number} (${this.aiActiveSection})**${hasImages ? ' cùng hình ảnh minh họa / hình vẽ lời giải' : ''}. Bạn có thể hỏi trực tiếp cách giải, phân tích hình vẽ, công thức hoặc các phương án.`
+            content: `Mình đã nạp **Câu ${q.number} (${this.aiActiveSection})**${hasImages ? ' (câu này có hình ảnh minh họa; bạn có thể tick chọn “Kèm hình ảnh câu hỏi” bên dưới nếu muốn AI phân tích trực tiếp hình vẽ)' : ''}. Bạn có thể hỏi trực tiếp cách giải, công thức hoặc các phương án.`
           });
           this.$nextTick(() => this.renderAllMath());
         },
@@ -5855,7 +5876,8 @@
                 exam_id: this.aiExamId,
                 question_number: this.aiQuestionNumber,
                 user_message: text,
-                images_b64: (this.aiQuestionActiveImages && this.aiQuestionActiveImages.length) ? this.aiQuestionActiveImages : []
+                include_images: !!this.aiIncludeImage,
+                images_b64: (this.aiIncludeImage && this.aiQuestionActiveImages && this.aiQuestionActiveImages.length) ? this.aiQuestionActiveImages : []
               })
             });
             const data = await resp.json();

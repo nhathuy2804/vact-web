@@ -1319,6 +1319,7 @@ class ChatTutorRequest(BaseModel):
     question_number: Optional[int] = None
     user_message: str
     images_b64: Optional[List[str]] = Field(default_factory=list)
+    include_images: bool = False
 
 
 class CreateFeedbackRequest(BaseModel):
@@ -3282,7 +3283,7 @@ async def api_ai_chat(
     section = req.section or "Toán học"
     question_context = (req.question_context or "").strip()
     chat_images: List[str] = []
-    if req.images_b64:
+    if req.include_images and req.images_b64:
         for img in req.images_b64:
             if isinstance(img, str) and (img.startswith("data:image/") or img.startswith("http")):
                 chat_images.append(img)
@@ -3327,20 +3328,22 @@ async def api_ai_chat(
                 "tự trình bày lập luận độc lập và không khẳng định đó là lời giải gốc."
             )
 
-        if question.get("image_data"):
-            chat_images.append(question["image_data"])
-        if question.get("explanation_image_data"):
-            chat_images.append(question["explanation_image_data"])
-        for opt_k in "ABCD":
-            opt_v = question.get("options", {}).get(opt_k, "")
-            if isinstance(opt_v, str) and "data:image/" in opt_v:
-                for match in re.findall(r"data:image/[^;]+;base64,[A-Za-z0-9+/=]+", opt_v):
-                    chat_images.append(match)
+        # Only inject question images when the user manually ticked include_images
+        if req.include_images:
+            if question.get("image_data"):
+                chat_images.append(question["image_data"])
+            if question.get("explanation_image_data"):
+                chat_images.append(question["explanation_image_data"])
+            for opt_k in "ABCD":
+                opt_v = question.get("options", {}).get(opt_k, "")
+                if isinstance(opt_v, str) and "data:image/" in opt_v:
+                    for match in re.findall(r"data:image/[^;]+;base64,[A-Za-z0-9+/=]+", opt_v):
+                        chat_images.append(match)
 
-        if chat_images:
-            context_parts.append(
-                f"[ĐÃ KÈM THEO {len(chat_images)} HÌNH ẢNH QUA KÊNH VISION]: Hình ảnh đề bài / hình vẽ trong phần giải thích / phương án đã được truyền cho AI. Hãy quan sát kỹ các chi tiết đồ thị, số liệu, trục toạ độ, hình vẽ hình học trong ảnh để hướng dẫn giải chi tiết và trực quan nhất."
-            )
+            if chat_images:
+                context_parts.append(
+                    f"[ĐÃ KÈM THEO {len(chat_images)} HÌNH ẢNH QUA KÊNH VISION]: Hình ảnh đề bài / hình vẽ trong phần giải thích / phương án đã được truyền cho AI. Hãy quan sát kỹ các chi tiết đồ thị, số liệu, trục toạ độ, hình vẽ hình học trong ảnh để hướng dẫn giải chi tiết và trực quan nhất."
+                )
         question_context = "\n".join(context_parts)
 
     dedup_images: List[str] = []
