@@ -1,0 +1,75 @@
+{
+  ".impeccable/design.json": {
+    "mtime": 1794497656.2119513,
+    "seen": 1795317602.5956686,
+    "ast_hash": "3d8065b996874819ebfcde2d95d4a14a",
+    "semantic_hash": "3d8065b996874819ebfcde2d95d4a14a",
+    "ast_empty": true
+  },
+  "app.py": {
+    "mtime": 1795317427.4821098,
+    "seen": 1795317602.5956855,
+    "ast_hash": "f5310271d826282f9fc14cfd78962620",
+    "semantic_hash": "f5310271d826282f9fc14cfd78962620"
+  },
+  "docs/crop_pdf_regions.py": {
+    "mtime": 1794028271.5567374,
+    "seen": 1795317602.5961702,
+    "ast_hash": "8579d720aaa8f35ad562f19182a82b09",
+    "semantic_hash": "8579d720aaa8f35ad562f19182a82b09"
+  },
+  "models/__init__.py": {
+    "mtime": 1794239912.4579403,
+    "seen": 1795317602.5963836,
+    "ast_hash": "9261f3a2952dea57188b411c19ce96c2",
+    "semantic_hash": "9261f3a2952dea57188b411c19ce96c2"
+  },
+  "render.yaml": {
+    "mtime": 1794240295.5510488,
+    "seen": 1795317602.596561,
+    "ast_hash": "93a750ae9ea30f8fc519942d014561da",
+    "semantic_hash": "93a750ae9ea30f8fc519942d014561da"
+  },
+  "routes/__init__.py": {
+    "mtime": 1794239937.2417786,
+    "seen": 1795317602.5967274,
+    "ast_hash": "67c9b92ef75d0d427b31f0120fe71423",
+    "semantic_hash": "67c9b92ef75d0d427b31f0120fe71423"
+  },
+  "routes/auth.py": {
+    "mtime": 1794239932.0331888,
+    "seen": 1795317602.596887,
+    "ast_hash": "39c9f2e7b420cb7f3d22b8274214cf85",
+    "semantic_hash": "39c9f2e7b420cb7f3d22b8274214cf85"
+  },
+  "services/__init__.py": {
+    "mtime": 1794239937.2427647,
+    "seen": 1795317602.5970469,
+    "ast_hash": "309cca9601a2cfe26eaa88fe698c8280",
+    "semantic_hash": "309cca9601a2cfe26eaa88fe698c8280"
+  },
+  "services/ai_router.py": {
+    "mtime": 1794480540.3416183,
+    "seen": 1795317602.5972068,
+    "ast_hash": "984589dd1e81ef7aa096d14aa60f89f5",
+    "semantic_hash": "984589dd1e81ef7aa096d14aa60f89f5"
+  },
+  "services/coop_realtime.py": {
+    "mtime": 1794239955.03131,
+    "seen": 1795317602.5974014,
+    "ast_hash": "d8e1bd424f192df1f3bc45afff0f5c13",
+    "semantic_hash": "d8e1bd424f192df1f3bc45afff0f5c13"
+  },
+  "static/mathjax/output/chtml/fonts/tex.js": {
+    "mtime": 1794028271.6822407,
+    "seen": 1795317602.5975597,
+    "ast_hash": "325091e70a8c0dce36171d43d75b4c18",
+    "semantic_hash": "325091e70a8c0dce36171d43d75b4c18"
+  },
+  "static/mathjax/tex-chtml.js": {
+    "mtime": 1794028271.666692,
+    "seen": 1795317602.5977557,
+    "ast_hash": "dff7ce905f13c71637cd9931e4b3d6b8",
+    "semantic_hash": "dff7ce905f13c71637cd9931e4b3d6b8"
+  }
+}

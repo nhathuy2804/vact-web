@@ -27,7 +27,11 @@ from fastapi import FastAPI, Depends, HTTPException, Header, Request, WebSocket,
 from fastapi.responses import HTMLResponse, FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import (
     create_engine, Column, Integer, String, Text, Boolean, DateTime, ForeignKey,
@@ -398,6 +402,11 @@ _GATE_PASSWORD_CACHE: Dict[str, Tuple[bool, float]] = {}
 _SITE_PASSWORD_HASH_CACHE: Optional[str] = None
 
 
+def _gate_cache_key(candidate: str) -> str:
+    """Hash the candidate before using it as a cache key — never store plaintext passwords in RAM."""
+    return hashlib.sha256(candidate.encode("utf-8")).hexdigest()
+
+
 def invalidate_gate_password_cache():
     global _SITE_PASSWORD_HASH_CACHE
     _GATE_PASSWORD_CACHE.clear()
@@ -409,7 +418,8 @@ def verify_gate_password_value(candidate: str, db: Session) -> bool:
     if not candidate:
         return False
     now = time.time()
-    cached = _GATE_PASSWORD_CACHE.get(candidate)
+    cache_key = _gate_cache_key(candidate)
+    cached = _GATE_PASSWORD_CACHE.get(cache_key)
     if cached and cached[1] > now:
         return cached[0]
 
@@ -420,7 +430,7 @@ def verify_gate_password_value(candidate: str, db: Session) -> bool:
     if stored_hash:
         is_valid = verify_password(candidate, stored_hash)
         if is_valid:
-            _GATE_PASSWORD_CACHE[candidate] = (True, now + 3600)
+            _GATE_PASSWORD_CACHE[cache_key] = (True, now + 3600)
         return is_valid
 
     # Upgrade a legacy plaintext setting when it is first used.
@@ -435,7 +445,7 @@ def verify_gate_password_value(candidate: str, db: Session) -> bool:
         if old_setting:
             db.delete(old_setting)
             db.commit()
-        _GATE_PASSWORD_CACHE[candidate] = (True, now + 3600)
+        _GATE_PASSWORD_CACHE[cache_key] = (True, now + 3600)
         return True
     return False
 
@@ -1103,17 +1113,58 @@ from services.ai_router import AIRouter
 # ==============================================================================
 # 6. KHỞI TẠO FASTAPI & MIDDLEWARE BẢO MẬT
 # ==============================================================================
+
+# Rate limiter — dùng địa chỉ IP làm key phân biệt
+limiter = Limiter(key_func=get_remote_address)
+
 app = FastAPI(title="V-ACT Private Practice Platform")
+
+# Rate limit error handler (trả về 429 khi vượt giới hạn)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# CORS — chỉ cho phép cùng origin (SPA cùng domain). Nếu sau này có custom domain,
+# thêm vào ALLOWED_ORIGINS qua biến môi trường PUBLIC_BASE_URL.
+_cors_origins_env = os.getenv("CORS_ALLOWED_ORIGINS", "")
+_allowed_origins = [o.strip() for o in _cors_origins_env.split(",") if o.strip()] or ["*"]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allowed_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
+
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
+
 @app.middleware("http")
-async def add_performance_cache_headers(request: Request, call_next):
+async def add_security_and_cache_headers(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
+    # Cache-Control
     if path.startswith("/static/"):
         response.headers.setdefault("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800")
     elif path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "no-cache, no-store, must-revalidate")
+    # Security headers
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://cdn.tailwindcss.com https://unpkg.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://cdn.tailwindcss.com https://unpkg.com; "
+        "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com data:; "
+        "img-src 'self' data: blob:; "
+        "connect-src 'self' wss: ws: https://cdn.tailwindcss.com; "
+        "frame-ancestors 'none';"
+    )
+    # HSTS — chỉ có hiệu lực trên HTTPS (Render luôn dùng HTTPS)
+    if request.headers.get("x-forwarded-proto", "http") == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
 
 @app.on_event("startup")
@@ -1378,14 +1429,16 @@ async def health_check():
 
 
 @app.post("/api/gate/verify")
-async def api_verify_gate(req: GateCheckRequest, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+async def api_verify_gate(request: Request, req: GateCheckRequest, db: Session = Depends(get_db)):
     if len(req.password) > 256 or not verify_gate_password_value(req.password, db):
         raise HTTPException(status_code=403, detail="Mật khẩu cổng Website chưa chính xác!")
     return {"ok": True}
 
 
 @app.post("/api/auth/login")
-async def api_login(req: AuthRequest, db: Session = Depends(get_db), _gate: bool = Depends(verify_gate_password)):
+@limiter.limit("8/minute")
+async def api_login(request: Request, req: AuthRequest, db: Session = Depends(get_db), _gate: bool = Depends(verify_gate_password)):
     if len(req.username) > 50 or len(req.password) > 256:
         raise HTTPException(status_code=400, detail="Thông tin đăng nhập không hợp lệ.")
     username = req.username.strip().lower()

@@ -6,8 +6,10 @@
   <title>V-ACT Private Practice | Luyện đề ĐGNL ĐHQG TP.HCM</title>
   <meta name="description" content="V-ACT Private Practice là không gian luyện đề Đánh giá năng lực ĐHQG TP. Hồ Chí Minh, hỗ trợ làm bài theo thời gian, xem kết quả và ôn tập lỗi sai cá nhân." />
   <meta name="robots" content="index,follow,max-image-preview:large" />
-  <link rel="canonical" href="__PUBLIC_BASE_URL__/" />
-  <meta name="theme-color" content="#272543" />
+  <meta name="canonical" href="__PUBLIC_BASE_URL__/" />
+  <meta name="theme-color" content="#18181B" />
+  <meta name="color-scheme" content="light" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png" />
   <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png" />
@@ -102,10 +104,10 @@
   <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js" integrity="sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz" crossorigin="anonymous" onload="window.__vactMathAssetLoaded('auto')" onerror="window.__vactLoadKatexFallback('auto')"></script>
 
   <!-- Marked.js (Render bảng biểu Markdown & lời giải) -->
-  <script src="https://cdn.jsdelivr.net/npm/marked@18.1.2/lib/marked.umd.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@18.1.2/lib/marked.umd.js" integrity="sha384-nCN5FOaVTXXYilftBH/VQuC9ypBYOxrctAZn2x7ggYClXaporWSzM0y+ODhb8MTi" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 
   <!-- Sanitize Markdown/AI output before inserting it into Alpine x-html -->
-  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.4.17/dist/purify.min.js" integrity="sha384-P0JNneQf81HOl9VwNXK76cQ9VMD6Nfsnepxb0cCOg8+UzEdzgPHAPV4wVQrvYQSx" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 
   <!-- Local MathJax fallback: formulas still render when public CDNs are blocked.
        The local bundle and its fonts are served by this app, not fetched at runtime. -->
@@ -128,10 +130,11 @@
   <script defer src="/static/mathjax/tex-chtml.js" onload="window.dispatchEvent(new Event('vact-mathjax-ready'))"></script>
 
   <!-- Alpine.js -->
-  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js" integrity="sha384-l8f0VcPi/M1iHPv8egOnY/15TDwqgbOR1anMIJWvU6nLRgZVLTLSaNqi/TOoT5Fh" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 
   <style>
     :root {
+      color-scheme: light;
       --vact-paper: #FBF9F5;
       --vact-paper-soft: #F3EFE6;
       --vact-surface: #FFFFFF;
@@ -151,6 +154,8 @@
     }
 
     [x-cloak] { display: none !important; }
+    dialog:modal { overscroll-behavior: contain; }
+    dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
     ::selection { background: #C83228; color: #FBF9F5; }
     html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; accent-color: #C83228; }
     body {
@@ -269,13 +274,16 @@
 </head>
 <body class="bg-[#FBF9F5] text-[#18181B] min-h-screen font-sans" x-data="vactApp()" x-init="initApp()">
 
+  <!-- Skip link for keyboard accessibility (WCAG 2.4.1) -->
+  <a href="#main-view-container" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[9999] focus:px-4 focus:py-2 focus:bg-[#18181B] focus:text-[#FBF9F5] focus:rounded-lg focus:shadow-xl focus:outline-none focus:ring-2 focus:ring-[#C83228]">Chuyển đến nội dung chính</a>
+
   <!-- ===================================================================== -->
   <!-- LỚP 1: CỔNG MẬT KHẨU WEBSITE (GATEKEEPER)                             -->
   <!-- ===================================================================== -->
   <div x-show="!gateUnlocked" x-cloak class="min-h-screen flex items-center justify-center bg-[#18181B] p-4 sm:p-6">
     <div class="w-full max-w-md bg-[#FBF9F5] rounded-2xl border border-[#E5E0D5] overflow-hidden shadow-[0_24px_60px_-16px_rgba(0,0,0,0.55)]">
       <div class="bg-[#18181B] px-8 py-6 border-b border-[#27272A] flex items-center gap-3.5">
-        <img src="/static/android-chrome-192x192.png" alt="Biểu tượng V-ACT" width="44" height="44"
+        <img src="/static/android-chrome-192x192.png" alt="Biểu tượng V-ACT" width="44" height="44" fetchpriority="high"
           class="w-11 h-11 rounded-xl bg-white p-0.5 object-contain shrink-0" />
         <div>
           <h1 class="text-lg font-bold text-[#FBF9F5] tracking-[-0.01em]">Cổng Nội Bộ V-ACT</h1>
@@ -289,9 +297,17 @@
 
         <form @submit.prevent="unlockGate()" class="space-y-4">
           <div>
-            <label class="block text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-1.5">Mật khẩu Website</label>
-            <input type="password" x-model="gatePasswordInput" placeholder="Nhập mật khẩu cổng web" minlength="5"
-              class="vact-input w-full px-4 py-3 text-sm" required />
+            <label for="gate-password-input" class="block text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-1.5">Mật khẩu Website</label>
+            <div class="relative">
+              <input :type="showGatePassword ? 'text' : 'password'" id="gate-password-input" name="gate-password" x-model="gatePasswordInput" autocomplete="current-password" autocapitalize="none" spellcheck="false" enterkeyhint="go" placeholder="Nhập mật khẩu cổng web" minlength="5"
+                class="vact-input w-full px-4 py-3 pr-11 text-sm" required />
+              <button type="button" @click="showGatePassword = !showGatePassword"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-[#18181B] p-1 rounded transition"
+                :aria-label="showGatePassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'">
+                <svg x-show="!showGatePassword" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                <svg x-show="showGatePassword" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18"/></svg>
+              </button>
+            </div>
           </div>
           <p x-show="gateError" x-text="gateError" class="text-sm text-[#C83228] font-medium"></p>
           <button type="submit" class="vact-btn-primary w-full py-3 text-sm">
@@ -316,7 +332,7 @@
     <div class="w-full max-w-md bg-[#FFFFFF] rounded-2xl border border-[#E5E0D5] overflow-hidden shadow-[0_20px_48px_-16px_rgba(24,24,27,0.14)]">
       <div class="px-7 sm:px-8 pt-7 pb-5 border-b border-[#E5E0D5] flex items-start justify-between gap-4">
         <div class="flex items-center gap-3">
-          <img src="/static/favicon-48x48.png" alt="V-ACT" width="36" height="36" class="w-9 h-9 rounded-lg object-contain shrink-0" />
+          <img src="/static/favicon-48x48.png" alt="V-ACT" width="36" height="36" fetchpriority="high" class="w-9 h-9 rounded-lg object-contain shrink-0" />
           <div>
             <h2 class="text-xl font-bold text-[#18181B] tracking-[-0.015em]" x-text="authMode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'"></h2>
             <p class="text-xs text-[#52525B] mt-0.5">Lưu điểm số, lịch sử và sổ tay lỗi sai riêng biệt</p>
@@ -328,19 +344,27 @@
       <div class="p-7 sm:p-8">
         <form @submit.prevent="submitAuth()" class="space-y-4">
           <div x-show="authMode === 'register'">
-            <label class="block text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-1.5">Họ và tên hiển thị</label>
-            <input type="text" x-model="authForm.full_name" placeholder="VD: Nhật Huy"
+            <label for="auth-fullname" class="block text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-1.5">Họ và tên hiển thị</label>
+            <input type="text" id="auth-fullname" name="name" x-model="authForm.full_name" autocomplete="name" enterkeyhint="next" placeholder="VD: Nhật Huy"
               class="vact-input w-full px-4 py-2.5 text-sm" />
           </div>
           <div>
-            <label class="block text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-1.5">Tên đăng nhập</label>
-            <input type="text" x-model="authForm.username" placeholder="VD: admin hoặc tên bạn"
+            <label for="auth-username" class="block text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-1.5">Tên đăng nhập</label>
+            <input type="text" id="auth-username" name="username" x-model="authForm.username" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="VD: admin hoặc tên bạn"
               class="vact-input w-full px-4 py-2.5 text-sm" required />
           </div>
           <div>
-            <label class="block text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-1.5">Mật khẩu</label>
-            <input type="password" x-model="authForm.password" placeholder="Tối thiểu 5 ký tự" minlength="5"
-              class="vact-input w-full px-4 py-2.5 text-sm" required />
+            <label for="auth-password" class="block text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-1.5">Mật khẩu</label>
+            <div class="relative">
+              <input :type="showAuthPassword ? 'text' : 'password'" id="auth-password" name="password" x-model="authForm.password" :autocomplete="authMode === 'login' ? 'current-password' : 'new-password'" enterkeyhint="go" placeholder="Tối thiểu 5 ký tự" minlength="5"
+                class="vact-input w-full px-4 py-2.5 pr-11 text-sm" required />
+              <button type="button" @click="showAuthPassword = !showAuthPassword"
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717A] hover:text-[#18181B] p-1 rounded transition"
+                :aria-label="showAuthPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'">
+                <svg x-show="!showAuthPassword" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                <svg x-show="showAuthPassword" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l18 18"/></svg>
+              </button>
+            </div>
           </div>
 
           <p x-show="authError" x-text="authError" class="text-sm text-[#C83228] font-medium"></p>
@@ -368,14 +392,15 @@
   <div x-show="gateUnlocked && currentUser" x-cloak class="min-h-screen flex flex-col md:flex-row">
 
     <!-- SIDEBAR SƠN MÀI BÊN TRÁI (DESKTOP STICKY FULL HEIGHT / MOBILE DRAWER) -->
-    <aside x-show="activeTab !== 'exam_room'"
+    <aside id="main-sidebar" x-show="activeTab !== 'exam_room'"
+      :aria-modal="sidebarOpen ? 'true' : 'false'"
       :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
       class="fixed md:sticky top-0 left-0 z-40 md:z-20 w-[264px] h-dvh bg-[#18181B] text-[#E4E4E7] border-r border-[#27272A] flex flex-col justify-between p-4 transition-transform duration-200 overflow-y-auto shrink-0">
 
       <div>
         <!-- Thương hiệu -->
         <div class="flex items-center gap-2.5 px-1.5 pb-4 mb-4 border-b border-[#27272A] cursor-pointer" @click="switchTab('library'); sidebarOpen = false;">
-          <img src="/static/favicon-48x48.png" alt="V-ACT" width="34" height="34" class="w-8.5 h-8.5 rounded-lg bg-white p-0.5 object-contain shrink-0" />
+          <img src="/static/favicon-48x48.png" alt="V-ACT" width="34" height="34" fetchpriority="high" class="w-8.5 h-8.5 rounded-lg bg-white p-0.5 object-contain shrink-0" />
           <div class="min-w-0">
             <div class="font-bold text-[13px] leading-tight text-[#FBF9F5] tracking-[-0.01em]">V-ACT Private Practice</div>
             <div class="text-[11px] font-mono font-semibold text-[#D4A64A] mt-0.5">CHUẨN ĐHQG 2026</div>
@@ -511,13 +536,13 @@
     <div x-show="sidebarOpen" @click="sidebarOpen = false" x-cloak class="fixed inset-0 bg-[#18181B]/60 z-30 md:hidden"></div>
 
     <!-- CỘT NỘI DUNG CHÍNH (TOPBAR + MAIN VIEWS) -->
-    <div class="flex-1 min-w-0 flex flex-col">
+    <div id="main-view-container" class="flex-1 min-w-0 flex flex-col" tabindex="-1">
 
       <!-- Topbar trên cùng -->
       <header x-show="activeTab !== 'exam_room'" class="bg-[#FBF9F5]/95 backdrop-blur border-b border-[#E5E0D5] sticky top-0 z-20">
         <div class="w-full px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-3">
           <div class="flex items-center gap-2 sm:gap-3 min-w-0">
-            <button @click="sidebarOpen = !sidebarOpen" class="md:hidden p-2 rounded-lg text-[#18181B] hover:bg-[#F3EFE6] transition shrink-0" aria-label="Mở menu">
+            <button @click="sidebarOpen = !sidebarOpen" :aria-expanded="sidebarOpen ? 'true' : 'false'" aria-controls="main-sidebar" class="md:hidden p-2 rounded-lg text-[#18181B] hover:bg-[#F3EFE6] transition shrink-0" aria-label="Mở menu">
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
             </button>
             <div class="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.06em] text-[#52525B] min-w-0 truncate">
@@ -949,7 +974,7 @@
                     </div>
                     <div x-show="coopCurrentQuestion().passage" class="p-4 rounded-xl bg-[#FBF6E9] border border-[#EAD9B0] text-sm prose-content" x-html="renderRichText(coopCurrentQuestion().passage)"></div>
                     <div class="text-[#18181B] text-[15px] leading-relaxed font-medium prose-content" x-html="renderRichText(coopCurrentQuestion().stem)"></div>
-                    <div x-show="coopCurrentQuestion().image_data" class="flex justify-center"><img :src="coopCurrentQuestion().image_data" class="max-h-72 max-w-full object-contain rounded-xl border border-[#E5E0D5] p-2 bg-white"/></div>
+                    <div x-show="coopCurrentQuestion().image_data" class="flex justify-center"><img :src="coopCurrentQuestion().image_data" alt="Hình minh họa câu hỏi" loading="lazy" decoding="async" class="max-h-72 max-w-full object-contain rounded-xl border border-[#E5E0D5] p-2 bg-white"/></div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <template x-for="key in ['A','B','C','D']" :key="key">
                         <button @click="coopSelectAnswerFromOption(coopCurrentQuestion().number, key)"
@@ -979,7 +1004,7 @@
                       <div x-show="coopCurrentQuestion().explanation || coopCurrentQuestion().explanation_image_data" class="text-sm text-[#18181B] prose-content pt-2 border-t border-[#E5E0D5]">
                         <div class="text-xs font-bold uppercase text-[#52525B] mb-1">Lời giải chi tiết</div>
                         <div x-show="coopCurrentQuestion().explanation_image_data" class="my-3 flex justify-center">
-                          <img :src="coopCurrentQuestion().explanation_image_data" alt="Hình minh họa lời giải" class="max-h-72 rounded-xl border border-[#E5E0D5] object-contain bg-white p-2" />
+                          <img :src="coopCurrentQuestion().explanation_image_data" alt="Hình minh họa lời giải" loading="lazy" decoding="async" class="max-h-72 rounded-xl border border-[#E5E0D5] object-contain bg-white p-2" />
                         </div>
                         <div x-html="renderRichText(coopCurrentQuestion().explanation)"></div>
                       </div>
@@ -1349,7 +1374,7 @@
 
               <!-- Hình vẽ minh họa (WebP Base64 tự động cắt từ PDF) -->
               <div x-show="q.image_data" class="my-3 flex justify-center">
-                <img :src="q.image_data" alt="Hình minh họa" class="max-h-72 rounded-xl border border-[#E5E0D5] object-contain bg-white p-2" />
+                <img :src="q.image_data" alt="Hình minh họa" loading="lazy" decoding="async" class="max-h-72 rounded-xl border border-[#E5E0D5] object-contain bg-white p-2" />
               </div>
 
               <!-- 4 Phương án A, B, C, D -->
@@ -1381,7 +1406,7 @@
                 <div x-show="q.explanation || q.explanation_image_data" class="text-sm text-[#3F3F46] prose-content max-w-[75ch] pt-2 border-t border-[#E5E0D5]">
                   <div class="text-[11px] font-bold uppercase tracking-wider text-[#71717A] mb-1.5">Lời giải chi tiết</div>
                   <div x-show="q.explanation_image_data" class="my-3 flex justify-center">
-                    <img :src="q.explanation_image_data" alt="Hình minh họa lời giải" class="max-h-72 rounded-xl border border-[#E5E0D5] object-contain bg-white p-2" />
+                    <img :src="q.explanation_image_data" alt="Hình minh họa lời giải" loading="lazy" decoding="async" class="max-h-72 rounded-xl border border-[#E5E0D5] object-contain bg-white p-2" />
                   </div>
                   <div x-html="renderRichText(q.explanation)"></div>
                 </div>
@@ -1521,7 +1546,7 @@
             <div class="text-[#18181B] font-medium prose-content max-w-[75ch]" x-html="renderRichText(m.question.stem)"></div>
 
             <div x-show="m.question.image_data" class="flex justify-center">
-              <img :src="m.question.image_data" class="max-h-64 rounded-xl border border-[#E5E0D5] p-2 bg-white" />
+              <img :src="m.question.image_data" alt="Hình minh họa câu hỏi" loading="lazy" decoding="async" class="max-h-64 rounded-xl border border-[#E5E0D5] p-2 bg-white" />
             </div>
 
             <!-- Các đáp án A, B, C, D -->
@@ -1545,7 +1570,7 @@
               </div>
               <div x-show="m.question.explanation || m.question.explanation_image_data" class="prose-content max-w-[75ch] text-[#3F3F46] pt-2 border-t border-[#E5E0D5]">
                 <div x-show="m.question.explanation_image_data" class="my-3 flex justify-center">
-                  <img :src="m.question.explanation_image_data" alt="Hình minh họa lời giải" class="max-h-64 rounded-xl border border-[#E5E0D5] p-2 bg-white object-contain" />
+                  <img :src="m.question.explanation_image_data" alt="Hình minh họa lời giải" loading="lazy" decoding="async" class="max-h-64 rounded-xl border border-[#E5E0D5] p-2 bg-white object-contain" />
                 </div>
                 <div x-html="renderRichText(m.question.explanation)"></div>
               </div>
@@ -1862,7 +1887,7 @@
               </div>
 
               <div x-show="q.image_data" class="flex items-center gap-4 bg-[#FBF9F5] p-3 rounded-xl border border-[#E5E0D5]">
-                <img :src="q.image_data" class="max-h-40 rounded-lg border border-[#E5E0D5] bg-white p-1" />
+                <img :src="q.image_data" alt="Hình minh họa câu hỏi" loading="lazy" decoding="async" class="max-h-40 rounded-lg border border-[#E5E0D5] bg-white p-1" />
                 <span class="text-xs text-[#1F7A5C] font-medium">✓ Đã đính kèm ảnh WebP Base64 (lưu cùng dữ liệu đề thi trên Supabase)</span>
               </div>
 
@@ -1903,7 +1928,7 @@
                   </label>
                 </div>
                 <div x-show="q.explanation_image_data" class="flex items-center gap-4 bg-white p-2.5 rounded-lg border border-[#E5E0D5]">
-                  <img :src="q.explanation_image_data" class="max-h-36 rounded-lg border border-[#E5E0D5] bg-white p-1 object-contain" />
+                  <img :src="q.explanation_image_data" alt="Hình minh họa lời giải" loading="lazy" decoding="async" class="max-h-36 rounded-lg border border-[#E5E0D5] bg-white p-1 object-contain" />
                   <span class="text-xs text-[#1F7A5C] font-medium">✓ Đã đính kèm ảnh hình vẽ trong phần giải thích</span>
                 </div>
               </div>
@@ -2232,15 +2257,16 @@
     <!-- =================================================================== -->
     <!-- MODAL CẮT ẢNH TRỰC QUAN TỪ TRANG PDF (LƯỚI AN TOÀN CHO ADMIN)       -->
     <!-- =================================================================== -->
-    <div x-show="cropModalOpen" x-cloak class="fixed inset-0 z-50 bg-[#18181B]/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div x-show="cropModalOpen" @keydown.escape.window="cropModalOpen = false" x-cloak role="dialog" aria-modal="true" aria-label="Cắt hình trực quan từ trang PDF"
+      class="fixed inset-0 z-50 bg-[#18181B]/80 backdrop-blur-sm flex items-center justify-center p-4">
       <div class="bg-[#FBF9F5] rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden border border-[#D0C8B8] shadow-2xl">
         <div class="px-5 py-3.5 border-b border-[#E5E0D5] flex flex-wrap items-center justify-between gap-2 bg-white">
           <div class="flex items-center gap-3">
             <span class="font-bold text-sm text-[#18181B]" x-text="'Cắt hình cho Câu ' + (cropTargetQuestion?.number || '')"></span>
             <div class="flex items-center gap-1 text-xs">
-              <button @click="changeCropPage(-1)" class="px-2 py-1 rounded-lg bg-[#FBF9F5] border border-[#D0C8B8] hover:bg-[#F3EFE6]">◀</button>
+              <button @click="changeCropPage(-1)" class="px-2 py-1 rounded-lg bg-[#FBF9F5] border border-[#D0C8B8] hover:bg-[#F3EFE6]" aria-label="Trang trước">◀</button>
               <span class="px-2 font-mono font-semibold text-[#18181B]" x-text="'Trang ' + cropPageNum + '/' + pdfTotalPages"></span>
-              <button @click="changeCropPage(1)" class="px-2 py-1 rounded-lg bg-[#FBF9F5] border border-[#D0C8B8] hover:bg-[#F3EFE6]">▶</button>
+              <button @click="changeCropPage(1)" class="px-2 py-1 rounded-lg bg-[#FBF9F5] border border-[#D0C8B8] hover:bg-[#F3EFE6]" aria-label="Trang sau">▶</button>
             </div>
           </div>
           <div class="flex items-center gap-2.5">
@@ -2413,26 +2439,27 @@
   </div>
 
   <!-- MODAL ĐỔI MẬT KHẨU TÀI KHOẢN -->
-  <div x-show="accountModalOpen" x-cloak class="fixed inset-0 z-[60] bg-[#18181B]/70 backdrop-blur-sm flex items-center justify-center p-4">
+  <div x-show="accountModalOpen" @keydown.escape.window="accountModalOpen = false" x-cloak role="dialog" aria-modal="true" aria-labelledby="account-modal-title"
+    class="fixed inset-0 z-[60] bg-[#18181B]/70 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-[#FBF9F5] rounded-2xl border border-[#D0C8B8] shadow-2xl max-w-md w-full p-6 space-y-4">
       <div class="flex items-center justify-between pb-3 border-b border-[#E5E0D5]">
-        <h2 class="text-lg font-bold text-[#18181B]">Đổi mật khẩu tài khoản</h2>
-        <button @click="accountModalOpen = false" class="text-[#71717A] hover:text-[#18181B] text-xl">×</button>
+        <h2 id="account-modal-title" class="text-lg font-bold text-[#18181B]">Đổi mật khẩu tài khoản</h2>
+        <button type="button" @click="accountModalOpen = false" aria-label="Đóng" class="text-[#71717A] hover:text-[#18181B] text-xl">×</button>
       </div>
       <form @submit.prevent="changeAccountPassword()" class="space-y-3">
         <div>
-          <label class="block text-xs font-semibold text-[#52525B] mb-1">Mật khẩu hiện tại</label>
-          <input type="password" x-model="passwordForm.current_password" required autocomplete="current-password"
+          <label for="current-password" class="block text-xs font-semibold text-[#52525B] mb-1">Mật khẩu hiện tại</label>
+          <input type="password" id="current-password" name="current-password" x-model="passwordForm.current_password" required autocomplete="current-password"
             class="vact-input w-full px-3.5 py-2.5 text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-semibold text-[#52525B] mb-1">Mật khẩu mới (tối thiểu 5 ký tự)</label>
-          <input type="password" x-model="passwordForm.new_password" required minlength="5" autocomplete="new-password"
+          <label for="new-password" class="block text-xs font-semibold text-[#52525B] mb-1">Mật khẩu mới (tối thiểu 5 ký tự)</label>
+          <input type="password" id="new-password" name="new-password" x-model="passwordForm.new_password" required minlength="5" autocomplete="new-password"
             class="vact-input w-full px-3.5 py-2.5 text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-semibold text-[#52525B] mb-1">Nhập lại mật khẩu mới</label>
-          <input type="password" x-model="passwordForm.confirm_password" required minlength="5" autocomplete="new-password"
+          <label for="confirm-password" class="block text-xs font-semibold text-[#52525B] mb-1">Nhập lại mật khẩu mới</label>
+          <input type="password" id="confirm-password" name="confirm-password" x-model="passwordForm.confirm_password" required minlength="5" autocomplete="new-password"
             class="vact-input w-full px-3.5 py-2.5 text-sm" />
         </div>
         <p x-show="passwordError" x-text="passwordError" class="text-sm text-[#C83228]"></p>
@@ -2447,21 +2474,148 @@
   </div>
 
   <!-- ===================================================================== -->
+  <!-- TOAST NOTIFICATION CONTAINER (NON-INTRUSIVE FEEDBACK)                 -->
+  <!-- ===================================================================== -->
+  <div role="region" aria-label="Thông báo hệ thống" aria-live="polite"
+    class="fixed top-5 right-5 z-[120] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none">
+    <template x-for="toast in toasts" :key="toast.id">
+      <div class="pointer-events-auto bg-[#FBF9F5] border shadow-xl rounded-xl p-3.5 flex items-start gap-3 transition-all duration-200"
+        :class="{
+          'border-[#C83228] text-[#18181B]': toast.type === 'error',
+          'border-[#1F7A5C] text-[#18181B]': toast.type === 'success',
+          'border-[#D0C8B8] text-[#18181B]': toast.type === 'info' || !toast.type
+        }">
+        <div class="shrink-0 mt-0.5">
+          <template x-if="toast.type === 'error'">
+            <span class="w-5 h-5 rounded-full bg-[#FDF2F1] text-[#C83228] flex items-center justify-center font-bold text-xs">✕</span>
+          </template>
+          <template x-if="toast.type === 'success'">
+            <span class="w-5 h-5 rounded-full bg-[#EDF7F2] text-[#1F7A5C] flex items-center justify-center font-bold text-xs">✓</span>
+          </template>
+          <template x-if="toast.type !== 'error' && toast.type !== 'success'">
+            <span class="w-5 h-5 rounded-full bg-[#F3EFE6] text-[#B48327] flex items-center justify-center font-bold text-xs">ℹ</span>
+          </template>
+        </div>
+        <div class="flex-1 text-xs sm:text-sm font-medium leading-snug whitespace-pre-line" x-text="toast.message"></div>
+        <button type="button" @click="dismissToast(toast.id)"
+          class="shrink-0 text-[#71717A] hover:text-[#18181B] p-1 -mr-1 -mt-1 rounded-lg" aria-label="Đóng thông báo">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </template>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL XÁC NHẬN CHUẨN HTML5 (NATIVE <dialog> ACCESSIBLE CONFIRM)       -->
+  <!-- ===================================================================== -->
+  <dialog id="vact-confirm-dialog" aria-labelledby="vact-confirm-title" aria-describedby="vact-confirm-desc"
+    class="p-0 rounded-2xl bg-transparent border-0 max-w-md w-full backdrop:bg-[#18181B]/75 backdrop:backdrop-blur-sm"
+    @cancel.prevent="onConfirmDialogClose(false)">
+    <div class="bg-[#FBF9F5] rounded-2xl border border-[#D0C8B8] shadow-2xl overflow-hidden p-6 sm:p-7 space-y-4">
+      <div class="flex items-start gap-3.5">
+        <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+          :class="confirmDialog.isDestructive ? 'bg-[#FDF2F1] text-[#C83228] border border-[#F3C5C0]' : 'bg-[#FBF6E9] text-[#B48327] border border-[#E5D9BC]'">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+          </svg>
+        </div>
+        <div class="space-y-1 min-w-0 flex-1">
+          <h2 id="vact-confirm-title" class="text-base sm:text-lg font-bold text-[#18181B] leading-tight" x-text="confirmDialog.title"></h2>
+          <p id="vact-confirm-desc" class="text-xs sm:text-sm text-[#52525B] leading-relaxed whitespace-pre-line" x-text="confirmDialog.message"></p>
+        </div>
+      </div>
+
+      <div class="flex justify-end items-center gap-2.5 pt-3 border-t border-[#E5E0D5]">
+        <button type="button" @click="onConfirmDialogClose(false)" autofocus
+          class="vact-btn-ghost px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold"
+          x-text="confirmDialog.cancelText"></button>
+        <button type="button" @click="onConfirmDialogClose(true)"
+          :class="confirmDialog.isDestructive ? 'bg-[#C83228] hover:bg-[#A8261E] text-[#FBF9F5]' : 'vact-btn-lacquer'"
+          class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition shadow-sm"
+          x-text="confirmDialog.confirmText"></button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ===================================================================== -->
   <!-- LOGIC ỨNG DỤNG (ALPINE.JS + PDF.JS AUTO-CROP + KATEX)                 -->
   <!-- ===================================================================== -->
   <script>
+    // INP Optimization helper: yield to main thread (50ms task slicing)
+    async function yieldToMain() {
+      if ('scheduler' in window && 'yield' in window.scheduler) {
+        return await window.scheduler.yield();
+      }
+      return new Promise(resolve => setTimeout(resolve, 0));
+    }
+
     function vactApp() {
       return {
         gateUnlocked: false,
         gatePasswordInput: '',
         gatePassword: '',
         gateError: '',
+        showGatePassword: false,
 
         authMode: 'login',
         authForm: { username: '', password: '', full_name: '' },
         authError: '',
+        showAuthPassword: false,
         token: '',
         currentUser: null,
+
+        // Modern Non-Intrusive Toasts & Accessible Modal Confirm
+        toasts: [],
+        confirmDialog: {
+          title: '',
+          message: '',
+          confirmText: 'Xác nhận',
+          cancelText: 'Hủy',
+          isDestructive: false,
+          _resolve: null,
+        },
+
+        notify(message, type = 'info', duration = 3500) {
+          const id = Date.now() + Math.random().toString(36).substring(2, 7);
+          this.toasts.push({ id, message: String(message || ''), type });
+          if (duration > 0) {
+            setTimeout(() => { this.dismissToast(id); }, duration);
+          }
+          return id;
+        },
+        dismissToast(id) {
+          this.toasts = this.toasts.filter(t => t.id !== id);
+        },
+        notifySuccess(msg, duration = 3500) { return this.notify(msg, 'success', duration); },
+        notifyError(msg, duration = 5000) { return this.notify(msg, 'error', duration); },
+        notifyInfo(msg, duration = 3500) { return this.notify(msg, 'info', duration); },
+
+        confirmAction(options = {}) {
+          return new Promise((resolve) => {
+            this.confirmDialog = {
+              title: options.title || 'Xác nhận thao tác',
+              message: options.message || 'Bạn có chắc chắn muốn thực hiện hành động này?',
+              confirmText: options.confirmText || 'Xác nhận',
+              cancelText: options.cancelText || 'Hủy',
+              isDestructive: options.isDestructive !== false,
+              _resolve: resolve,
+            };
+            const dlg = document.getElementById('vact-confirm-dialog');
+            if (dlg && typeof dlg.showModal === 'function') {
+              dlg.showModal();
+            } else {
+              resolve(window.confirm(options.message || 'Bạn có chắc chắn?'));
+            }
+          });
+        },
+        onConfirmDialogClose(confirmed) {
+          const dlg = document.getElementById('vact-confirm-dialog');
+          if (dlg && dlg.open) dlg.close();
+          if (this.confirmDialog._resolve) {
+            this.confirmDialog._resolve(confirmed);
+            this.confirmDialog._resolve = null;
+          }
+        },
 
         activeTab: 'library',
         adminSubTab: 'importer',
@@ -2658,6 +2812,28 @@
         passwordError: '',
 
         async initApp() {
+          // Seamless non-blocking Toast bridge overriding window.alert (Modern Web Guidance)
+          window.alert = (msg) => {
+            const text = String(msg || '');
+            const isErr = /lỗi|không|thất bại|quá lớn|chưa|vui lòng/i.test(text);
+            const isSuccess = /thành công|đã lưu|đã xóa|đã tạo|đã sao chép/i.test(text);
+            const type = isErr ? 'error' : (isSuccess ? 'success' : 'info');
+            this.notify(text, type);
+          };
+
+          // Manage focus & inert for mobile drawer
+          this.$watch('sidebarOpen', (open) => {
+            const mainEl = document.getElementById('main-view-container');
+            if (window.innerWidth < 768 && mainEl) {
+              mainEl.inert = open;
+            }
+          });
+          window.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && this.sidebarOpen && window.innerWidth < 768) {
+              this.sidebarOpen = false;
+            }
+          });
+
           // Keep math rendering synchronized with Alpine's asynchronous x-html/x-for updates.
           window.__vactAppInstance = this;
           this.initMathObserver();
@@ -2837,7 +3013,13 @@
 
         async switchTab(tab, updateUrl = true) {
           if (this.coopRoom && tab !== 'coop') {
-            if (!confirm('Bạn đang ở trong phòng Coop. Rời giao diện này sẽ rời phòng và không còn nhận cập nhật trực tiếp. Tiếp tục?')) return;
+            const confirmed = await this.confirmAction({
+              title: 'Rời phòng Coop?',
+              message: 'Bạn đang ở trong phòng Coop. Rời giao diện này sẽ rời phòng và không còn nhận cập nhật trực tiếp. Tiếp tục?',
+              confirmText: 'Rời phòng',
+              isDestructive: true
+            });
+            if (!confirmed) return;
             await this.leaveCoopRoom(false);
           }
           this.sidebarOpen = false;
@@ -3019,7 +3201,14 @@
         },
 
         async deleteSubmission(attempt) {
-          if (!attempt?.id || !confirm(`Xóa lần làm bài “${attempt.exam_title}” ngày ${attempt.created_at}? Kết quả này sẽ không còn xuất hiện trong lịch sử.`)) return;
+          if (!attempt?.id) return;
+          const ok = await this.confirmAction({
+            title: 'Xóa kết quả thi?',
+            message: `Xóa lần làm bài “${attempt.exam_title}” ngày ${attempt.created_at}? Kết quả này sẽ không còn xuất hiện trong lịch sử.`,
+            confirmText: 'Xóa kết quả',
+            isDestructive: true
+          });
+          if (!ok) return;
           try {
             const resp = await fetch(`/api/submissions/${attempt.id}`, { method: 'DELETE', headers: this.headers() });
             const data = await resp.json().catch(() => ({}));
@@ -3033,7 +3222,13 @@
 
         async clearAllSubmissions() {
           if (!this.submissions.length) return;
-          if (!confirm(`Bạn có chắc chắn muốn xóa toàn bộ ${this.submissions.length} lần làm bài trong lịch sử? Thao tác này không thể hoàn tác.`)) return;
+          const ok = await this.confirmAction({
+            title: 'Xóa toàn bộ lịch sử?',
+            message: `Bạn có chắc chắn muốn xóa toàn bộ ${this.submissions.length} lần làm bài trong lịch sử? Thao tác này không thể hoàn tác.`,
+            confirmText: 'Xóa sạch lịch sử',
+            isDestructive: true
+          });
+          if (!ok) return;
           try {
             const resp = await fetch('/api/submissions', { method: 'DELETE', headers: this.headers() });
             const data = await resp.json();
@@ -3111,7 +3306,13 @@
         },
 
         async deleteExamSource(source) {
-          if (!confirm(`Xóa thẻ nguồn “${source.name}”? Các đề đang mang thẻ này sẽ trở thành chưa gắn nguồn; đề và lịch sử vẫn được giữ.`)) return;
+          const ok = await this.confirmAction({
+            title: 'Xóa thẻ nguồn đề?',
+            message: `Xóa thẻ nguồn “${source.name}”? Các đề đang mang thẻ này sẽ trở thành chưa gắn nguồn; đề và lịch sử vẫn được giữ.`,
+            confirmText: 'Xóa thẻ nguồn',
+            isDestructive: true
+          });
+          if (!ok) return;
           const resp = await fetch(`/api/admin/exam-sources/${source.id}`, { method: 'DELETE', headers: this.headers() });
           const data = await resp.json().catch(() => ({}));
           if (!resp.ok) return alert(data.detail || 'Không thể xóa nguồn đề.');
@@ -3199,11 +3400,13 @@
 
             if (validDraft) {
               const savedModeLabel = parsed.mode === 'countdown' ? 'Đếm ngược' : 'Đếm lên';
-              const shouldResume = confirm(
-                `Tìm thấy bài làm chưa nộp của đề này (${savedModeLabel}).\n\n` +
-                `Đã trả lời ${Object.keys(parsed.answers || {}).length} câu. Thời gian còn lại/đã làm: ${this.formatTime(Math.max(0, Number(parsed.timerSeconds)))}.\n\n` +
-                `Nhấn OK để tiếp tục đúng bài làm dở. Thời gian sẽ được tạm dừng khi bạn rời trang.`
-              );
+              const shouldResume = await this.confirmAction({
+                title: 'Tìm thấy bài làm dở',
+                message: `Tìm thấy bài làm chưa nộp của đề này (${savedModeLabel}).\nĐã trả lời ${Object.keys(parsed.answers || {}).length} câu. Thời gian: ${this.formatTime(Math.max(0, Number(parsed.timerSeconds)))}.\n\nTiếp tục bài làm dở này?`,
+                confirmText: 'Tiếp tục bài dở',
+                cancelText: 'Làm bài mới',
+                isDestructive: false
+              });
 
               if (shouldResume) {
                 selectedMode = parsed.mode;
@@ -3214,7 +3417,13 @@
                 restoredTimer = Math.max(0, Number(parsed.timerSeconds));
                 restoredDraft = true;
               } else {
-                const discardDraft = confirm('Bạn muốn bỏ bản nháp cũ và bắt đầu một lượt làm bài mới chứ? Bản nháp cũ sẽ bị xóa.');
+                const discardDraft = await this.confirmAction({
+                  title: 'Xóa bài làm dở cũ?',
+                  message: 'Bạn muốn bỏ bản nháp cũ và bắt đầu một lượt làm bài mới chứ? Bản nháp cũ sẽ bị xóa.',
+                  confirmText: 'Bắt đầu bài mới',
+                  cancelText: 'Hủy',
+                  isDestructive: true
+                });
                 if (!discardDraft) {
                   this.currentExam = null;
                   return;
@@ -3326,7 +3535,16 @@
 
         async submitExam(auto = false) {
           if (this.isSubmitting || this.examSubmitted) return;
-          if (!auto && !confirm('Bạn có chắc chắn muốn nộp bài và chấm điểm ngay?')) return;
+          if (!auto) {
+            const ok = await this.confirmAction({
+              title: 'Nộp bài & Chấm điểm',
+              message: 'Bạn có chắc chắn muốn nộp bài và chấm điểm ngay bây giờ?',
+              confirmText: 'Nộp bài ngay',
+              cancelText: 'Làm tiếp',
+              isDestructive: false
+            });
+            if (!ok) return;
+          }
           if (this.timerInterval) clearInterval(this.timerInterval);
           this.isSubmitting = true;
           this.autoSubmitFailed = false;
@@ -3371,8 +3589,17 @@
           }
         },
 
-        exitExamRoom() {
-          if (!this.examSubmitted && !confirm('Bài làm sẽ được lưu nháp và đồng hồ sẽ tạm dừng. Bạn có thể tiếp tục sau. Bạn muốn rời phòng thi?')) return;
+        async exitExamRoom() {
+          if (!this.examSubmitted) {
+            const ok = await this.confirmAction({
+              title: 'Rời phòng thi?',
+              message: 'Bài làm sẽ được lưu nháp và đồng hồ sẽ tạm dừng. Bạn có thể tiếp tục sau.\nBạn có muốn rời phòng thi?',
+              confirmText: 'Lưu nháp & Rời đi',
+              cancelText: 'Ở lại làm bài',
+              isDestructive: false
+            });
+            if (!ok) return;
+          }
           if (!this.examSubmitted) this.saveExamDraft();
           if (this.timerInterval) clearInterval(this.timerInterval);
           this.timerInterval = null;
@@ -3549,7 +3776,13 @@
 
         async deleteCoopRoom(roomId) {
           if (!roomId) return;
-          if (!confirm('Bạn có chắc chắn muốn xóa phòng Coop này? Toàn bộ phiếu làm bài, tin nhắn và lịch sử liên quan đến phòng sẽ bị xóa.')) return;
+          const ok = await this.confirmAction({
+            title: 'Xóa phòng Coop?',
+            message: 'Bạn có chắc chắn muốn xóa phòng Coop này? Toàn bộ phiếu làm bài, tin nhắn và lịch sử liên quan đến phòng sẽ bị xóa.',
+            confirmText: 'Xóa phòng',
+            isDestructive: true
+          });
+          if (!ok) return;
           this.showGlobalLoading('Đang xóa phòng…', 'Đang dọn dẹp dữ liệu phòng Coop...');
           try {
             const resp = await fetch(`/api/coop/rooms/${roomId}`, {
@@ -3864,7 +4097,14 @@
         },
 
         async finishCoopRoom() {
-          if (!this.coopRoom || !confirm('Kết thúc phòng và chấm điểm chung cho tất cả thành viên đã tham gia?')) return;
+          if (!this.coopRoom) return;
+          const ok = await this.confirmAction({
+            title: 'Kết thúc phòng Coop?',
+            message: 'Kết thúc phòng và chấm điểm chung cho tất cả thành viên đã tham gia?',
+            confirmText: 'Kết thúc & Chấm điểm',
+            isDestructive: false
+          });
+          if (!ok) return;
           this.showGlobalLoading('Đang kết thúc phòng…', 'Đang chấm điểm và tổng kết kết quả thi...');
           try {
             const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/finish`, { method: 'POST', headers: this.headers() });
@@ -3878,7 +4118,15 @@
 
         async leaveCoopRoom(confirmLeave = true) {
           if (!this.coopRoom) return;
-          if (confirmLeave && !confirm('Bạn muốn rời phòng Coop? Đáp án chung và tin nhắn vẫn được giữ cho các thành viên còn lại.')) return;
+          if (confirmLeave) {
+            const ok = await this.confirmAction({
+              title: 'Rời phòng Coop?',
+              message: 'Bạn muốn rời phòng Coop? Đáp án chung và tin nhắn vẫn được giữ cho các thành viên còn lại.',
+              confirmText: 'Rời phòng',
+              isDestructive: true
+            });
+            if (!ok) return;
+          }
           const roomId = this.coopRoom.id;
           this.stopCoopPolling();
           try { await fetch(`/api/coop/rooms/${roomId}/leave`, { method: 'POST', headers: this.headers() }); } catch (_) {}
@@ -4117,7 +4365,15 @@
         },
 
         async deleteStudyNote(note) {
-          if (!note?.id || !confirm(`Xóa ghi chú “${note.expression}” khỏi Sổ tay AI?`)) return;
+          if (!note?.id) return;
+          const confirmed = await this.confirmAction({
+            title: 'Xóa ghi chú AI?',
+            message: `Xóa ghi chú “${note.expression}” khỏi Sổ tay AI?`,
+            confirmText: 'Xóa ghi chú',
+            cancelText: 'Giữ lại',
+            isDestructive: true
+          });
+          if (!confirmed) return;
           try {
             const resp = await fetch(`/api/ai-notes/${note.id}`, { method: 'DELETE', headers: this.headers() });
             const data = await resp.json().catch(() => ({}));
@@ -4188,7 +4444,14 @@
 
         async clearAllMistakes() {
           if (!this.mistakes.length) return;
-          if (!confirm(`Bạn có chắc chắn muốn xóa toàn bộ ${this.mistakes.length} mục trong Sổ tay lỗi sai? Thao tác này không thể hoàn tác.`)) return;
+          const confirmed = await this.confirmAction({
+            title: 'Xóa Sổ tay lỗi sai?',
+            message: `Bạn có chắc chắn muốn xóa toàn bộ ${this.mistakes.length} mục trong Sổ tay lỗi sai? Thao tác này không thể hoàn tác.`,
+            confirmText: 'Xóa toàn bộ',
+            cancelText: 'Hủy bỏ',
+            isDestructive: true
+          });
+          if (!confirmed) return;
           try {
             const resp = await fetch('/api/mistakes', { method: 'DELETE', headers: this.headers() });
             const data = await resp.json();
@@ -4417,7 +4680,14 @@
         },
 
         async deleteExam(examId) {
-          if (!confirm('Xóa vĩnh viễn đề thi này cùng lịch sử làm bài của đề?')) return;
+          const confirmed = await this.confirmAction({
+            title: 'Xóa vĩnh viễn đề thi?',
+            message: 'Xóa vĩnh viễn đề thi này cùng lịch sử làm bài của đề? Thao tác này không thể hoàn tác.',
+            confirmText: 'Xóa vĩnh viễn',
+            cancelText: 'Hủy bỏ',
+            isDestructive: true
+          });
+          if (!confirmed) return;
           await fetch(`/api/admin/exams/${examId}`, { method: 'DELETE', headers: this.headers() });
           await this.loadLibrary();
         },
@@ -4430,9 +4700,18 @@
             event.target.value = '';
             return;
           }
-          if (this.editorExam.questions.length && !confirm('Nạp gói ZIP sẽ thay thế các câu hỏi đang có trong trình biên tập. Bạn có muốn tiếp tục?')) {
-            event.target.value = '';
-            return;
+          if (this.editorExam.questions.length) {
+            const confirmed = await this.confirmAction({
+              title: 'Thay thế câu hỏi hiện tại?',
+              message: 'Nạp gói ZIP sẽ thay thế các câu hỏi đang có trong trình biên tập. Bạn có muốn tiếp tục?',
+              confirmText: 'Thay thế & Nạp ZIP',
+              cancelText: 'Hủy bỏ',
+              isDestructive: false
+            });
+            if (!confirmed) {
+              event.target.value = '';
+              return;
+            }
           }
           this.isImportingPackage = true;
           this.packageImportStatus = 'Đang tải ZIP lên máy chủ để kiểm tra cấu trúc, đáp án và ảnh…';
@@ -4871,7 +5150,14 @@
         },
 
         async resetUserData(u) {
-          if (!confirm(`Xóa toàn bộ lịch sử làm bài và Sổ tay lỗi sai của [${u.username}]?`)) return;
+          const confirmed = await this.confirmAction({
+            title: 'Đặt lại dữ liệu học tập?',
+            message: `Xóa toàn bộ lịch sử làm bài và Sổ tay lỗi sai của [${u.username}]? Thao tác này không thể hoàn tác.`,
+            confirmText: 'Xóa dữ liệu',
+            cancelText: 'Hủy bỏ',
+            isDestructive: true
+          });
+          if (!confirmed) return;
           const resp = await fetch(`/api/admin/users/${u.id}/data`, { method: 'DELETE', headers: this.headers() });
           if (resp.ok) {
             alert('Đã xóa sạch dữ liệu làm bài của người dùng.');
@@ -4880,7 +5166,14 @@
         },
 
         async deleteUserAccount(u) {
-          if (!confirm(`XÓA VĨNH VIỄN tài khoản [${u.username}] và mọi dữ liệu liên quan?`)) return;
+          const confirmed = await this.confirmAction({
+            title: 'Xóa vĩnh viễn tài khoản?',
+            message: `XÓA VĨNH VIỄN tài khoản [${u.username}] và mọi dữ liệu liên quan? Thao tác này không thể hoàn tác.`,
+            confirmText: 'Xóa tài khoản',
+            cancelText: 'Hủy bỏ',
+            isDestructive: true
+          });
+          if (!confirmed) return;
           const resp = await fetch(`/api/admin/users/${u.id}`, { method: 'DELETE', headers: this.headers() });
           if (resp.ok) {
             await this.loadAdminUsers();
@@ -5138,7 +5431,14 @@
         },
 
         async deleteAdminFeedback(id) {
-          if (!confirm('Bạn có chắc chắn muốn xóa vĩnh viễn góp ý này?')) return;
+          const confirmed = await this.confirmAction({
+            title: 'Xóa vĩnh viễn góp ý?',
+            message: 'Bạn có chắc chắn muốn xóa vĩnh viễn góp ý này? Thao tác này không thể hoàn tác.',
+            confirmText: 'Xóa góp ý',
+            cancelText: 'Hủy bỏ',
+            isDestructive: true
+          });
+          if (!confirmed) return;
           try {
             const resp = await fetch(`/api/admin/feedbacks/${id}`, {
               method: 'DELETE',
@@ -5310,23 +5610,24 @@
         queueMathRender() {
           if (this._vactMathRenderQueued) return;
           this._vactMathRenderQueued = true;
-          requestAnimationFrame(() => {
+          requestAnimationFrame(async () => {
             this._vactMathRenderQueued = false;
-            this.renderAllMath();
+            await this.renderAllMath();
           });
         },
 
-        renderAllMath() {
+        async renderAllMath() {
           const roots = Array.from(document.querySelectorAll('.prose-content'));
           if (!roots.length) return;
           const markers = roots.flatMap(root => Array.from(root.querySelectorAll('.vact-math-source')))
             .filter(el => el.dataset.vactMathDone !== '1' && el.dataset.vactMathBusy !== '1');
           if (!markers.length) return;
 
-          // Fast path: render each TeX marker directly with KaTeX. We deliberately
-          // do not run delimiter-scanning over Markdown HTML anymore.
+          // Fast path: render each TeX marker directly with KaTeX. We yield to main
+          // thread every 30 formulas (INP optimization) so user input is never blocked.
           if (window.katex && typeof window.katex.renderToString === 'function') {
-            markers.forEach(el => {
+            let processed = 0;
+            for (const el of markers) {
               const tex = el.getAttribute('data-vact-tex') || '';
               const displayMode = el.getAttribute('data-vact-display') === '1';
               try {
@@ -5344,7 +5645,11 @@
                 el.textContent = displayMode ? `\\[${tex}\\]` : `\\(${tex}\\)`;
                 el.dataset.vactMathFallbackText = '1';
               }
-            });
+              processed++;
+              if (processed % 30 === 0) {
+                await yieldToMain();
+              }
+            }
             return;
           }
 
