@@ -15,9 +15,13 @@ from sqlalchemy.orm import Session
 # Re-export and import dependencies from app
 from app import (
     GEMINI_CHAT_MODEL, GEMINI_CHAT_FALLBACK_MODEL,
+    GEMINI_VISION_MODEL, GEMINI_VISION_FALLBACK_MODEL,
     GROQ_CHAT_MODEL, GROQ_CHAT_FALLBACK_MODEL,
-    OPENROUTER_CHAT_MODEL,
-    AI_CHAT_SEMAPHORE, AI_CHAT_QUEUE_WAIT_SECONDS,
+    OPENROUTER_CHAT_MODEL, OPENROUTER_VISION_MODEL,
+    AI_CHAT_SEMAPHORE, AI_VISION_SEMAPHORE,
+    AI_CHAT_QUEUE_WAIT_SECONDS, AI_VISION_QUEUE_WAIT_SECONDS,
+    VISION_MAX_OUTPUT_TOKENS, VISION_TOTAL_BUDGET_SECONDS,
+    VISION_PROVIDER_TIMEOUT_SECONDS, VISION_HTTP_TIMEOUT_SECONDS,
     get_secret_setting, get_setting,
     AICachedResponse
 )
@@ -292,8 +296,9 @@ class AIRouter:
         xkiro_provider = compatible_call(f"xKiro • {keys['xkiro_model']}", keys["xkiro_base_url"], keys["xkiro"], keys["xkiro_model"])
         openrouter_provider = compatible_call(f"OpenRouter • {OPENROUTER_CHAT_MODEL}", "https://openrouter.ai/api/v1", keys["openrouter"], OPENROUTER_CHAT_MODEL)
         if images_b64:
-            # When images are attached, prioritize multimodal vision models (Gemini)
-            queue = [gemini_primary, gemini_fallback, openrouter_provider, xkiro_provider]
+            # When images are attached, prioritize multimodal vision models (Gemini, OpenRouter Vision)
+            openrouter_vision = compatible_call(f"OpenRouter • {OPENROUTER_VISION_MODEL}", "https://openrouter.ai/api/v1", keys["openrouter"], OPENROUTER_VISION_MODEL)
+            queue = [gemini_primary, gemini_fallback, openrouter_vision, xkiro_provider]
             configured = {
                 "Groq": bool(keys["groq"]),
                 "Gemini": bool(keys["gemini"]),
