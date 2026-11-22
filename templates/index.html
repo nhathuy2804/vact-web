@@ -895,6 +895,12 @@
                     <span x-text="coopSocketConnected ? 'Realtime' : 'Đang kết nối…'"></span>
                   </span>
                   <span x-show="coopRoom.status === 'active'" class="px-3 py-2 rounded-lg bg-[#18181B] text-[#FBF9F5] font-mono font-bold text-sm tabular-nums" x-text="formatTime(coopRoom.timer_mode === 'countup' ? (coopElapsedSeconds || 0) : (coopRemainingSeconds || 0))"></span>
+                  <button type="button" @click="toggleWhiteboard()"
+                    class="px-3 py-2 rounded-lg bg-white hover:bg-[#F3EFE6] border border-[#D0C8B8] text-xs font-semibold text-[#18181B] inline-flex items-center gap-1.5 shadow-sm"
+                    title="Mở Bảng trắng / Nháp">
+                    <span>✏️</span>
+                    <span>Bảng trắng</span>
+                  </button>
                   <button @click="copyCoopCode()" class="vact-btn-ghost px-3 py-2 text-xs">Sao chép mã</button>
                   <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'waiting'" @click="startCoopRoom()" :disabled="coopStarting" class="px-3.5 py-2 rounded-lg bg-[#1F7A5C] hover:bg-[#176148] text-[#FBF9F5] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition">
                     <span x-text="coopStarting ? 'Đang bắt đầu…' : 'Bắt đầu'"></span>
@@ -964,6 +970,12 @@
                         <span class="text-xs font-semibold px-2.5 py-1 rounded bg-[#F3EFE6] text-[#52525B]" x-text="coopCurrentQuestion().section"></span>
                       </div>
                       <div class="flex items-center gap-2">
+                        <button type="button" @click="openWhiteboardWithQuestion(coopCurrentQuestion())"
+                          class="px-2.5 py-1 rounded-lg bg-[#FBF9F5] hover:bg-[#F3EFE6] text-[#18181B] border border-[#D0C8B8] text-xs font-semibold transition inline-flex items-center gap-1.5"
+                          title="Mở Bảng trắng vẽ lên câu này">
+                          <span>✏️</span>
+                          <span>Bảng trắng</span>
+                        </button>
                         <button type="button" @click="toggleCoopFlag(coopCurrentQuestion().number)"
                           :class="coopFlaggedQuestions.includes(coopCurrentQuestion().number) ? 'bg-[#FBF6E9] text-[#8F6518] border-[#D9B664] font-bold' : 'bg-[#FBF9F5] text-[#52525B] border-[#E5E0D5] hover:bg-[#F3EFE6]'"
                           class="px-2.5 py-1 rounded-lg border text-xs font-semibold transition inline-flex items-center gap-1.5">
@@ -1066,6 +1078,17 @@
           <button @mousedown.prevent @click="generateStudyNoteFromSelection()" :disabled="studyNoteGenerating"
             class="px-3 py-2 rounded-lg bg-[#C83228] hover:bg-[#A8261E] disabled:opacity-60 text-xs font-bold whitespace-nowrap">
             <span x-text="studyNoteGenerating ? 'Đang tạo ghi chú…' : 'Lưu ghi chú AI'"></span>
+          </button>
+          <button @mousedown.prevent @click="highlightSelection()"
+            class="px-2.5 py-2 rounded-lg bg-[#FEF08A] hover:bg-[#FDE047] text-[#18181B] text-xs font-bold whitespace-nowrap inline-flex items-center gap-1 transition"
+            title="Tô sáng màu vàng">
+            <span>✏️</span>
+            <span>Highlight</span>
+          </button>
+          <button @mousedown.prevent @click="removeHighlightSelection()"
+            class="px-2.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium whitespace-nowrap inline-flex items-center gap-1 transition"
+            title="Bỏ tô sáng">
+            <span>Bỏ highlight</span>
           </button>
           <button @mousedown.prevent @click="clearStudySelection()" aria-label="Đóng" class="w-8 h-8 rounded-lg hover:bg-white/15 text-white/80">✕</button>
         </div>
@@ -1230,11 +1253,17 @@
                   <p class="font-mono text-xs text-[#52525B] mt-1 tabular-nums" x-text="attempt.created_at + ' · ' + (attempt.mode === 'countdown' ? 'Thi đếm ngược' : 'Luyện đếm lên') + ' · ' + formatTime(attempt.time_spent_seconds)"></p>
                   <span x-show="attempt.scope_name && attempt.scope_name !== 'full'" class="inline-flex mt-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded bg-[#FDF2F1] border border-[#F2CECB] text-[#C83228]" x-text="'Luyện riêng: ' + attempt.scope_name"></span>
                 </div>
-                <div class="flex items-center justify-between md:justify-end gap-4">
+                <div class="flex items-center justify-between md:justify-end gap-3">
                   <div class="text-left md:text-right">
                     <div class="font-mono text-2xl font-bold text-[#C83228] tabular-nums" x-text="attempt.total_score + ' / ' + attempt.max_score"></div>
                     <div class="font-mono text-xs text-[#52525B] tabular-nums" x-text="attempt.correct_count + '/' + attempt.total_questions + ' câu đúng'"></div>
                   </div>
+                  <button @click="reviewSubmission(attempt.id)"
+                    class="px-3 py-1.5 rounded-lg border border-[#D0C8B8] bg-white text-[#18181B] text-xs font-semibold hover:bg-[#F3EFE6] transition inline-flex items-center gap-1.5 shadow-sm"
+                    title="Xem lại bài làm chi tiết cùng highlight và bảng nháp">
+                    <span>👁️</span>
+                    <span>Xem lại bài làm</span>
+                  </button>
                   <button @click="deleteSubmission(attempt)"
                     class="px-3 py-1.5 rounded-lg border border-[#F2CECB] bg-[#FDF2F1] text-[#C83228] text-xs font-semibold hover:bg-[#F9E1DF] transition">Xóa</button>
                 </div>
@@ -1257,6 +1286,21 @@
     <!-- TAB 2: PHÒNG LÀM BÀI & XEM ĐÁP ÁN CHI TIẾT                          -->
     <!-- =================================================================== -->
     <div x-show="activeTab === 'exam_room'" class="flex-1 flex flex-col bg-[#F3EFE6]">
+      <!-- Review Banner khi xem lại bài từ Lịch sử -->
+      <div x-show="reviewMode" x-cloak class="bg-[#18181B] text-[#FBF9F5] border-b border-[#27272A] px-4 py-2.5 sticky top-0 z-40 shadow-md">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5">
+            <span class="px-2.5 py-1 rounded-lg bg-[#C83228] text-white text-xs font-bold uppercase tracking-wider">Chế độ xem lại</span>
+            <span class="text-xs sm:text-sm font-medium text-[#E4E4E7]">Bạn đang xem lại kết quả bài làm, highlight và bảng nháp từ Lịch sử.</span>
+          </div>
+          <button type="button" @click="exitReviewMode()"
+            class="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-semibold transition inline-flex items-center gap-1.5">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+            <span>Quay lại Lịch sử</span>
+          </button>
+        </div>
+      </div>
+
       <!-- Top Bar Phòng Thi -->
       <div class="bg-white/95 backdrop-blur border-b border-[#E5E0D5] sticky top-0 z-30 px-3 sm:px-5 py-2.5 sm:py-3">
         <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
@@ -1293,6 +1337,12 @@
 
           <!-- Đồng hồ & Nút nộp bài -->
           <div class="flex items-center justify-between sm:justify-end gap-2 sm:gap-2.5">
+            <button type="button" @click="toggleWhiteboard()"
+              class="px-3 py-1.5 rounded-xl bg-white hover:bg-[#FBF9F5] text-[#18181B] border border-[#D0C8B8] text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-sm"
+              title="Mở Bảng trắng / Nháp">
+              <span>✏️</span>
+              <span class="hidden sm:inline">Bảng trắng</span>
+            </button>
             <div class="px-3.5 py-1.5 rounded-xl font-mono tabular-nums font-bold text-base border"
               :class="examSubmitted ? 'bg-[#EDF7F2] text-[#1F7A5C] border-[#BBE2CF]' : (examMode === 'countdown' && timerSeconds < 300 ? 'bg-[#FDF2F1] text-[#C83228] border-[#C83228] animate-pulse' : 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]')"
               x-text="formatTime(timerSeconds)">
@@ -1301,6 +1351,11 @@
               class="px-3.5 sm:px-4 py-2 rounded-xl bg-[#1F7A5C] hover:bg-[#176148] text-white text-xs sm:text-sm font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
               <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
               Nộp bài & Chấm điểm
+            </button>
+            <button x-show="reviewMode" @click="exitReviewMode()"
+              class="px-3.5 sm:px-4 py-2 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-xs sm:text-sm font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+              Quay lại Lịch sử
             </button>
           </div>
         </div>
@@ -1355,6 +1410,12 @@
                 </div>
 
                 <div class="flex items-center gap-2">
+                  <button type="button" @click="openWhiteboardWithQuestion(q)"
+                    class="px-2.5 py-1 rounded-lg bg-[#FBF9F5] hover:bg-[#F3EFE6] text-[#18181B] border border-[#D0C8B8] text-xs font-semibold transition inline-flex items-center gap-1.5"
+                    title="Mở Bảng trắng vẽ lên câu này">
+                    <span>✏️</span>
+                    <span>Bảng trắng</span>
+                  </button>
                   <button @click="toggleBookmark(q.number)"
                     :class="bookmarkedQuestions.includes(q.number) ? 'bg-[#FBF6E9] text-[#8E6518] border-[#D9B873]' : 'bg-[#FBF9F5] text-[#52525B] border-[#E5E0D5] hover:border-[#D0C8B8]'"
                     class="px-2.5 py-1 rounded-lg border text-xs font-medium transition inline-flex items-center gap-1.5">
@@ -1457,6 +1518,17 @@
             class="px-3 py-2 rounded-lg bg-[#C83228] hover:bg-[#AD281F] disabled:opacity-60 text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5">
             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z"/></svg>
             <span x-text="studyNoteGenerating ? 'Đang tạo ghi chú…' : 'Lưu ghi chú AI'"></span>
+          </button>
+          <button @mousedown.prevent @click="highlightSelection()"
+            class="px-2.5 py-2 rounded-lg bg-[#FEF08A] hover:bg-[#FDE047] text-[#18181B] text-xs font-bold whitespace-nowrap inline-flex items-center gap-1 transition"
+            title="Tô sáng màu vàng">
+            <span>✏️</span>
+            <span>Highlight</span>
+          </button>
+          <button @mousedown.prevent @click="removeHighlightSelection()"
+            class="px-2.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium whitespace-nowrap inline-flex items-center gap-1 transition"
+            title="Bỏ tô sáng">
+            <span>Bỏ highlight</span>
           </button>
           <button @mousedown.prevent @click="clearStudySelection()" aria-label="Đóng" class="w-8 h-8 rounded-lg hover:bg-white/15 text-white/80 inline-flex items-center justify-center">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -2506,6 +2578,202 @@
   </div>
 
   <!-- ===================================================================== -->
+  <!-- BẢNG TRẮNG / NHÁP (DUAL LAYER WORKSPACE + CANVAS OVERLAY)              -->
+  <!-- ===================================================================== -->
+  <!-- 1. Nút nổi mở Bảng trắng (Floating Action Button) khi ở exam_room hoặc coop -->
+  <div x-show="['exam_room', 'coop'].includes(activeTab) && !whiteboardOpen" x-cloak
+    class="fixed bottom-6 right-6 z-40">
+    <button type="button" @click="openWhiteboard()"
+      class="p-3.5 rounded-full bg-[#18181B] hover:bg-[#27272A] text-white shadow-xl flex items-center gap-2 transition hover:scale-105 border border-white/20 group"
+      title="Mở Bảng trắng / Nháp">
+      <span class="text-lg">✏️</span>
+      <span class="text-xs font-semibold pr-1 hidden group-hover:inline">Bảng trắng nháp</span>
+    </button>
+  </div>
+
+  <!-- 2. Nút nổi khi Bảng trắng đang thu nhỏ (Minimized) -->
+  <div x-show="['exam_room', 'coop'].includes(activeTab) && whiteboardOpen && whiteboardMinimized" x-cloak
+    class="fixed bottom-6 right-6 z-[60]">
+    <button type="button" @click="whiteboardMinimized = false; $nextTick(() => resizeWhiteboardCanvas())"
+      class="px-4 py-2.5 rounded-full bg-[#18181B] hover:bg-[#27272A] text-white shadow-2xl flex items-center gap-2 border border-white/20 transition hover:scale-105">
+      <span>✏️</span>
+      <span class="text-xs font-bold">Mở lại Bảng trắng</span>
+      <span x-show="whiteboardStrokes && whiteboardStrokes.length > 0" class="w-2 h-2 rounded-full bg-[#C83228]"></span>
+    </button>
+  </div>
+
+  <!-- 3. Cửa sổ Bảng trắng (Floating Modal / Fullscreen) -->
+  <div x-show="['exam_room', 'coop'].includes(activeTab) && whiteboardOpen && !whiteboardMinimized" x-cloak
+    :class="whiteboardFullscreen ? 'fixed inset-0 z-[60] bg-white flex flex-col shadow-2xl' : 'fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-[60] w-[95vw] sm:w-[680px] md:w-[780px] h-[550px] max-h-[85vh] bg-white rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.35)] border border-[#D0C8B8] flex flex-col overflow-hidden'">
+    <!-- Header Toolbar -->
+    <div class="px-3 sm:px-4 py-2.5 bg-[#18181B] text-[#FBF9F5] flex flex-wrap items-center justify-between gap-2 border-b border-[#27272A] select-none shrink-0">
+      <div class="flex items-center gap-2">
+        <div class="flex items-center gap-1.5 font-bold text-xs sm:text-sm text-white">
+          <span>📐</span>
+          <span>Bảng trắng / Nháp</span>
+        </div>
+        <div class="h-4 w-px bg-white/20"></div>
+        <button type="button" @click="insertActiveQuestionToWhiteboard()"
+          class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1 transition"
+          title="Chèn nội dung câu hỏi hiện tại vào bảng trắng">
+          <span>📥</span>
+          <span class="hidden sm:inline">Chèn đề vào bảng</span>
+          <span class="sm:hidden">Chèn đề</span>
+        </button>
+        <button type="button" x-show="whiteboardQuestion" @click="clearWhiteboardQuestion()"
+          class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white/80 hover:text-white text-xs font-medium inline-flex items-center gap-1 transition"
+          title="Xóa câu hỏi khỏi bảng trắng">
+          <span>✕</span>
+          <span class="hidden sm:inline">Xóa đề</span>
+        </button>
+      </div>
+
+      <!-- Tools & Palette & Actions -->
+      <div class="flex items-center gap-1 sm:gap-2 flex-wrap">
+        <!-- Tools -->
+        <div class="flex items-center bg-white/10 p-0.5 rounded-lg border border-white/10">
+          <button type="button" @click="whiteboardTool = 'pen'"
+            :class="whiteboardTool === 'pen' ? 'bg-[#C83228] text-white' : 'text-white/70 hover:text-white'"
+            class="px-2 py-1 rounded text-xs font-semibold inline-flex items-center gap-1 transition"
+            title="Bút vẽ">
+            <span>✏️</span>
+            <span class="hidden md:inline">Bút</span>
+          </button>
+          <button type="button" @click="whiteboardTool = 'highlighter'"
+            :class="whiteboardTool === 'highlighter' ? 'bg-[#C83228] text-white' : 'text-white/70 hover:text-white'"
+            class="px-2 py-1 rounded text-xs font-semibold inline-flex items-center gap-1 transition"
+            title="Dạ quang">
+            <span>🖍️</span>
+            <span class="hidden md:inline">Dạ quang</span>
+          </button>
+          <button type="button" @click="whiteboardTool = 'eraser'"
+            :class="whiteboardTool === 'eraser' ? 'bg-[#C83228] text-white' : 'text-white/70 hover:text-white'"
+            class="px-2 py-1 rounded text-xs font-semibold inline-flex items-center gap-1 transition"
+            title="Tẩy nét vẽ">
+            <span>🧹</span>
+            <span class="hidden md:inline">Tẩy</span>
+          </button>
+        </div>
+
+        <!-- Color Palette -->
+        <div class="flex items-center gap-1 bg-white/10 px-1.5 py-1 rounded-lg border border-white/10" x-show="whiteboardTool !== 'eraser'">
+          <template x-for="c in ['#18181b', '#c83228', '#2563eb', '#16a34a', '#eab308']" :key="c">
+            <button type="button" @click="whiteboardColor = c"
+              :style="'background-color: ' + c"
+              :class="whiteboardColor === c ? 'ring-2 ring-white scale-110' : 'opacity-80 hover:opacity-100'"
+              class="w-4 h-4 sm:w-5 sm:h-5 rounded-full transition shadow-sm border border-white/30"></button>
+          </template>
+        </div>
+
+        <!-- Stroke size -->
+        <div class="flex items-center bg-white/10 p-0.5 rounded-lg border border-white/10 text-xs text-white/80">
+          <select x-model.number="whiteboardSize" class="bg-transparent text-white text-xs px-1.5 py-0.5 rounded cursor-pointer focus:outline-none">
+            <option value="2" class="text-black">2px</option>
+            <option value="4" class="text-black">4px</option>
+            <option value="8" class="text-black">8px</option>
+            <option value="14" class="text-black">14px</option>
+          </select>
+        </div>
+
+        <!-- Undo & Clear -->
+        <div class="flex items-center gap-1">
+          <button type="button" @click="undoWhiteboard()"
+            :disabled="!whiteboardStrokes || whiteboardStrokes.length === 0"
+            class="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-white text-xs transition"
+            title="Hoàn tác nét vẽ (Undo)">
+            <span>↶</span>
+          </button>
+          <button type="button" @click="clearWhiteboardCanvas()"
+            :disabled="!whiteboardStrokes || whiteboardStrokes.length === 0"
+            class="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-white text-xs transition"
+            title="Xóa toàn bộ nét vẽ">
+            <span>🗑️</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Window controls -->
+      <div class="flex items-center gap-1">
+        <button type="button" @click="whiteboardMinimized = true"
+          class="p-1.5 rounded-lg hover:bg-white/15 text-white/80 hover:text-white transition"
+          title="Thu nhỏ xuống góc">
+          <span>—</span>
+        </button>
+        <button type="button" @click="whiteboardFullscreen = !whiteboardFullscreen; $nextTick(() => resizeWhiteboardCanvas())"
+          class="p-1.5 rounded-lg hover:bg-white/15 text-white/80 hover:text-white transition"
+          :title="whiteboardFullscreen ? 'Thu về cửa sổ' : 'Toàn màn hình'">
+          <span x-text="whiteboardFullscreen ? '❐' : '⛶'"></span>
+        </button>
+        <button type="button" @click="whiteboardOpen = false; whiteboardFullscreen = false;"
+          class="p-1.5 rounded-lg hover:bg-[#C83228] text-white/80 hover:text-white transition"
+          title="Đóng bảng trắng">
+          <span>✕</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Body: Dual Layer Workspace (Content Layer + Canvas Layer) -->
+    <div id="whiteboard-canvas-container" class="relative flex-1 overflow-auto bg-white min-h-[300px]"
+      @scroll="resizeWhiteboardCanvas()">
+      <div id="whiteboard-workspace" class="relative min-w-full min-h-full">
+        <!-- Content Layer (renders inserted question) -->
+        <div id="whiteboard-content-layer" class="p-5 sm:p-6 max-w-3xl mx-auto space-y-4 select-none" x-show="whiteboardQuestion">
+          <div class="flex items-center justify-between pb-2 border-b border-[#E5E0D5]">
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-1 rounded bg-[#C83228] text-white font-mono font-bold text-xs" x-text="'Câu ' + (whiteboardQuestion?.number || '')"></span>
+              <span class="text-xs font-semibold px-2 py-0.5 rounded bg-[#F3EFE6] text-[#52525B]" x-text="whiteboardQuestion?.section"></span>
+            </div>
+            <button type="button" @click="clearWhiteboardQuestion()" class="text-xs text-[#C83228] hover:underline font-medium">
+              ✕ Xóa đề khỏi bảng
+            </button>
+          </div>
+
+          <!-- Passage -->
+          <div x-show="whiteboardQuestion?.passage" class="p-3.5 rounded-xl bg-[#FBF6E9] border border-[#E5D9BC] text-sm prose-content">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-[#8E6518] mb-1">Thông tin / Đoạn văn</div>
+            <div x-html="renderRichText(whiteboardQuestion?.passage || '')"></div>
+          </div>
+
+          <!-- Stem -->
+          <div class="text-[#18181B] font-medium leading-relaxed prose-content text-sm sm:text-base" x-html="renderRichText(whiteboardQuestion?.stem || '')"></div>
+
+          <!-- Image -->
+          <div x-show="whiteboardQuestion?.image_data" class="flex justify-center my-2">
+            <img :src="whiteboardQuestion?.image_data" alt="Hình minh họa" class="max-h-60 rounded-xl border border-[#E5E0D5] p-2 bg-white object-contain" />
+          </div>
+
+          <!-- Options -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1" x-show="whiteboardQuestion?.options">
+            <template x-for="optKey in ['A', 'B', 'C', 'D']" :key="optKey">
+              <div x-show="whiteboardQuestion?.options?.[optKey]" class="p-2.5 rounded-xl border border-[#E5E0D5] bg-[#FBF9F5] flex items-start gap-2 text-xs sm:text-sm">
+                <span class="w-6 h-6 rounded-md bg-white border border-[#D0C8B8] flex items-center justify-center font-mono font-bold text-xs shrink-0" x-text="optKey"></span>
+                <span class="prose-content flex-1 pt-0.5" x-html="renderRichText(whiteboardQuestion?.options?.[optKey] || '')"></span>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- Empty state placeholder when no question inserted -->
+        <div x-show="!whiteboardQuestion" class="p-12 text-center text-zinc-400 select-none space-y-2">
+          <div class="text-3xl">📐</div>
+          <div class="text-sm font-semibold text-zinc-600">Bảng trắng nháp tự do</div>
+          <p class="text-xs text-zinc-400 max-w-sm mx-auto">Vẽ, ghi chú công thức hoặc bấm "Chèn đề vào bảng" để chú thích trực tiếp lên câu hỏi.</p>
+        </div>
+
+        <!-- Canvas Layer directly overlaid -->
+        <canvas id="whiteboard-canvas"
+          class="absolute inset-0 w-full h-full cursor-crosshair touch-none"
+          @pointerdown="handleCanvasPointerDown($event)"
+          @pointermove="handleCanvasPointerMove($event)"
+          @pointerup="handleCanvasPointerUp($event)"
+          @pointerleave="handleCanvasPointerLeave($event)"
+          @pointercancel="handleCanvasPointerUp($event)">
+        </canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
   <!-- MODAL XÁC NHẬN CHUẨN HTML5 (NATIVE <dialog> ACCESSIBLE CONFIRM)       -->
   <!-- ===================================================================== -->
   <dialog id="vact-confirm-dialog" aria-labelledby="vact-confirm-title" aria-describedby="vact-confirm-desc"
@@ -2648,6 +2916,20 @@
         isSubmitting: false,
         autoSubmitFailed: false,
         submissionResult: null,
+
+        // Highlighting, Whiteboard, and Review States
+        examHighlights: {},
+        whiteboardOpen: false,
+        whiteboardMinimized: false,
+        whiteboardFullscreen: false,
+        whiteboardTool: 'pen',
+        whiteboardColor: '#18181b',
+        whiteboardSize: 3,
+        whiteboardStrokes: [],
+        whiteboardQuestion: null,
+        isDrawingWhiteboard: false,
+        currentStroke: null,
+        reviewMode: false,
 
         mistakes: [],
         studyNotes: [],
@@ -2856,6 +3138,46 @@
             });
             window.addEventListener('popstate', () => {
               this.applyRouteFromUrl(false);
+            });
+            window.addEventListener('resize', () => {
+              if (this.whiteboardOpen) this.resizeWhiteboardCanvas();
+            });
+            document.addEventListener('dblclick', (e) => {
+              const mark = e.target?.closest?.('mark.vact-highlight');
+              if (mark && ['exam_room', 'coop'].includes(this.activeTab)) {
+                const text = mark.textContent?.trim();
+                const card = mark.closest('[id^="q-card-"]') || mark.closest('#coop-current-question');
+                let qNum = null;
+                if (card?.id?.startsWith('q-card-')) {
+                  qNum = card.id.replace('q-card-', '');
+                } else if (this.activeTab === 'coop') {
+                  qNum = this.coopCurrentQuestion()?.number;
+                }
+                const parent = mark.parentNode;
+                while (mark.firstChild) {
+                  parent.insertBefore(mark.firstChild, mark);
+                }
+                parent.removeChild(mark);
+                parent.normalize();
+                if (qNum && this.examHighlights?.[String(qNum)] && text) {
+                  this.examHighlights[String(qNum)] = this.examHighlights[String(qNum)].filter(t => t !== text && !text.includes(t));
+                }
+              }
+            });
+            this.$watch('activeTab', (tab) => {
+              if (['exam_room', 'coop'].includes(tab)) {
+                this.$nextTick(() => this.applyStoredHighlights());
+              }
+            });
+            this.$watch('sectionFilter', () => {
+              if (this.activeTab === 'exam_room') {
+                this.$nextTick(() => this.applyStoredHighlights());
+              }
+            });
+            this.$watch('coopCurrentQuestionNumber', () => {
+              if (this.activeTab === 'coop') {
+                this.$nextTick(() => this.applyStoredHighlights());
+              }
             });
           }
 
@@ -3379,6 +3701,10 @@
           this.isSubmitting = false;
           this.autoSubmitFailed = false;
           this.submissionResult = null;
+          this.reviewMode = false;
+          this.examHighlights = {};
+          this.whiteboardStrokes = [];
+          this.whiteboardQuestion = null;
 
           const draftKey = this.examDraftStorageKey(examId, this.practiceScope);
           const savedDraft = localStorage.getItem(draftKey);
@@ -3412,6 +3738,8 @@
                 selectedMode = parsed.mode;
                 this.userAnswers = parsed.answers || {};
                 this.bookmarkedQuestions = Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [];
+                if (parsed.highlights && typeof parsed.highlights === 'object') this.examHighlights = parsed.highlights;
+                if (parsed.whiteboardStrokes && Array.isArray(parsed.whiteboardStrokes)) this.whiteboardStrokes = parsed.whiteboardStrokes;
                 // Paused-resume policy: time spent outside the exam room is NOT deducted.
                 // This prevents leaving the page from silently expiring and submitting the attempt.
                 restoredTimer = Math.max(0, Number(parsed.timerSeconds));
@@ -3527,6 +3855,8 @@
             bookmarks: this.bookmarkedQuestions,
             mode: this.examMode,
             timerSeconds: this.timerSeconds,
+            highlights: this.examHighlights,
+            whiteboardStrokes: this.whiteboardStrokes,
             savedAt: Date.now(),
             draftVersion: 2,
             timerPolicy: 'pause-when-exited'
@@ -3560,7 +3890,9 @@
                 time_spent_seconds: Math.max(spent, 0),
                 answers: this.userAnswers,
                 bookmarked_numbers: this.bookmarkedQuestions,
-                question_numbers: this.currentExam.questions.map(q => Number(q.number))
+                question_numbers: this.currentExam.questions.map(q => Number(q.number)),
+                highlights: this.examHighlights || {},
+                whiteboard: { strokes: this.whiteboardStrokes || [] }
               })
             });
             const data = await resp.json();
@@ -3579,7 +3911,10 @@
             localStorage.removeItem(draftKey);
             await Promise.all([this.loadMistakes(), this.loadSubmissions(), this.loadLibrary()]);
             window.scrollTo({ top: 0, behavior: 'smooth' });
-            this.$nextTick(() => this.renderAllMath());
+            this.$nextTick(() => {
+              this.renderAllMath();
+              this.applyStoredHighlights();
+            });
           } catch (e) {
             this.autoSubmitFailed = auto;
             alert('Lỗi khi nộp bài: ' + e.message + '\nBài làm vẫn được giữ trong bản nháp. Bạn có thể thử nộp lại.');
@@ -3590,6 +3925,10 @@
         },
 
         async exitExamRoom() {
+          if (this.reviewMode) {
+            this.exitReviewMode();
+            return;
+          }
           if (!this.examSubmitted) {
             const ok = await this.confirmAction({
               title: 'Rời phòng thi?',
@@ -4243,7 +4582,7 @@
         },
 
         captureStudyTextSelection() {
-          if (!['exam_room', 'coop'].includes(this.activeTab) || (this.activeTab === 'exam_room' && this.examSubmitted) || (this.activeTab === 'coop' && this.coopRoom?.status !== 'active') || this.studyNoteGenerating) return;
+          if (!['exam_room', 'coop'].includes(this.activeTab) || this.studyNoteGenerating) return;
           const selection = window.getSelection?.();
           const selectedText = String(selection?.toString?.() || '').trim();
           if (!selection || !selectedText || !selection.rangeCount) {
@@ -4287,7 +4626,7 @@
             question.options ? ['A', 'B', 'C', 'D'].map(key => `${key}. ${question.options[key] || ''}`).join('\n') : ''
           ].filter(Boolean).join('\n\n').slice(0, 3800) : '';
           const rect = selection.getRangeAt(0).getBoundingClientRect();
-          const buttonWidth = Math.min(220, window.innerWidth - 24);
+          const buttonWidth = Math.min(360, window.innerWidth - 24);
           const left = Math.max(12, Math.min(window.innerWidth - buttonWidth - 12, rect.left + rect.width / 2 - buttonWidth / 2));
           let top = rect.bottom + 10;
           if (top + 48 > window.innerHeight) top = Math.max(72, rect.top - 54);
@@ -4306,6 +4645,491 @@
           this.studySelection = null;
           this.studyNoteError = '';
           try { window.getSelection?.().removeAllRanges(); } catch (_) {}
+        },
+
+        highlightSelection() {
+          const selection = window.getSelection?.();
+          if (!selection || !selection.rangeCount || selection.isCollapsed) return;
+          const range = selection.getRangeAt(0);
+          const selectedText = String(selection.toString() || '').trim();
+          if (!selectedText) return;
+
+          let qNum = this.studySelection?.question_number;
+          if (!qNum) {
+            if (this.activeTab === 'coop') {
+              qNum = this.coopCurrentQuestion()?.number;
+            } else if (this.activeTab === 'exam_room') {
+              qNum = this.getActiveExamQuestion()?.number;
+            }
+          }
+          if (!qNum) return;
+
+          const mark = document.createElement('mark');
+          mark.className = 'vact-highlight';
+          mark.style.cssText = 'background-color:#fef08a;color:#18181b;padding:0 2px;border-radius:2px;cursor:pointer';
+          mark.title = 'Nhấp đúp hoặc bấm Bỏ highlight để xóa';
+
+          try {
+            range.surroundContents(mark);
+          } catch (e) {
+            try {
+              const fragment = range.extractContents();
+              mark.appendChild(fragment);
+              range.insertNode(mark);
+            } catch (e2) {
+              console.warn('Highlight extraction failed:', e2);
+            }
+          }
+
+          const qKey = String(qNum);
+          if (!this.examHighlights) this.examHighlights = {};
+          if (!Array.isArray(this.examHighlights[qKey])) {
+            this.examHighlights[qKey] = [];
+          }
+          if (!this.examHighlights[qKey].includes(selectedText)) {
+            this.examHighlights[qKey].push(selectedText);
+          }
+
+          this.clearStudySelection();
+        },
+
+        removeHighlightSelection() {
+          const selection = window.getSelection?.();
+          let qNum = this.studySelection?.question_number;
+          if (!qNum) {
+            if (this.activeTab === 'coop') qNum = this.coopCurrentQuestion()?.number;
+            else if (this.activeTab === 'exam_room') qNum = this.getActiveExamQuestion()?.number;
+          }
+          const qKey = qNum ? String(qNum) : null;
+          const selText = String(selection?.toString() || '').trim();
+
+          if (selection && selection.rangeCount > 0) {
+            const range = selection.getRangeAt(0);
+            const container = range.commonAncestorContainer;
+            const element = container?.nodeType === 1 ? container : container?.parentElement;
+
+            const mark = element?.closest?.('mark.vact-highlight');
+            if (mark) {
+              const parent = mark.parentNode;
+              const markText = mark.textContent?.trim();
+              while (mark.firstChild) {
+                parent.insertBefore(mark.firstChild, mark);
+              }
+              parent.removeChild(mark);
+              parent.normalize();
+              if (qKey && this.examHighlights?.[qKey] && markText) {
+                this.examHighlights[qKey] = this.examHighlights[qKey].filter(t => t !== markText && !markText.includes(t));
+              }
+            } else if (element) {
+              const marks = element.querySelectorAll('mark.vact-highlight');
+              marks.forEach(m => {
+                const mText = m.textContent?.trim();
+                const parent = m.parentNode;
+                while (m.firstChild) {
+                  parent.insertBefore(m.firstChild, m);
+                }
+                parent.removeChild(m);
+                parent.normalize();
+                if (qKey && this.examHighlights?.[qKey] && mText) {
+                  this.examHighlights[qKey] = this.examHighlights[qKey].filter(t => t !== mText && !mText.includes(t));
+                }
+              });
+            }
+          }
+
+          if (qKey && this.examHighlights?.[qKey] && selText) {
+            this.examHighlights[qKey] = this.examHighlights[qKey].filter(t => !t.includes(selText) && !selText.includes(t));
+          }
+
+          this.clearStudySelection();
+        },
+
+        highlightTextInElement(container, text) {
+          if (!container || !text || text.length < 2) return;
+          const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+            acceptNode: (node) => {
+              if (node.parentElement?.closest('mark.vact-highlight')) return NodeFilter.FILTER_REJECT;
+              if (node.parentElement?.tagName === 'SCRIPT' || node.parentElement?.tagName === 'STYLE') return NodeFilter.FILTER_REJECT;
+              return node.nodeValue && node.nodeValue.includes(text) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+            }
+          });
+
+          const textNodes = [];
+          while (walker.nextNode()) {
+            textNodes.push(walker.currentNode);
+          }
+
+          for (const node of textNodes) {
+            const idx = node.nodeValue.indexOf(text);
+            if (idx !== -1) {
+              try {
+                const range = document.createRange();
+                range.setStart(node, idx);
+                range.setEnd(node, idx + text.length);
+                const mark = document.createElement('mark');
+                mark.className = 'vact-highlight';
+                mark.style.cssText = 'background-color:#fef08a;color:#18181b;padding:0 2px;border-radius:2px;cursor:pointer';
+                mark.title = 'Nhấp đúp hoặc bấm Bỏ highlight để xóa';
+                try {
+                  range.surroundContents(mark);
+                } catch (_) {
+                  const frag = range.extractContents();
+                  mark.appendChild(frag);
+                  range.insertNode(mark);
+                }
+              } catch (err) {
+                // Ignore any node boundary error
+              }
+            }
+          }
+        },
+
+        applyStoredHighlights() {
+          if (!this.examHighlights || typeof this.examHighlights !== 'object') return;
+          for (const [qNum, texts] of Object.entries(this.examHighlights)) {
+            let container = document.getElementById('q-card-' + qNum);
+            if (!container && this.activeTab === 'coop') {
+              const currentCoop = this.coopCurrentQuestion();
+              if (currentCoop && String(currentCoop.number) === String(qNum)) {
+                container = document.getElementById('coop-current-question');
+              }
+            }
+            if (!container) continue;
+            const textList = Array.isArray(texts) ? texts : [texts];
+            for (const t of textList) {
+              if (typeof t === 'string' && t.trim()) {
+                this.highlightTextInElement(container, t.trim());
+              }
+            }
+          }
+        },
+
+        openWhiteboard() {
+          this.whiteboardOpen = true;
+          this.whiteboardMinimized = false;
+          this.$nextTick(() => {
+            this.resizeWhiteboardCanvas();
+          });
+        },
+
+        toggleWhiteboard() {
+          if (this.whiteboardOpen && !this.whiteboardMinimized) {
+            this.whiteboardMinimized = true;
+          } else {
+            this.whiteboardOpen = true;
+            this.whiteboardMinimized = false;
+            this.$nextTick(() => {
+              this.resizeWhiteboardCanvas();
+            });
+          }
+        },
+
+        openWhiteboardWithQuestion(q) {
+          this.whiteboardQuestion = q || null;
+          this.whiteboardOpen = true;
+          this.whiteboardMinimized = false;
+          this.$nextTick(() => {
+            if (window.MathJax?.typesetPromise) {
+              window.MathJax.typesetPromise([document.getElementById('whiteboard-content-layer')]).catch(() => {});
+            }
+            this.resizeWhiteboardCanvas();
+          });
+        },
+
+        insertActiveQuestionToWhiteboard() {
+          let q = null;
+          if (this.activeTab === 'coop') {
+            q = this.coopCurrentQuestion();
+          } else if (this.activeTab === 'exam_room') {
+            q = this.getActiveExamQuestion();
+          }
+          if (!q && this.currentExam?.questions?.length) {
+            q = this.currentExam.questions[0];
+          }
+          if (q) {
+            this.openWhiteboardWithQuestion(q);
+          } else {
+            this.notify('Không tìm thấy câu hỏi đang mở để chèn.', 'info');
+          }
+        },
+
+        clearWhiteboardQuestion() {
+          this.whiteboardQuestion = null;
+          this.$nextTick(() => {
+            this.resizeWhiteboardCanvas();
+          });
+        },
+
+        clearWhiteboardCanvas() {
+          if (confirm('Bạn có chắc muốn xóa toàn bộ nét vẽ trên bảng trắng?')) {
+            this.whiteboardStrokes = [];
+            this.redrawWhiteboard();
+          }
+        },
+
+        undoWhiteboard() {
+          if (this.whiteboardStrokes && this.whiteboardStrokes.length > 0) {
+            this.whiteboardStrokes.pop();
+            this.redrawWhiteboard();
+          }
+        },
+
+        getActiveExamQuestion() {
+          if (!this.currentExam?.questions) return null;
+          const container = document.getElementById('exam-questions-container');
+          if (container) {
+            const cards = container.querySelectorAll('[id^="q-card-"]');
+            for (const card of cards) {
+              const rect = card.getBoundingClientRect();
+              if (rect.top >= 20 && rect.top <= window.innerHeight * 0.75) {
+                const qNum = Number(card.id.replace('q-card-', ''));
+                const found = this.currentExam.questions.find(q => Number(q.number) === qNum);
+                if (found) return found;
+              }
+            }
+          }
+          const filtered = this.filteredExamQuestions ? this.filteredExamQuestions() : this.currentExam.questions;
+          return filtered?.[0] || this.currentExam.questions[0] || null;
+        },
+
+        getCanvasPoint(e) {
+          const canvas = document.getElementById('whiteboard-canvas');
+          if (!canvas) return { x: 0, y: 0 };
+          const rect = canvas.getBoundingClientRect();
+          const scaleX = canvas.width / (rect.width || 1);
+          const scaleY = canvas.height / (rect.height || 1);
+          return {
+            x: Math.round((e.clientX - rect.left) * scaleX),
+            y: Math.round((e.clientY - rect.top) * scaleY)
+          };
+        },
+
+        handleCanvasPointerDown(e) {
+          const canvas = document.getElementById('whiteboard-canvas');
+          if (!canvas) return;
+          try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+          this.isDrawingWhiteboard = true;
+          const pt = this.getCanvasPoint(e);
+          const size = Number(this.whiteboardSize) || 3;
+          this.currentStroke = {
+            tool: this.whiteboardTool,
+            color: this.whiteboardColor,
+            size: size,
+            points: [pt]
+          };
+          const ctx = canvas.getContext('2d');
+          ctx.save();
+          if (this.whiteboardTool === 'eraser') {
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.lineWidth = size * 4;
+          } else if (this.whiteboardTool === 'highlighter') {
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 0.35;
+            ctx.strokeStyle = this.whiteboardColor || '#eab308';
+            ctx.lineWidth = size * 3;
+          } else {
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 1.0;
+            ctx.strokeStyle = this.whiteboardColor || '#18181b';
+            ctx.lineWidth = size;
+          }
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, (ctx.lineWidth || 2) / 2, 0, Math.PI * 2);
+          ctx.fillStyle = ctx.strokeStyle;
+          ctx.fill();
+          ctx.restore();
+        },
+
+        handleCanvasPointerMove(e) {
+          if (!this.isDrawingWhiteboard || !this.currentStroke) return;
+          const canvas = document.getElementById('whiteboard-canvas');
+          if (!canvas) return;
+          const pt = this.getCanvasPoint(e);
+          const prevPt = this.currentStroke.points[this.currentStroke.points.length - 1];
+          this.currentStroke.points.push(pt);
+
+          const ctx = canvas.getContext('2d');
+          ctx.save();
+          const size = Number(this.currentStroke.size) || 3;
+          if (this.currentStroke.tool === 'eraser') {
+            ctx.globalCompositeOperation = 'destination-out';
+            ctx.lineWidth = size * 4;
+          } else if (this.currentStroke.tool === 'highlighter') {
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 0.35;
+            ctx.strokeStyle = this.currentStroke.color || '#eab308';
+            ctx.lineWidth = size * 3;
+          } else {
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha = 1.0;
+            ctx.strokeStyle = this.currentStroke.color || '#18181b';
+            ctx.lineWidth = size;
+          }
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(prevPt.x, prevPt.y);
+          ctx.lineTo(pt.x, pt.y);
+          ctx.stroke();
+          ctx.restore();
+        },
+
+        handleCanvasPointerUp(e) {
+          if (!this.isDrawingWhiteboard) return;
+          this.isDrawingWhiteboard = false;
+          if (this.currentStroke && this.currentStroke.points?.length > 0) {
+            if (!this.whiteboardStrokes) this.whiteboardStrokes = [];
+            this.whiteboardStrokes.push(this.currentStroke);
+          }
+          this.currentStroke = null;
+          const canvas = document.getElementById('whiteboard-canvas');
+          if (canvas && e?.pointerId) {
+            try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+          }
+        },
+
+        handleCanvasPointerLeave(e) {
+          if (this.isDrawingWhiteboard) {
+            this.handleCanvasPointerUp(e);
+          }
+        },
+
+        redrawWhiteboard() {
+          const canvas = document.getElementById('whiteboard-canvas');
+          if (!canvas) return;
+          const ctx = canvas.getContext('2d');
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+          for (const stroke of (this.whiteboardStrokes || [])) {
+            if (!stroke.points || stroke.points.length === 0) continue;
+            ctx.save();
+            const size = Number(stroke.size) || 3;
+            if (stroke.tool === 'eraser') {
+              ctx.globalCompositeOperation = 'destination-out';
+              ctx.lineWidth = size * 4;
+            } else if (stroke.tool === 'highlighter') {
+              ctx.globalCompositeOperation = 'source-over';
+              ctx.globalAlpha = 0.35;
+              ctx.strokeStyle = stroke.color || '#eab308';
+              ctx.lineWidth = size * 3;
+            } else {
+              ctx.globalCompositeOperation = 'source-over';
+              ctx.globalAlpha = 1.0;
+              ctx.strokeStyle = stroke.color || '#18181b';
+              ctx.lineWidth = size;
+            }
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            if (stroke.points.length === 1) {
+              ctx.beginPath();
+              ctx.arc(stroke.points[0].x, stroke.points[0].y, (ctx.lineWidth || 2) / 2, 0, Math.PI * 2);
+              ctx.fillStyle = ctx.strokeStyle;
+              ctx.fill();
+            } else {
+              ctx.beginPath();
+              ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+              for (let i = 1; i < stroke.points.length; i++) {
+                ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+              }
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+        },
+
+        resizeWhiteboardCanvas() {
+          const container = document.getElementById('whiteboard-canvas-container');
+          const workspace = document.getElementById('whiteboard-workspace');
+          const canvas = document.getElementById('whiteboard-canvas');
+          if (!container || !canvas || !workspace) return;
+          const w = Math.max(workspace.offsetWidth, container.clientWidth, 600);
+          const h = Math.max(workspace.offsetHeight, container.clientHeight, 400);
+          if (canvas.width !== w || canvas.height !== h) {
+            canvas.width = w;
+            canvas.height = h;
+            this.redrawWhiteboard();
+          }
+        },
+
+        async reviewSubmission(attemptId) {
+          try {
+            const resp = await fetch(`/api/submissions/${attemptId}`, {
+              headers: this.headers()
+            });
+            if (!resp.ok) {
+              const err = await resp.json().catch(() => ({}));
+              throw new Error(err.detail || 'Không thể tải chi tiết bài làm.');
+            }
+            const data = await resp.json();
+
+            if (this.timerInterval) {
+              clearInterval(this.timerInterval);
+              this.timerInterval = null;
+            }
+
+            this.reviewMode = true;
+            this.examSubmitted = true;
+            this.isSubmitting = false;
+            this.autoSubmitFailed = false;
+
+            this.currentExam = {
+              id: data.exam_id,
+              title: data.exam_title,
+              questions: data.questions || [],
+              total_questions: (data.questions || []).length,
+              full_total_questions: data.total_questions || (data.questions || []).length,
+              duration_minutes: Math.round((data.time_spent_seconds || 3600) / 60)
+            };
+            this.examMode = data.mode || 'countdown';
+            this.practiceScope = data.scope_name || 'full';
+            this.timerSeconds = data.time_spent_seconds || 0;
+            this.userAnswers = data.answers || {};
+            this.bookmarkedQuestions = [];
+            this.sectionFilter = 'ALL';
+            this.examPaletteExpanded = false;
+
+            this.submissionResult = {
+              total_score: data.total_score,
+              max_score: data.max_score,
+              correct_count: data.correct_count,
+              total_questions: data.total_questions,
+              section_stats: data.section_stats || {},
+              question_results: (data.questions || []).map(q => ({
+                number: q.number,
+                correct_answer: q.correct_answer,
+                explanation: q.explanation
+              }))
+            };
+
+            this.examHighlights = (data.highlights && typeof data.highlights === 'object') ? data.highlights : {};
+            this.whiteboardStrokes = (data.whiteboard && Array.isArray(data.whiteboard.strokes)) ? data.whiteboard.strokes : [];
+            this.whiteboardQuestion = null;
+
+            this.activeTab = 'exam_room';
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+
+            this.$nextTick(() => {
+              this.renderAllMath();
+              this.applyStoredHighlights();
+              this.redrawWhiteboard();
+            });
+          } catch (e) {
+            alert('Lỗi tải bài làm: ' + (e.message || e));
+          }
+        },
+
+        exitReviewMode() {
+          this.reviewMode = false;
+          this.examSubmitted = false;
+          this.currentExam = null;
+          this.userAnswers = {};
+          this.submissionResult = null;
+          this.examHighlights = {};
+          this.whiteboardStrokes = [];
+          this.switchTab('history');
         },
 
         async generateStudyNoteFromSelection() {

@@ -192,6 +192,8 @@ class Submission(Base):
     section_scores_json = Column(Text, default="{}")
     answers_json = Column(Text, default="{}")       # {"1": "C", "2": "B", ...}
     scope_name = Column(String(80), nullable=False, default="full", index=True)
+    highlights_json = Column(Text, default="{}")
+    whiteboard_data_json = Column(Text, default="{}")
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -330,6 +332,16 @@ def migrate_schema():
             with engine.begin() as connection:
                 connection.execute(text(
                     "CREATE INDEX IF NOT EXISTS ix_submissions_scope_name ON submissions (scope_name)"
+                ))
+        if "highlights_json" not in submission_columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE submissions ADD COLUMN highlights_json TEXT NOT NULL DEFAULT '{}'"
+                ))
+        if "whiteboard_data_json" not in submission_columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE submissions ADD COLUMN whiteboard_data_json TEXT NOT NULL DEFAULT '{}'"
                 ))
     if "coop_rooms" in table_names:
         coop_columns = {column["name"] for column in inspector.get_columns("coop_rooms")}
@@ -1276,6 +1288,8 @@ class SubmitExamRequest(BaseModel):
     answers: Dict[str, str] = Field(default_factory=dict)
     bookmarked_numbers: List[int] = Field(default_factory=list)
     question_numbers: Optional[List[int]] = None
+    highlights: Optional[Dict[str, Any]] = None
+    whiteboard: Optional[Dict[str, Any]] = None
 
 
 class MistakeUpdateRequest(BaseModel):
@@ -2071,6 +2085,102 @@ async def api_delete_ai_study_note(
     return {"ok": True, "deleted_id": note_id}
 
 
+@app.get("/api/submissions/{submission_id}")
+async def api_get_submission_detail(
+    submission_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    sub = db.query(Submission).filter(
+        Submission.id == submission_id,
+        Submission.user_id == current_user.id
+    ).first()
+    if not sub:
+        raise HTTPException(status_code=404, detail="Không tìm thấy bài làm.")
+
+    ex = db.query(Exam).filter(Exam.id == sub.exam_id).first()
+    exam_title = ex.title if ex else "Đề thi đã bị xóa"
+
+    all_questions = []
+    if ex and ex.questions_json:
+        try:
+            all_questions = json.loads(ex.questions_json)
+        except Exception:
+            all_questions = []
+
+    try:
+        answers = json.loads(sub.answers_json or "{}")
+    except Exception:
+        answers = {}
+
+    try:
+        section_stats = json.loads(sub.section_scores_json or "{}")
+    except Exception:
+        section_stats = {}
+
+    try:
+        highlights = json.loads(getattr(sub, "highlights_json", "{}") or "{}")
+    except Exception:
+        highlights = {}
+
+    try:
+        whiteboard = json.loads(getattr(sub, "whiteboard_data_json", "{}") or "{}")
+    except Exception:
+        whiteboard = {}
+
+    scope = getattr(sub, "scope_name", "full") or "full"
+    questions = all_questions
+    if scope != "full":
+        by_scope = [q for q in all_questions if str(q.get("section") or "").strip().lower() == scope.strip().lower()]
+        if by_scope and (len(by_scope) == sub.total_questions or not answers):
+            questions = by_scope
+        elif answers:
+            ans_keys = {str(k) for k in answers.keys()}
+            by_answers = [q for q in all_questions if str(q.get("number", "")) in ans_keys]
+            if by_answers:
+                questions = by_answers
+            elif by_scope:
+                questions = by_scope
+        elif by_scope:
+            questions = by_scope
+
+    question_results = []
+    for q in questions:
+        q_num = int(q.get("number", 1))
+        user_ans = (answers.get(str(q_num)) or "").strip().upper()
+        correct_ans = (q.get("correct_answer") or "").strip().upper()
+        is_correct = (user_ans != "" and user_ans == correct_ans)
+        question_results.append({
+            "number": q_num,
+            "user_answer": user_ans,
+            "correct_answer": correct_ans,
+            "is_correct": is_correct,
+            "explanation": q.get("explanation", "")
+        })
+
+    max_score = (sub.total_questions or len(questions) or 120) * 10
+
+    return {
+        "id": sub.id,
+        "exam_id": sub.exam_id,
+        "exam_title": exam_title,
+        "mode": sub.mode,
+        "time_spent_seconds": sub.time_spent_seconds,
+        "total_score": sub.total_score,
+        "max_score": max_score,
+        "correct_count": sub.correct_count,
+        "total_questions": sub.total_questions,
+        "scope_name": scope,
+        "created_at": format_datetime_vn(sub.created_at, include_time=True) if sub.created_at else "",
+        "section_stats": section_stats,
+        "answers": answers,
+        "highlights": highlights,
+        "whiteboard": whiteboard,
+        "questions": questions,
+        "question_results": question_results
+    }
+
+
 @app.delete("/api/submissions/{submission_id}")
 async def api_delete_one_submission(
     submission_id: int,
@@ -2223,7 +2333,9 @@ async def api_submit_exam(
         total_questions=total_q,
         section_scores_json=json.dumps(section_stats, ensure_ascii=False),
         answers_json=json.dumps(normalized_answers, ensure_ascii=False),
-        scope_name=scope_name
+        scope_name=scope_name,
+        highlights_json=json.dumps(req.highlights or {}, ensure_ascii=False),
+        whiteboard_data_json=json.dumps(req.whiteboard or {}, ensure_ascii=False)
     )
     db.add(sub)
     db.commit()
