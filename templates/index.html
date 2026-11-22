@@ -2756,130 +2756,143 @@
     </div>
 
     <!-- Body: Dual Layer Workspace (Content Layer + Canvas Layer) -->
-    <div id="whiteboard-canvas-container" class="relative flex-1 overflow-auto bg-white min-h-[300px]"
-      @scroll="resizeWhiteboardCanvas()">
-      <div id="whiteboard-workspace" class="relative min-w-full min-h-full">
-        <!-- Content Layer (renders inserted question) -->
-        <div id="whiteboard-content-layer" class="p-5 sm:p-6 max-w-3xl mx-auto space-y-4 select-none" x-show="whiteboardQuestion">
-          <div class="flex items-center justify-between pb-2 border-b border-[#E5E0D5]">
-            <div class="flex items-center gap-2">
-              <span class="px-2.5 py-1 rounded bg-[#C83228] text-white font-mono font-bold text-xs" x-text="'Câu ' + (whiteboardQuestion?.number || '')"></span>
-              <span class="text-xs font-semibold px-2 py-0.5 rounded bg-[#F3EFE6] text-[#52525B]" x-text="whiteboardQuestion?.section"></span>
-            </div>
-            <button type="button" @click="clearWhiteboardQuestion()" class="text-xs text-[#C83228] hover:underline font-medium">
-              ✕ Xóa đề khỏi bảng
-            </button>
-          </div>
+    <div id="whiteboard-canvas-container" class="relative flex-1 overflow-auto bg-[#F4F4F5] min-h-[300px]">
+      <div id="whiteboard-workspace" class="p-3 sm:p-6 min-w-full min-h-full flex justify-center items-start">
+        <!-- Whiteboard Paper Sheet: Fixed document container holding BOTH question content AND canvas -->
+        <div id="whiteboard-sheet"
+          class="relative bg-white shadow-md rounded-xl border border-[#D0C8B8] select-none"
+          :style="whiteboardQuestion ? 'width: 760px; min-width: 760px; min-height: 850px;' : 'width: 100%; min-width: 600px; min-height: 850px;'">
 
-          <!-- Passage -->
-          <div x-show="whiteboardQuestion?.passage" class="p-3.5 rounded-xl bg-[#FBF6E9] border border-[#E5D9BC] text-sm prose-content">
-            <div class="text-[11px] font-bold uppercase tracking-wider text-[#8E6518] mb-1">Thông tin / Đoạn văn</div>
-            <div x-html="renderRichText(whiteboardQuestion?.passage || '')"></div>
-          </div>
-
-          <!-- Stem -->
-          <div class="text-[#18181B] font-medium leading-relaxed prose-content text-sm sm:text-base" x-html="renderRichText(whiteboardQuestion?.stem || '')"></div>
-
-          <!-- Image -->
-          <div x-show="whiteboardQuestion?.image_data" class="flex justify-center my-2">
-            <img :src="whiteboardQuestion?.image_data" alt="Hình minh họa" class="max-h-60 rounded-xl border border-[#E5E0D5] p-2 bg-white object-contain" />
-          </div>
-
-          <!-- Options -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1" x-show="whiteboardQuestion?.options">
-            <template x-for="optKey in ['A', 'B', 'C', 'D']" :key="optKey">
-              <div x-show="whiteboardQuestion?.options?.[optKey]" class="p-2.5 rounded-xl border border-[#E5E0D5] bg-[#FBF9F5] flex items-start gap-2 text-xs sm:text-sm">
-                <span class="w-6 h-6 rounded-md bg-white border border-[#D0C8B8] flex items-center justify-center font-mono font-bold text-xs shrink-0" x-text="optKey"></span>
-                <span class="prose-content flex-1 pt-0.5" x-html="renderRichText(whiteboardQuestion?.options?.[optKey] || '')"></span>
+          <!-- Content Layer (renders inserted question) -->
+          <div id="whiteboard-content-layer" class="p-5 sm:p-6 space-y-4 select-none" x-show="whiteboardQuestion">
+            <div class="flex items-center justify-between pb-2 border-b border-[#E5E0D5]">
+              <div class="flex items-center gap-2">
+                <span class="px-2.5 py-1 rounded bg-[#C83228] text-white font-mono font-bold text-xs" x-text="'Câu ' + (whiteboardQuestion?.number || '')"></span>
+                <span class="text-xs font-semibold px-2 py-0.5 rounded bg-[#F3EFE6] text-[#52525B]" x-text="whiteboardQuestion?.section"></span>
               </div>
-            </template>
-          </div>
-        </div>
+              <button type="button" @click="clearWhiteboardQuestion()" class="text-xs text-[#C83228] hover:underline font-medium">
+                ✕ Xóa đề khỏi bảng
+              </button>
+            </div>
 
-        <!-- Empty state placeholder when no question inserted -->
-        <div x-show="!whiteboardQuestion" class="p-12 text-center text-zinc-400 select-none space-y-2">
-          <div class="text-3xl">📐</div>
-          <div class="text-sm font-semibold text-zinc-600">Bảng trắng nháp tự do</div>
-          <p class="text-xs text-zinc-400 max-w-sm mx-auto">Vẽ, ghi chữ đánh máy hoặc bấm "Chèn đề vào bảng" để chú thích trực tiếp lên câu hỏi.</p>
-        </div>
+            <!-- Passage -->
+            <div x-show="whiteboardQuestion?.passage" class="p-3.5 rounded-xl bg-[#FBF6E9] border border-[#E5D9BC] text-sm prose-content">
+              <div class="text-[11px] font-bold uppercase tracking-wider text-[#8E6518] mb-1">Thông tin / Đoạn văn</div>
+              <div x-html="renderRichText(whiteboardQuestion?.passage || '')"></div>
+            </div>
 
-        <!-- Canvas Layer directly overlaid -->
-        <canvas id="whiteboard-canvas"
-          class="absolute inset-0 w-full h-full touch-none"
-          :class="whiteboardTool === 'select' ? 'cursor-default' : (whiteboardTool === 'text' ? 'cursor-text' : 'cursor-crosshair')"
-          @pointerdown="handleCanvasPointerDown($event)"
-          @pointermove="handleCanvasPointerMove($event)"
-          @pointerup="handleCanvasPointerUp($event)"
-          @pointerleave="handleCanvasPointerLeave($event)"
-          @pointercancel="handleCanvasPointerUp($event)">
-        </canvas>
+            <!-- Stem -->
+            <div class="text-[#18181B] font-medium leading-relaxed prose-content text-sm sm:text-base" x-html="renderRichText(whiteboardQuestion?.stem || '')"></div>
 
-        <!-- Inline Text Editor for Whiteboard -->
-        <div x-show="whiteboardTextEditing" x-cloak
-          class="absolute z-30 p-2 rounded-xl bg-white shadow-2xl border-2 border-[#2563eb] flex flex-col gap-1.5 min-w-[220px]"
-          :style="`left: ${Math.max(10, whiteboardTextPos.x - 110)}px; top: ${Math.max(10, whiteboardTextPos.y - 30)}px;`">
-          <textarea id="whiteboard-text-input" x-model="whiteboardTextInput"
-            rows="2"
-            placeholder="Nhập ghi chú đánh máy…"
-            :style="`color: ${whiteboardColor}; font-size: ${Math.max(14, (Number(whiteboardSize) || 3) * 4 + 10)}px;`"
-            class="w-full bg-transparent resize font-sans p-1 focus:outline-none border-b border-zinc-200"
-            @keydown.enter.exact.prevent="finishWhiteboardText()"
-            @keydown.escape="cancelWhiteboardText()"></textarea>
-          <div class="flex items-center justify-between text-[11px] text-zinc-500 pt-0.5">
-            <span class="text-[10px] text-zinc-400">Enter: Xong · Esc: Hủy</span>
-            <div class="flex items-center gap-1">
-              <button type="button" @click="cancelWhiteboardText()" class="px-2 py-0.5 rounded bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-medium">Hủy</button>
-              <button type="button" @click="finishWhiteboardText()" class="px-2.5 py-0.5 rounded bg-[#C83228] hover:bg-[#a8241c] text-white font-bold">Xong</button>
+            <!-- Image -->
+            <div x-show="whiteboardQuestion?.image_data" class="flex justify-center my-2">
+              <img :src="whiteboardQuestion?.image_data" alt="Hình minh họa" class="max-h-60 rounded-xl border border-[#E5E0D5] p-2 bg-white object-contain" />
+            </div>
+
+            <!-- Options -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1" x-show="whiteboardQuestion?.options">
+              <template x-for="optKey in ['A', 'B', 'C', 'D']" :key="optKey">
+                <div x-show="whiteboardQuestion?.options?.[optKey]" class="p-2.5 rounded-xl border border-[#E5E0D5] bg-[#FBF9F5] flex items-start gap-2 text-xs sm:text-sm">
+                  <span class="w-6 h-6 rounded-md bg-white border border-[#D0C8B8] flex items-center justify-center font-mono font-bold text-xs shrink-0" x-text="optKey"></span>
+                  <span class="prose-content flex-1 pt-0.5" x-html="renderRichText(whiteboardQuestion?.options?.[optKey] || '')"></span>
+                </div>
+              </template>
+            </div>
+
+            <!-- Extra scratchpad area below question -->
+            <div class="pt-8 pb-20 border-t border-dashed border-zinc-200 mt-6 text-center select-none">
+              <span class="text-[11px] font-mono text-zinc-400 bg-zinc-50 px-2.5 py-1 rounded border border-zinc-200">
+                — Vùng nháp tính toán bên dưới câu hỏi —
+              </span>
             </div>
           </div>
-        </div>
 
-        <!-- Selection Bounding Box & Transform Handles (when Select tool is active) -->
-        <div x-show="selectedWhiteboardItem() && whiteboardTool === 'select' && !whiteboardTextEditing" x-cloak
-          id="whiteboard-selection-box"
-          class="absolute z-20 pointer-events-none select-none"
-          :style="getSelectionBoxStyle()">
-          
-          <!-- Box boundary & drag body to move -->
-          <div class="absolute inset-0 border-2 border-dashed border-[#2563eb] bg-[#2563eb]/10 pointer-events-auto cursor-move rounded-sm"
-            @pointerdown.stop.prevent="startTransform('move', $event)"
-            title="Kéo để di chuyển vật thể"></div>
-
-          <!-- Rotate Handle at top -->
-          <div class="absolute -top-8 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-auto">
-            <div class="w-5 h-5 rounded-full bg-white border-2 border-[#2563eb] shadow-md cursor-grab active:cursor-grabbing hover:scale-125 transition flex items-center justify-center text-[10px] text-[#2563eb] font-bold"
-              @pointerdown.stop.prevent="startTransform('rotate', $event)"
-              title="Kéo xoay góc vật thể">
-              ↻
-            </div>
-            <div class="w-0.5 h-3 bg-[#2563eb]"></div>
+          <!-- Empty state placeholder when no question inserted -->
+          <div x-show="!whiteboardQuestion" class="p-16 text-center text-zinc-400 select-none space-y-2">
+            <div class="text-3xl">📐</div>
+            <div class="text-sm font-semibold text-zinc-600">Bảng trắng nháp tự do</div>
+            <p class="text-xs text-zinc-400 max-w-sm mx-auto">Vẽ, ghi chữ đánh máy hoặc bấm "Chèn đề vào bảng" để chú thích trực tiếp lên câu hỏi.</p>
           </div>
 
-          <!-- Delete button at top-right -->
-          <button type="button"
-            @click.stop.prevent="deleteSelectedWhiteboardItem()"
-            class="absolute -top-3.5 -right-3.5 w-6 h-6 rounded-full bg-[#C83228] hover:bg-[#a8241c] text-white shadow-md flex items-center justify-center text-xs font-bold pointer-events-auto transition hover:scale-110"
-            title="Xóa vật thể này (Delete)">
-            ✕
-          </button>
+          <!-- Canvas Layer directly overlaid ON THE SHEET -->
+          <canvas id="whiteboard-canvas"
+            class="absolute inset-0 w-full h-full touch-none"
+            :class="whiteboardTool === 'select' ? 'cursor-default' : (whiteboardTool === 'text' ? 'cursor-text' : 'cursor-crosshair')"
+            @pointerdown="handleCanvasPointerDown($event)"
+            @pointermove="handleCanvasPointerMove($event)"
+            @pointerup="handleCanvasPointerUp($event)"
+            @pointerleave="handleCanvasPointerLeave($event)"
+            @pointercancel="handleCanvasPointerUp($event)">
+          </canvas>
 
-          <!-- 4 Corner Scale Handles -->
-          <!-- NW (Top-Left) -->
-          <div class="absolute -top-1.5 -left-1.5 w-3.5 h-3.5 bg-white border-2 border-[#2563eb] shadow-sm cursor-nwse-resize pointer-events-auto hover:scale-125 transition"
-            @pointerdown.stop.prevent="startTransform('scale', $event, 'nw')"
-            title="Kéo thu phóng"></div>
-          <!-- NE (Top-Right) -->
-          <div class="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 bg-white border-2 border-[#2563eb] shadow-sm cursor-nesw-resize pointer-events-auto hover:scale-125 transition"
-            @pointerdown.stop.prevent="startTransform('scale', $event, 'ne')"
-            title="Kéo thu phóng"></div>
-          <!-- SE (Bottom-Right) -->
-          <div class="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 bg-white border-2 border-[#2563eb] shadow-sm cursor-nwse-resize pointer-events-auto hover:scale-125 transition"
-            @pointerdown.stop.prevent="startTransform('scale', $event, 'se')"
-            title="Kéo thu phóng"></div>
-          <!-- SW (Bottom-Left) -->
-          <div class="absolute -bottom-1.5 -left-1.5 w-3.5 h-3.5 bg-white border-2 border-[#2563eb] shadow-sm cursor-nesw-resize pointer-events-auto hover:scale-125 transition"
-            @pointerdown.stop.prevent="startTransform('scale', $event, 'sw')"
-            title="Kéo thu phóng"></div>
+          <!-- Inline Text Editor for Whiteboard -->
+          <div x-show="whiteboardTextEditing" x-cloak
+            class="absolute z-30 p-2 rounded-xl bg-white shadow-2xl border-2 border-[#2563eb] flex flex-col gap-1.5 min-w-[220px]"
+            :style="`left: ${Math.max(10, whiteboardTextPos.x - 110)}px; top: ${Math.max(10, whiteboardTextPos.y - 30)}px;`">
+            <textarea id="whiteboard-text-input" x-model="whiteboardTextInput"
+              rows="2"
+              placeholder="Nhập ghi chú đánh máy…"
+              :style="`color: ${whiteboardColor}; font-size: ${Math.max(14, (Number(whiteboardSize) || 3) * 4 + 10)}px;`"
+              class="w-full bg-transparent resize font-sans p-1 focus:outline-none border-b border-zinc-200"
+              @keydown.enter.exact.prevent="finishWhiteboardText()"
+              @keydown.escape="cancelWhiteboardText()"></textarea>
+            <div class="flex items-center justify-between text-[11px] text-zinc-500 pt-0.5">
+              <span class="text-[10px] text-zinc-400">Enter: Xong · Esc: Hủy</span>
+              <div class="flex items-center gap-1">
+                <button type="button" @click="cancelWhiteboardText()" class="px-2 py-0.5 rounded bg-zinc-100 hover:bg-zinc-200 text-zinc-700 font-medium">Hủy</button>
+                <button type="button" @click="finishWhiteboardText()" class="px-2.5 py-0.5 rounded bg-[#C83228] hover:bg-[#a8241c] text-white font-bold">Xong</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Selection Bounding Box & Transform Handles (when Select tool is active) -->
+          <div x-show="selectedWhiteboardItem() && whiteboardTool === 'select' && !whiteboardTextEditing" x-cloak
+            id="whiteboard-selection-box"
+            class="absolute z-20 pointer-events-none select-none"
+            :style="getSelectionBoxStyle()">
+            
+            <!-- Box boundary & drag body to move -->
+            <div class="absolute inset-0 border-2 border-dashed border-[#2563eb] bg-[#2563eb]/10 pointer-events-auto cursor-move rounded-sm"
+              @pointerdown.stop.prevent="startTransform('move', $event)"
+              title="Kéo để di chuyển vật thể"></div>
+
+            <!-- Rotate Handle at top -->
+            <div class="absolute -top-8 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-auto">
+              <div class="w-5 h-5 rounded-full bg-white border-2 border-[#2563eb] shadow-md cursor-grab active:cursor-grabbing hover:scale-125 transition flex items-center justify-center text-[10px] text-[#2563eb] font-bold"
+                @pointerdown.stop.prevent="startTransform('rotate', $event)"
+                title="Kéo xoay góc vật thể">
+                ↻
+              </div>
+              <div class="w-0.5 h-3 bg-[#2563eb]"></div>
+            </div>
+
+            <!-- Delete button at top-right -->
+            <button type="button"
+              @click.stop.prevent="deleteSelectedWhiteboardItem()"
+              class="absolute -top-3.5 -right-3.5 w-6 h-6 rounded-full bg-[#C83228] hover:bg-[#a8241c] text-white shadow-md flex items-center justify-center text-xs font-bold pointer-events-auto transition hover:scale-110"
+              title="Xóa vật thể này (Delete)">
+              ✕
+            </button>
+
+            <!-- 4 Corner Scale Handles -->
+            <!-- NW (Top-Left) -->
+            <div class="absolute -top-1.5 -left-1.5 w-3.5 h-3.5 bg-white border-2 border-[#2563eb] shadow-sm cursor-nwse-resize pointer-events-auto hover:scale-125 transition"
+              @pointerdown.stop.prevent="startTransform('scale', $event, 'nw')"
+              title="Kéo thu phóng"></div>
+            <!-- NE (Top-Right) -->
+            <div class="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 bg-white border-2 border-[#2563eb] shadow-sm cursor-nesw-resize pointer-events-auto hover:scale-125 transition"
+              @pointerdown.stop.prevent="startTransform('scale', $event, 'ne')"
+              title="Kéo thu phóng"></div>
+            <!-- SE (Bottom-Right) -->
+            <div class="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 bg-white border-2 border-[#2563eb] shadow-sm cursor-nwse-resize pointer-events-auto hover:scale-125 transition"
+              @pointerdown.stop.prevent="startTransform('scale', $event, 'se')"
+              title="Kéo thu phóng"></div>
+            <!-- SW (Bottom-Left) -->
+            <div class="absolute -bottom-1.5 -left-1.5 w-3.5 h-3.5 bg-white border-2 border-[#2563eb] shadow-sm cursor-nesw-resize pointer-events-auto hover:scale-125 transition"
+              @pointerdown.stop.prevent="startTransform('scale', $event, 'sw')"
+              title="Kéo thu phóng"></div>
+          </div>
+
         </div>
       </div>
     </div>
@@ -4935,6 +4948,15 @@
           this.whiteboardOpen = true;
           this.whiteboardMinimized = false;
           this.$nextTick(() => {
+            const sheet = document.getElementById('whiteboard-sheet');
+            if (sheet && window.ResizeObserver) {
+              if (!this._wbSheetObserver) {
+                this._wbSheetObserver = new ResizeObserver(() => {
+                  this.resizeWhiteboardCanvas();
+                });
+              }
+              this._wbSheetObserver.observe(sheet);
+            }
             this.resizeWhiteboardCanvas();
           });
         },
@@ -4943,11 +4965,7 @@
           if (this.whiteboardOpen && !this.whiteboardMinimized) {
             this.whiteboardMinimized = true;
           } else {
-            this.whiteboardOpen = true;
-            this.whiteboardMinimized = false;
-            this.$nextTick(() => {
-              this.resizeWhiteboardCanvas();
-            });
+            this.openWhiteboard();
           }
         },
 
@@ -4956,8 +4974,19 @@
           this.whiteboardOpen = true;
           this.whiteboardMinimized = false;
           this.$nextTick(() => {
+            const sheet = document.getElementById('whiteboard-sheet');
+            if (sheet && window.ResizeObserver) {
+              if (!this._wbSheetObserver) {
+                this._wbSheetObserver = new ResizeObserver(() => {
+                  this.resizeWhiteboardCanvas();
+                });
+              }
+              this._wbSheetObserver.observe(sheet);
+            }
             if (window.MathJax?.typesetPromise) {
-              window.MathJax.typesetPromise([document.getElementById('whiteboard-content-layer')]).catch(() => {});
+              window.MathJax.typesetPromise([document.getElementById('whiteboard-content-layer')]).then(() => {
+                this.resizeWhiteboardCanvas();
+              }).catch(() => {});
             }
             this.resizeWhiteboardCanvas();
           });
@@ -5501,13 +5530,12 @@
         },
 
         resizeWhiteboardCanvas() {
-          const container = document.getElementById('whiteboard-canvas-container');
-          const workspace = document.getElementById('whiteboard-workspace');
+          const sheet = document.getElementById('whiteboard-sheet');
           const canvas = document.getElementById('whiteboard-canvas');
-          if (!container || !canvas || !workspace) return;
-          const w = Math.max(workspace.offsetWidth, container.clientWidth, 600);
-          const h = Math.max(workspace.offsetHeight, container.clientHeight, 400);
-          if (canvas.width !== w || canvas.height !== h) {
+          if (!sheet || !canvas) return;
+          const w = sheet.offsetWidth || (this.whiteboardQuestion ? 760 : 600);
+          const h = sheet.offsetHeight || 850;
+          if (w > 0 && h > 0 && (canvas.width !== w || canvas.height !== h)) {
             canvas.width = w;
             canvas.height = h;
             this.redrawWhiteboard();
