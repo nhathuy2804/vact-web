@@ -78,6 +78,10 @@ class AIRouter:
         request_timeout = float(request_timeout_seconds or 32.0)
         async with httpx.AsyncClient(timeout=httpx.Timeout(request_timeout, connect=min(10.0, request_timeout))) as client:
             resp = await client.post(url, json=payload)
+            if resp.status_code == 503:
+                # 503 is a temporary high-demand spike on Gemini; brief pause and retry once
+                await asyncio.sleep(2.0)
+                resp = await client.post(url, json=payload)
             if resp.status_code != 200:
                 raise RuntimeError(f"Gemini {model} HTTP {resp.status_code}: {resp.text[:200]}")
             data = resp.json()
@@ -130,24 +134,29 @@ class AIRouter:
         }
         token_limit_field = "max_completion_tokens" if "openrouter.ai" in base_url.lower() else "max_tokens"
         if max_tokens is not None:
-            payload[token_limit_field] = max(1, int(max_tokens))
+            val = max(1, int(max_tokens))
+            if "openrouter.ai" in base_url.lower() and val > 1200:
+                val = 1200
+            payload[token_limit_field] = val
+        elif "openrouter.ai" in base_url.lower():
+            # OpenRouter reserves upfront credit for 65k tokens by default when omitted.
+            # Default to 1200 tokens to preserve credits on low balance accounts:
+            payload[token_limit_field] = 1200
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
         request_timeout = float(request_timeout_seconds or 32.0)
         async with httpx.AsyncClient(timeout=httpx.Timeout(request_timeout, connect=min(10.0, request_timeout))) as client:
             resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
             # OpenRouter may reject a request when its default max-token reservation
-            # is larger than the account's remaining credit. Retry once with 90% of
-            # the affordable budget if that exact condition is reported.
-            if resp.status_code == 402 and max_tokens is not None:
+            # is larger than the account's remaining credit. Retry once with the affordable budget.
+            if resp.status_code == 402:
                 body_text = resp.text or ""
                 affordable_match = re.search(r"can only afford\s+([\d,]+)(?:\s+tokens)?", body_text, re.IGNORECASE)
                 if affordable_match:
                     affordable = int(affordable_match.group(1).replace(",", ""))
-                    reduced = int(affordable * 0.9)
-                    if 1024 <= reduced < int(max_tokens):
-                        payload[token_limit_field] = reduced
-                        resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+                    reduced = max(256, int(affordable * 0.85))
+                    payload[token_limit_field] = reduced
+                    resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
             if resp.status_code != 200:
                 error_text = (resp.text or "").strip().replace("\n", " ")
                 raise RuntimeError(f"{model} HTTP {resp.status_code}: {error_text[:700] or 'Nhà cung cấp không trả nội dung lỗi.'}")
@@ -189,7 +198,12 @@ class AIRouter:
         }
         token_limit_field = "max_completion_tokens" if "openrouter.ai" in base_url.lower() else "max_tokens"
         if max_tokens is not None:
-            payload[token_limit_field] = max(1, int(max_tokens))
+            val = max(1, int(max_tokens))
+            if "openrouter.ai" in base_url.lower() and val > 1200:
+                val = 1200
+            payload[token_limit_field] = val
+        elif "openrouter.ai" in base_url.lower():
+            payload[token_limit_field] = 1200
         timeout = float(request_timeout_seconds or 10.0)
         chunks = []
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=min(10.0, timeout))) as client:
