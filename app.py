@@ -1312,6 +1312,23 @@ class AIStudyNoteUpdateRequest(BaseModel):
     example: Optional[str] = Field(default=None, max_length=3000)
 
 
+class AIStudyNoteCreateRequest(BaseModel):
+    expression: str = Field(min_length=1, max_length=300)
+    meaning_vi: Optional[str] = Field(default="", max_length=3000)
+    usage: Optional[str] = Field(default="", max_length=4000)
+    example: Optional[str] = Field(default="", max_length=3000)
+    section: Optional[str] = Field(default="Khác", max_length=80)
+    selected_text: Optional[str] = Field(default=None, max_length=800)
+    exam_title: Optional[str] = Field(default="", max_length=255)
+    question_number: Optional[int] = Field(default=None, ge=1, le=120)
+
+
+class AIStudyNotePreviewRequest(BaseModel):
+    term: str = Field(min_length=1, max_length=800)
+    section: Optional[str] = Field(default="Khác", max_length=80)
+    context: Optional[str] = Field(default="", max_length=1500)
+
+
 class ChatTutorRequest(BaseModel):
     section: str = "Toán học"
     question_context: str = ""
@@ -2038,6 +2055,76 @@ YÊU CẦU:
     db.commit()
     db.refresh(note)
     return {"note": _study_note_payload(note), "provider": ai_result.get("provider", "")}
+
+
+@app.post("/api/ai-notes")
+async def api_create_ai_study_note(
+    req: AIStudyNoteCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    expression = req.expression.strip()
+    if not expression:
+        raise HTTPException(status_code=400, detail="Mục từ/cụm từ/cấu trúc không được để trống.")
+    selected_text = (req.selected_text or expression).strip()[:800]
+    note = AIStudyNote(
+        user_id=current_user.id,
+        selected_text=selected_text,
+        expression=expression,
+        meaning_vi=(req.meaning_vi or "").strip(),
+        usage=(req.usage or "").strip(),
+        example=(req.example or "").strip(),
+        section=(req.section or "Khác").strip()[:80],
+        exam_title=(req.exam_title or "").strip()[:255],
+        question_number=req.question_number,
+    )
+    db.add(note)
+    db.commit()
+    db.refresh(note)
+    return {"note": _study_note_payload(note)}
+
+
+@app.post("/api/ai-notes/preview")
+async def api_preview_ai_study_note(
+    req: AIStudyNotePreviewRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    term = req.term.strip()
+    if not term:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập từ hoặc kiến thức cần phân tích.")
+    section = (req.section or "Khác").strip() or "Khác"
+    prompt = f"""Bạn là trợ lý xây dựng sổ tay học tập cho học sinh luyện thi V-ACT.
+Hãy tạo một ghi chú NGẮN, chính xác và có thể dùng để ôn tập từ phần được người học cung cấp.
+
+MÔN/PHẦN: {section}
+NGỮ CẢNH BỔ SUNG (nếu có):
+{req.context.strip() or 'Không có ngữ cảnh bổ sung'}
+
+NỘI DUNG CẦN TẠO GHI CHÚ:
+{term}
+
+YÊU CẦU:
+- Xác định đây là từ, cụm từ, vế câu, cấu trúc, thuật ngữ hay công thức; không tự ý đổi nghĩa của nội dung gốc.
+- expression: mục từ/cụm từ/cấu trúc nên ghi nhớ. Ưu tiên giữ nguyên ngôn ngữ và dạng hữu ích để tra cứu; có thể chuẩn hóa dạng từ nhưng không làm mất nội dung người học nhập.
+- meaning_vi: giải nghĩa bằng tiếng Việt, ngắn gọn, đúng ngữ cảnh; nếu có nhiều nghĩa quan trọng thì nêu nghĩa phù hợp nhất trước.
+- usage: nêu cấu trúc/cách dùng, kết hợp từ, điều kiện áp dụng hoặc lưu ý quan trọng. Điều chỉnh theo môn học; không ép nội dung Toán/Khoa học thành giải thích ngữ pháp.
+- example: đưa một ví dụ tự nhiên, ngắn, đúng và minh họa trực tiếp cách dùng/ý nghĩa. Với tiếng Anh, ví dụ nên bằng tiếng Anh và kèm bản dịch tiếng Việt trong cùng trường; với nội dung Toán/Khoa học, dùng ví dụ áp dụng hoặc biểu thức minh họa.
+- Không khen chung chung, không lan man, không bịa thông tin nếu thiếu ngữ cảnh.
+- Trả về DUY NHẤT một JSON object hợp lệ, không Markdown, không code fence, với đúng 4 khóa dạng string:
+{{"expression":"...","meaning_vi":"...","usage":"...","example":"..."}}"""
+    ai_result = await AIRouter.ask_tutor(db, section, prompt, fast_mode=True)
+    try:
+        generated = _parse_study_note_json(ai_result.get("reply", ""))
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=502, detail=f"Không thể tạo ghi chú có cấu trúc: {str(exc)}") from exc
+    return {
+        "expression": generated["expression"],
+        "meaning_vi": generated["meaning_vi"],
+        "usage": generated["usage"],
+        "example": generated["example"],
+        "provider": ai_result.get("provider", "")
+    }
 
 
 @app.patch("/api/ai-notes/{note_id}")
