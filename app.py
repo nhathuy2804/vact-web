@@ -1297,6 +1297,10 @@ class MistakeUpdateRequest(BaseModel):
     is_mastered: Optional[bool] = None
 
 
+class BatchDeleteIdsRequest(BaseModel):
+    ids: List[int] = Field(..., min_length=1, max_length=500)
+
+
 class AIStudyNoteGenerateRequest(BaseModel):
     selected_text: str = Field(min_length=1, max_length=800)
     section: str = Field(default="", max_length=80)
@@ -2173,6 +2177,22 @@ async def api_delete_ai_study_note(
     return {"ok": True, "deleted_id": note_id}
 
 
+@app.post("/api/ai-notes/batch-delete")
+async def api_batch_delete_ai_study_notes(
+    req: BatchDeleteIdsRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Delete multiple AI study notes belonging to the authenticated user."""
+    unique_ids = list(dict.fromkeys(req.ids))
+    deleted_count = db.query(AIStudyNote).filter(
+        AIStudyNote.user_id == current_user.id,
+        AIStudyNote.id.in_(unique_ids)
+    ).delete(synchronize_session=False)
+    db.commit()
+    return {"ok": True, "deleted_count": int(deleted_count or 0)}
+
+
 @app.get("/api/submissions/{submission_id}")
 async def api_get_submission_detail(
     submission_id: int,
@@ -2504,6 +2524,22 @@ async def api_delete_mistake(
         db.delete(m)
         db.commit()
     return {"ok": True}
+
+
+@app.post("/api/mistakes/batch-delete")
+async def api_batch_delete_mistakes(
+    req: BatchDeleteIdsRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Delete multiple mistake notebook items belonging to the authenticated user."""
+    unique_ids = list(dict.fromkeys(req.ids))
+    deleted_count = db.query(Mistake).filter(
+        Mistake.user_id == current_user.id,
+        Mistake.id.in_(unique_ids)
+    ).delete(synchronize_session=False)
+    db.commit()
+    return {"ok": True, "deleted_count": int(deleted_count or 0)}
 
 
 # ==============================================================================

@@ -1628,11 +1628,39 @@
         </button>
       </div>
 
+      <!-- Thanh chọn nhiều mục (Sổ tay lỗi sai) -->
+      <div x-show="filteredMistakes().length > 0" class="flex flex-wrap items-center justify-between gap-3 mb-4 px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E0D5]">
+        <label class="inline-flex items-center gap-2 text-xs font-semibold text-[#18181B] cursor-pointer select-none">
+          <input type="checkbox"
+            :checked="_areAllItemsSelected('selectedMistakeIds', filteredMistakes())"
+            @change="_toggleSelectAllItems('selectedMistakeIds', filteredMistakes())"
+            class="w-4 h-4 rounded border-[#D0C8B8] text-[#C83228] focus:ring-[#C83228] cursor-pointer" />
+          <span x-text="_areAllItemsSelected('selectedMistakeIds', filteredMistakes()) ? 'Bỏ chọn tất cả' : 'Chọn tất cả (' + filteredMistakes().length + ')'"></span>
+        </label>
+        <div x-show="selectedMistakeIds.length > 0" class="flex items-center gap-2">
+          <span class="text-xs font-medium text-[#52525B]" x-text="'Đã chọn ' + selectedMistakeIds.length + ' mục'"></span>
+          <button type="button" @click="selectedMistakeIds = []" class="px-2.5 py-1.5 rounded-lg border border-[#D0C8B8] bg-white text-xs font-semibold text-[#52525B] hover:bg-[#F3EFE6]">
+            Bỏ chọn
+          </button>
+          <button type="button" @click="deleteSelectedMistakes()" :disabled="mistakeBulkDeleting"
+            class="px-3 py-1.5 rounded-lg bg-[#C83228] text-white text-xs font-semibold hover:bg-[#A62820] disabled:opacity-50 inline-flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3M4 7h16"/></svg>
+            <span x-text="mistakeBulkDeleting ? 'Đang xóa…' : 'Xóa đã chọn (' + selectedMistakeIds.length + ')'"></span>
+          </button>
+        </div>
+      </div>
+
       <div class="space-y-5">
         <template x-for="m in filteredMistakes()" :key="m.id">
-          <div class="vact-card rounded-2xl p-4 sm:p-6 space-y-4">
+          <div class="vact-card rounded-2xl p-4 sm:p-6 space-y-4 transition"
+            :class="selectedMistakeIds.includes(m.id) ? 'ring-2 ring-[#C83228]/30 border-[#C83228]/50' : ''">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex flex-wrap items-center gap-2">
+                <input type="checkbox"
+                  :checked="selectedMistakeIds.includes(m.id)"
+                  @change="_toggleIdSelection('selectedMistakeIds', m.id)"
+                  aria-label="Chọn mục lỗi sai"
+                  class="w-4 h-4 rounded border-[#D0C8B8] text-[#C83228] focus:ring-[#C83228] cursor-pointer shrink-0" />
                 <span class="px-2.5 py-1 rounded-lg bg-[#FDF2F1] text-[#C83228] border border-[#F3C5C0] font-mono tabular-nums font-bold text-xs" x-text="'Câu ' + m.question_number"></span>
                 <span x-show="m.is_bookmarked" class="px-2 py-1 rounded-lg bg-[#FBF6E9] text-[#8E6518] border border-[#E5D9BC] font-semibold text-[11px]">Phân vân</span>
                 <span class="px-2.5 py-1 rounded-lg bg-[#F3EFE6] text-[#52525B] font-medium text-xs" x-text="m.section"></span>
@@ -1792,10 +1820,38 @@
         </button>
       </div>
 
+      <!-- Thanh chọn nhiều mục (Sổ tay AI) -->
+      <div x-show="!studyNotesLoading && filteredStudyNotes().length > 0" class="flex flex-wrap items-center justify-between gap-3 mb-4 px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E0D5]">
+        <label class="inline-flex items-center gap-2 text-xs font-semibold text-[#18181B] cursor-pointer select-none">
+          <input type="checkbox"
+            :checked="_areAllItemsSelected('selectedStudyNoteIds', filteredStudyNotes())"
+            @change="_toggleSelectAllItems('selectedStudyNoteIds', filteredStudyNotes())"
+            class="w-4 h-4 rounded border-[#D0C8B8] text-[#C83228] focus:ring-[#C83228] cursor-pointer" />
+          <span x-text="_areAllItemsSelected('selectedStudyNoteIds', filteredStudyNotes()) ? 'Bỏ chọn tất cả' : 'Chọn tất cả (' + filteredStudyNotes().length + ')'"></span>
+        </label>
+        <div x-show="selectedStudyNoteIds.length > 0" class="flex items-center gap-2">
+          <span class="text-xs font-medium text-[#52525B]" x-text="'Đã chọn ' + selectedStudyNoteIds.length + ' ghi chú'"></span>
+          <button type="button" @click="selectedStudyNoteIds = []" class="px-2.5 py-1.5 rounded-lg border border-[#D0C8B8] bg-white text-xs font-semibold text-[#52525B] hover:bg-[#F3EFE6]">
+            Bỏ chọn
+          </button>
+          <button type="button" @click="deleteSelectedStudyNotes()" :disabled="studyNoteBulkDeleting"
+            class="px-3 py-1.5 rounded-lg bg-[#C83228] text-white text-xs font-semibold hover:bg-[#A62820] disabled:opacity-50 inline-flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3M4 7h16"/></svg>
+            <span x-text="studyNoteBulkDeleting ? 'Đang xóa…' : 'Xóa đã chọn (' + selectedStudyNoteIds.length + ')'"></span>
+          </button>
+        </div>
+      </div>
+
       <div class="space-y-3" x-show="!studyNotesLoading && filteredStudyNotes().length > 0">
         <template x-for="note in filteredStudyNotes()" :key="note.id">
-          <article class="vact-card rounded-2xl overflow-hidden">
+          <article class="vact-card rounded-2xl overflow-hidden transition"
+            :class="selectedStudyNoteIds.includes(note.id) ? 'ring-2 ring-[#C83228]/30 border-[#C83228]/50' : ''">
             <div class="flex items-start gap-3 p-4">
+              <input type="checkbox"
+                :checked="selectedStudyNoteIds.includes(note.id)"
+                @change="_toggleIdSelection('selectedStudyNoteIds', note.id)"
+                aria-label="Chọn ghi chú AI"
+                class="mt-0.5 w-4 h-4 rounded border-[#D0C8B8] text-[#C83228] focus:ring-[#C83228] cursor-pointer shrink-0" />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2 mb-1">
                   <h2 class="font-bold text-sm text-[#18181B] break-words" x-text="note.expression"></h2>
@@ -3311,7 +3367,11 @@
         reviewMode: false,
 
         mistakes: [],
+        selectedMistakeIds: [],
+        mistakeBulkDeleting: false,
         studyNotes: [],
+        selectedStudyNoteIds: [],
+        studyNoteBulkDeleting: false,
         studyNotesLoading: false,
         studyNoteSectionFilter: 'ALL',
         studyNoteGenerating: false,
@@ -4974,6 +5034,8 @@
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw new Error(data.detail || 'Không tải được sổ tay AI.');
             this.studyNotes = data.notes || [];
+            const validIds = new Set(this.studyNotes.map(n => n.id));
+            this.selectedStudyNoteIds = this.selectedStudyNoteIds.filter(id => validIds.has(id));
           } catch (error) {
             this.studyNotePageError = error.message || 'Không thể tải sổ tay AI.';
           } finally {
@@ -5986,9 +6048,63 @@
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw new Error(data.detail || 'Không thể xóa ghi chú.');
             this.studyNotes = this.studyNotes.filter(item => item.id !== note.id);
+            this.selectedStudyNoteIds = this.selectedStudyNoteIds.filter(id => id !== note.id);
             if (this.expandedStudyNoteId === note.id) this.expandedStudyNoteId = null;
           } catch (error) {
             this.studyNotePageError = error.message || 'Không thể xóa ghi chú.';
+          }
+        },
+
+        _toggleIdSelection(listKey, id) {
+          const list = this[listKey];
+          this[listKey] = list.includes(id) ? list.filter(x => x !== id) : [...list, id];
+        },
+
+        _areAllItemsSelected(listKey, items) {
+          if (!items.length) return false;
+          const selected = new Set(this[listKey]);
+          return items.every(item => selected.has(item.id));
+        },
+
+        _toggleSelectAllItems(listKey, items) {
+          const itemIds = items.map(item => item.id);
+          if (this._areAllItemsSelected(listKey, items)) {
+            const removeSet = new Set(itemIds);
+            this[listKey] = this[listKey].filter(id => !removeSet.has(id));
+          } else {
+            this[listKey] = Array.from(new Set([...this[listKey], ...itemIds]));
+          }
+        },
+
+        async deleteSelectedStudyNotes() {
+          const ids = [...this.selectedStudyNoteIds];
+          if (!ids.length || this.studyNoteBulkDeleting) return;
+          const confirmed = await this.confirmAction({
+            title: 'Xóa các ghi chú AI đã chọn?',
+            message: `Bạn có chắc chắn muốn xóa ${ids.length} ghi chú đã chọn khỏi Sổ tay AI?`,
+            confirmText: `Xóa ${ids.length} ghi chú`,
+            cancelText: 'Giữ lại',
+            isDestructive: true
+          });
+          if (!confirmed) return;
+          this.studyNoteBulkDeleting = true;
+          this.studyNotePageError = '';
+          try {
+            const resp = await fetch('/api/ai-notes/batch-delete', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({ ids })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Không thể xóa các ghi chú đã chọn.');
+            const deletedSet = new Set(ids);
+            this.studyNotes = this.studyNotes.filter(item => !deletedSet.has(item.id));
+            this.selectedStudyNoteIds = [];
+            if (deletedSet.has(this.expandedStudyNoteId)) this.expandedStudyNoteId = null;
+          } catch (error) {
+            this.studyNotePageError = error.message || 'Không thể xóa các ghi chú đã chọn.';
+          } finally {
+            this.studyNoteBulkDeleting = false;
           }
         },
 
@@ -6104,6 +6220,8 @@
           if (!resp.ok) return;
           const data = await resp.json();
           this.mistakes = data.mistakes || [];
+          const validIds = new Set(this.mistakes.map(m => m.id));
+          this.selectedMistakeIds = this.selectedMistakeIds.filter(id => validIds.has(id));
           this.$nextTick(() => this.renderAllMath());
         },
 
@@ -6184,6 +6302,38 @@
           const resp = await fetch(`/api/mistakes/${id}`, { method: 'DELETE', headers: this.headers() });
           if (!resp.ok) return alert('Không thể xóa mục lỗi sai này.');
           this.mistakes = this.mistakes.filter(x => x.id !== id);
+          this.selectedMistakeIds = this.selectedMistakeIds.filter(x => x !== id);
+        },
+
+        async deleteSelectedMistakes() {
+          const ids = [...this.selectedMistakeIds];
+          if (!ids.length || this.mistakeBulkDeleting) return;
+          const confirmed = await this.confirmAction({
+            title: 'Xóa các mục lỗi sai đã chọn?',
+            message: `Bạn có chắc chắn muốn xóa ${ids.length} mục đã chọn khỏi Sổ tay lỗi sai?`,
+            confirmText: `Xóa ${ids.length} mục`,
+            cancelText: 'Hủy bỏ',
+            isDestructive: true
+          });
+          if (!confirmed) return;
+          this.mistakeBulkDeleting = true;
+          try {
+            const resp = await fetch('/api/mistakes/batch-delete', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({ ids })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Không thể xóa các mục đã chọn.');
+            const deletedSet = new Set(ids);
+            this.mistakes = this.mistakes.filter(x => !deletedSet.has(x.id));
+            ids.forEach(id => { delete this.mistakeRetryAnswers[id]; });
+            this.selectedMistakeIds = [];
+          } catch (error) {
+            alert(error.message || 'Không thể xóa các mục đã chọn.');
+          } finally {
+            this.mistakeBulkDeleting = false;
+          }
         },
 
         async clearAllMistakes() {
@@ -6201,6 +6351,7 @@
             const data = await resp.json();
             if (!resp.ok) throw new Error(data.detail || 'Không thể xóa sổ tay.');
             this.mistakes = [];
+            this.selectedMistakeIds = [];
             this.mistakeRetryAnswers = {};
             alert(`Đã xóa ${data.deleted_count || 0} mục khỏi Sổ tay lỗi sai.`);
           } catch (error) {
