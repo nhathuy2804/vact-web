@@ -610,20 +610,25 @@
           <template x-for="ex in filteredExams()" :key="ex.id">
             <div class="vact-card p-5 sm:p-6 hover:border-[#B8AE9A] transition flex flex-col justify-between min-w-0">
               <div>
-                <div class="flex items-center justify-between gap-2 mb-3">
-                  <span class="font-mono text-[11px] font-semibold px-2.5 py-1 rounded bg-[#F3EFE6] text-[#18181B] tabular-nums"
+                <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
+                  <span class="font-mono text-[11px] font-semibold px-2.5 py-1 rounded bg-[#F3EFE6] text-[#18181B] tabular-nums shrink-0"
                     x-text="ex.total_questions + ' CÂU · ' + ex.duration_minutes + ' PHÚT'"></span>
 
                   <!-- TAG TRẠNG THÁI HOÀN THÀNH ĐỀ -->
-                  <span x-show="ex.is_fully_completed"
-                    class="text-[11px] font-bold px-2.5 py-1 rounded bg-[#EDF7F2] text-[#1F7A5C] border border-[#CBE7D8] tabular-nums"
-                    x-text="ex.best_score !== null && ex.best_score !== undefined ? ('Đã làm · ' + ex.best_score + '/' + ex.max_score + 'đ') : 'Đã làm (' + (ex.completed_section_count || 4) + '/' + (ex.total_section_count || 4) + ' phần)'"></span>
-                  <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) > 0"
-                    class="text-[11px] font-bold px-2.5 py-1 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] max-w-[65%] truncate"
-                    :title="ex.completion_tag"
-                    x-text="ex.completion_tag"></span>
-                  <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) === 0"
-                    class="text-[11px] font-semibold px-2.5 py-1 rounded bg-[#F3EFE6] text-[#52525B]">Chưa làm</span>
+                  <div class="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
+                    <span x-show="ex.is_fully_completed"
+                      class="text-[11px] font-bold px-2.5 py-1 rounded bg-[#EDF7F2] text-[#1F7A5C] border border-[#CBE7D8] tabular-nums"
+                      x-text="ex.best_score !== null && ex.best_score !== undefined ? ('Đã làm · ' + ex.best_score + '/' + ex.max_score + 'đ') : 'Đã làm (' + (ex.completed_section_count || 4) + '/' + (ex.total_section_count || 4) + ' phần)'"></span>
+                    <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) > 0"
+                      class="text-[11px] font-bold px-2.5 py-1 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] max-w-full truncate"
+                      :title="ex.completion_tag"
+                      x-text="ex.completion_tag"></span>
+                    <span x-show="examFullDraft(ex)"
+                      class="text-[11px] font-bold px-2.5 py-1 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] tabular-nums"
+                      x-text="'Đang làm dở · ' + (examFullDraft(ex)?.answered_count || 0) + '/' + (examFullDraft(ex)?.total_count || ex.total_questions) + ' câu'"></span>
+                    <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) === 0 && !examFullDraft(ex)"
+                      class="text-[11px] font-semibold px-2.5 py-1 rounded bg-[#F3EFE6] text-[#52525B]">Chưa làm</span>
+                  </div>
                 </div>
 
                 <h2 class="font-bold text-[17px] text-[#18181B] leading-snug mb-2 break-words" x-text="ex.title"></h2>
@@ -698,6 +703,16 @@
               <div>
                 <h2 class="font-bold text-base text-[#18181B]" x-text="part.title"></h2>
                 <p class="text-xs text-[#52525B] mt-1 leading-relaxed" x-text="part.description"></p>
+              </div>
+              <div x-show="practiceExamId && (practicePartDone(part.section) || practicePartDraft(part.section))"
+                class="flex flex-wrap items-center gap-1.5">
+                <span x-show="practicePartDone(part.section)"
+                  class="inline-flex items-center px-2.5 py-0.5 rounded bg-[#EDF7F2] text-[#1F7A5C] border border-[#CBE7D8] text-[11px] font-bold">
+                  Đã làm
+                </span>
+                <span x-show="practicePartDraft(part.section)"
+                  class="inline-flex items-center px-2.5 py-0.5 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] text-[11px] font-bold tabular-nums"
+                  x-text="'Đang làm dở · ' + (practicePartDraft(part.section)?.answered_count || 0) + '/' + (practicePartDraft(part.section)?.total_count || practicePartCount(part.section)) + ' câu'"></span>
               </div>
               <button @click="startSectionPractice(part.section)" :disabled="!practiceExamId || practicePartCount(part.section) === 0"
                 class="vact-btn-primary mt-auto w-full py-2.5 px-3 text-sm disabled:bg-[#E5E0D5] disabled:text-[#71717A] disabled:cursor-not-allowed">
@@ -3329,6 +3344,8 @@
           { section: 'Tư duy khoa học', title: 'Tư duy khoa học', icon: 'P3', description: 'Câu 91–120: logic, thống kê và kiến thức khoa học liên môn.' }
         ],
         practiceScope: 'full',
+        draftSyncTimer: null,
+        draftSyncRevision: 0,
         newExamSourceName: '',
         examSourceStatus: '',
         examSourceStatusError: false,
@@ -3589,7 +3606,9 @@
             this._vactDraftLifecycleBound = true;
             window.addEventListener('pagehide', () => {
               try {
-                if (this.currentExam && !this.examSubmitted) this.saveExamDraft();
+                if (this.currentExam && !this.examSubmitted) {
+                  this.saveExamDraft({ syncServer: true, immediate: true, keepalive: true });
+                }
               } catch (_) { /* local draft may be unavailable during browser shutdown */ }
               if (this.timerInterval) {
                 clearInterval(this.timerInterval);
@@ -3820,7 +3839,7 @@
           }
 
           if (tab === 'library') await this.loadLibrary();
-          if (tab === 'practice' && !this.exams.length) await this.loadLibrary();
+          if (tab === 'practice') await this.loadLibrary();
           if (tab === 'coop') { if (!this.exams.length) await this.loadLibrary(); await this.loadCoopHome(); }
           if (tab === 'mistakes') await this.loadMistakes();
           if (tab === 'study_notes') await this.loadStudyNotes();
@@ -4115,9 +4134,60 @@
           return `vact_draft_${this.currentUser.id}_${examId}_${encodeURIComponent(scope)}`;
         },
 
+        practiceExam() {
+          return this.exams.find(item => String(item.id) === String(this.practiceExamId)) || null;
+        },
+
         practicePartCount(section) {
-          const ex = this.exams.find(item => String(item.id) === String(this.practiceExamId));
+          const ex = this.practiceExam();
           return Number(ex?.section_counts?.[section] || 0);
+        },
+
+        practicePartDone(section) {
+          const ex = this.practiceExam();
+          return !!ex && Array.isArray(ex.completed_sections) && ex.completed_sections.includes(section);
+        },
+
+        getLocalDraft(examId, scope = 'full') {
+          if (!examId || !this.currentUser) return null;
+          const raw = localStorage.getItem(this.examDraftStorageKey(examId, scope));
+          if (!raw) return null;
+          try {
+            const parsed = JSON.parse(raw);
+            if (!parsed || !parsed.answers || typeof parsed.answers !== 'object') return null;
+            if (!['countdown', 'countup'].includes(parsed.mode)) return null;
+            if (!Number.isFinite(Number(parsed.timerSeconds))) return null;
+            return parsed;
+          } catch (_) {
+            return null;
+          }
+        },
+
+        getScopeDraftSummary(ex, scope = 'full') {
+          void this.draftSyncRevision;
+          if (!ex) return null;
+          const serverSummary = ex.draft_scopes?.[scope] || null;
+          const local = this.getLocalDraft(ex.id, scope);
+          if (local) {
+            const answeredCount = Object.values(local.answers || {}).filter(v => ['A', 'B', 'C', 'D'].includes(String(v || '').toUpperCase())).length;
+            if (answeredCount > 0 && (local.unsynced || !local.draftVersion || local.draftVersion < 3)) {
+              const totalCount = scope === 'full'
+                ? Number(ex.total_questions || 0)
+                : Number(ex.section_counts?.[scope] || 0);
+              if (totalCount > 0) {
+                return { answered_count: Math.min(answeredCount, totalCount), total_count: totalCount };
+              }
+            }
+          }
+          return serverSummary;
+        },
+
+        practicePartDraft(section) {
+          return this.getScopeDraftSummary(this.practiceExam(), section);
+        },
+
+        examFullDraft(ex) {
+          return this.getScopeDraftSummary(ex, 'full');
         },
 
         startSectionPractice(section) {
@@ -4135,13 +4205,22 @@
         },
 
         async startExam(examId, mode, scopeSection = null) {
+          const targetScope = scopeSection || 'full';
           this.enteringExamId = examId;
           this.showGlobalLoading('Đang chuẩn bị đề thi…', 'Đang tải toàn bộ câu hỏi, công thức và dữ liệu minh họa...');
           let loadedExam = null;
+          let serverDraft = null;
           try {
-            const resp = await fetch(`/api/exams/${examId}`, { headers: this.headers() });
+            const [resp, draftResp] = await Promise.all([
+              fetch(`/api/exams/${examId}`, { headers: this.headers() }),
+              fetch(`/api/exams/${examId}/draft?scope_name=${encodeURIComponent(targetScope)}`, { headers: this.headers() }).catch(() => null)
+            ]);
             if (!resp.ok) return alert('Không thể tải đề thi.');
             loadedExam = await resp.json();
+            if (draftResp && draftResp.ok) {
+              const draftData = await draftResp.json().catch(() => ({}));
+              serverDraft = draftData?.draft || null;
+            }
           } catch (e) {
             return alert('Lỗi kết nối khi tải đề thi.');
           } finally {
@@ -4152,7 +4231,7 @@
           const fullQuestionList = loadedExam.questions || [];
           const scopedQuestions = scopeSection ? fullQuestionList.filter(q => q.section === scopeSection) : fullQuestionList;
           if (!scopedQuestions.length) return alert('Đề này không có câu hỏi thuộc phân môn đã chọn.');
-          this.practiceScope = scopeSection || 'full';
+          this.practiceScope = targetScope;
           this.currentExam = { ...loadedExam, questions: scopedQuestions, total_questions: scopedQuestions.length, full_total_questions: fullQuestionList.length };
           // Reset tutor context when switching to a different exam.
           this.aiExamId = null;
@@ -4172,61 +4251,71 @@
           this.whiteboardQuestion = null;
 
           const draftKey = this.examDraftStorageKey(examId, this.practiceScope);
-          const savedDraft = localStorage.getItem(draftKey);
+          const localDraft = this.getLocalDraft(examId, this.practiceScope);
+          if (!localDraft && localStorage.getItem(draftKey)) {
+            localStorage.removeItem(draftKey);
+          }
+
+          let parsed = null;
+          let restoredFromLocal = false;
+          const validServerDraft = serverDraft && serverDraft.answers && typeof serverDraft.answers === 'object'
+            && ['countdown', 'countup'].includes(serverDraft.mode)
+            && Number.isFinite(Number(serverDraft.timerSeconds));
+
+          if (localDraft && (localDraft.unsynced || !localDraft.draftVersion || localDraft.draftVersion < 3)
+            && (!validServerDraft || Number(localDraft.savedAt || 0) > Number(serverDraft.savedAt || 0))) {
+            parsed = localDraft;
+            restoredFromLocal = true;
+          } else if (validServerDraft) {
+            parsed = serverDraft;
+            localStorage.setItem(draftKey, JSON.stringify({
+              ...serverDraft,
+              draftVersion: 3,
+              unsynced: false,
+              timerPolicy: 'pause-when-exited'
+            }));
+          } else if (localDraft && localDraft.draftVersion === 3 && !localDraft.unsynced) {
+            // Draft was already submitted or discarded on another device.
+            localStorage.removeItem(draftKey);
+          }
+
           let selectedMode = mode;
           let restoredTimer = null;
           let restoredDraft = false;
 
-          if (savedDraft) {
-            let parsed = null;
-            try {
-              parsed = JSON.parse(savedDraft);
-            } catch (_) {
-              localStorage.removeItem(draftKey);
-            }
+          if (parsed) {
+            const savedModeLabel = parsed.mode === 'countdown' ? 'Đếm ngược' : 'Đếm lên';
+            const shouldResume = await this.confirmAction({
+              title: 'Tìm thấy bài làm dở',
+              message: `Tìm thấy bài làm chưa nộp của đề này (${savedModeLabel}).\nĐã trả lời ${Object.keys(parsed.answers || {}).length} câu. Thời gian: ${this.formatTime(Math.max(0, Number(parsed.timerSeconds)))}.\n\nTiếp tục bài làm dở này?`,
+              confirmText: 'Tiếp tục bài dở',
+              cancelText: 'Làm bài mới',
+              isDestructive: false
+            });
 
-            const validDraft = parsed && parsed.answers && typeof parsed.answers === 'object'
-              && ['countdown', 'countup'].includes(parsed.mode)
-              && Number.isFinite(Number(parsed.timerSeconds));
-
-            if (validDraft) {
-              const savedModeLabel = parsed.mode === 'countdown' ? 'Đếm ngược' : 'Đếm lên';
-              const shouldResume = await this.confirmAction({
-                title: 'Tìm thấy bài làm dở',
-                message: `Tìm thấy bài làm chưa nộp của đề này (${savedModeLabel}).\nĐã trả lời ${Object.keys(parsed.answers || {}).length} câu. Thời gian: ${this.formatTime(Math.max(0, Number(parsed.timerSeconds)))}.\n\nTiếp tục bài làm dở này?`,
-                confirmText: 'Tiếp tục bài dở',
-                cancelText: 'Làm bài mới',
-                isDestructive: false
-              });
-
-              if (shouldResume) {
-                selectedMode = parsed.mode;
-                this.userAnswers = parsed.answers || {};
-                this.bookmarkedQuestions = Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [];
-                if (parsed.highlights && typeof parsed.highlights === 'object') this.examHighlights = parsed.highlights;
-                if (parsed.whiteboardStrokes && Array.isArray(parsed.whiteboardStrokes)) this.whiteboardStrokes = parsed.whiteboardStrokes;
-                // Paused-resume policy: time spent outside the exam room is NOT deducted.
-                // This prevents leaving the page from silently expiring and submitting the attempt.
-                restoredTimer = Math.max(0, Number(parsed.timerSeconds));
-                restoredDraft = true;
-              } else {
-                const discardDraft = await this.confirmAction({
-                  title: 'Xóa bài làm dở cũ?',
-                  message: 'Bạn muốn bỏ bản nháp cũ và bắt đầu một lượt làm bài mới chứ? Bản nháp cũ sẽ bị xóa.',
-                  confirmText: 'Bắt đầu bài mới',
-                  cancelText: 'Hủy',
-                  isDestructive: true
-                });
-                if (!discardDraft) {
-                  this.currentExam = null;
-                  return;
-                }
-                localStorage.removeItem(draftKey);
-                this.userAnswers = {};
-                this.bookmarkedQuestions = [];
-              }
+            if (shouldResume) {
+              selectedMode = parsed.mode;
+              this.userAnswers = parsed.answers || {};
+              this.bookmarkedQuestions = Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [];
+              if (parsed.highlights && typeof parsed.highlights === 'object') this.examHighlights = parsed.highlights;
+              if (parsed.whiteboardStrokes && Array.isArray(parsed.whiteboardStrokes)) this.whiteboardStrokes = parsed.whiteboardStrokes;
+              // Paused-resume policy: time spent outside the exam room is NOT deducted.
+              // This prevents leaving the page from silently expiring and submitting the attempt.
+              restoredTimer = Math.max(0, Number(parsed.timerSeconds));
+              restoredDraft = true;
             } else {
-              localStorage.removeItem(draftKey);
+              const discardDraft = await this.confirmAction({
+                title: 'Xóa bài làm dở cũ?',
+                message: 'Bạn muốn bỏ bản nháp cũ và bắt đầu một lượt làm bài mới chứ? Bản nháp cũ sẽ bị xóa.',
+                confirmText: 'Bắt đầu bài mới',
+                cancelText: 'Hủy',
+                isDestructive: true
+              });
+              if (!discardDraft) {
+                this.currentExam = null;
+                return;
+              }
+              await this.clearExamDraftStorageAndServer(examId, this.practiceScope);
               this.userAnswers = {};
               this.bookmarkedQuestions = [];
             }
@@ -4240,13 +4329,16 @@
             ? restoredTimer
             : (selectedMode === 'countdown' ? (this.currentExam.duration_minutes * 60) : 0);
           this.startTimerLoop();
-          this.saveExamDraft();
+          this.saveExamDraft({ syncServer: restoredFromLocal, immediate: restoredFromLocal });
 
           this.activeTab = 'exam_room';
           if (window.location.pathname !== '/exam/' + examId) {
             history.pushState({ tab: 'exam_room', examId }, '', '/exam/' + examId);
           }
-          this.$nextTick(() => this.renderAllMath());
+          this.$nextTick(() => {
+            this.renderAllMath();
+            if (restoredDraft) this.applyStoredHighlights();
+          });
           if (restoredDraft) {
             this.parseStatusText = '';
           }
@@ -4266,7 +4358,13 @@
             } else {
               this.timerSeconds++;
             }
-            if (this.timerSeconds % 5 === 0) this.saveExamDraft();
+            if (this.timerSeconds % 5 === 0) {
+              const hasProgress = Object.keys(this.userAnswers || {}).length > 0
+                || (this.bookmarkedQuestions || []).length > 0
+                || Object.keys(this.examHighlights || {}).length > 0
+                || (this.whiteboardStrokes || []).length > 0;
+              this.saveExamDraft({ syncServer: hasProgress && this.timerSeconds % 15 === 0 });
+            }
           }, 1000);
         },
 
@@ -4312,9 +4410,96 @@
           this.saveExamDraft();
         },
 
-        saveExamDraft() {
+        buildDraftPayload(scope = this.practiceScope || 'full') {
+          return {
+            scope_name: scope || 'full',
+            mode: this.examMode,
+            timer_seconds: Math.max(0, Number(this.timerSeconds || 0)),
+            answers: this.userAnswers || {},
+            bookmarks: this.bookmarkedQuestions || [],
+            highlights: this.examHighlights || {},
+            whiteboard_strokes: this.whiteboardStrokes || []
+          };
+        },
+
+        async flushExamDraftToServer({ keepalive = false, examId = this.currentExam?.id, scope = this.practiceScope || 'full', payload = null } = {}) {
+          if (!examId || !this.currentUser || !this.token) return;
+          const bodyObj = payload || this.buildDraftPayload(scope);
+          let bodyStr = JSON.stringify(bodyObj);
+          // Browsers enforce a 64KB body cap on keepalive requests during pagehide.
+          if (keepalive && bodyStr.length > 60000) {
+            bodyStr = JSON.stringify({ ...bodyObj, whiteboard_strokes: [] });
+          }
+          try {
+            const resp = await fetch(`/api/exams/${examId}/draft`, {
+              method: 'PUT',
+              headers: this.headers(),
+              body: bodyStr,
+              keepalive: !!keepalive
+            });
+            if (!resp.ok) return;
+            const data = await resp.json().catch(() => ({}));
+            const draftKey = this.examDraftStorageKey(examId, scope);
+            const currentLocal = this.getLocalDraft(examId, scope);
+            if (currentLocal) {
+              localStorage.setItem(draftKey, JSON.stringify({
+                ...currentLocal,
+                savedAt: data.saved_at || currentLocal.savedAt || Date.now(),
+                draftVersion: 3,
+                unsynced: false
+              }));
+            }
+            const examItem = this.exams.find(item => Number(item.id) === Number(examId));
+            if (examItem) {
+              if (!examItem.draft_scopes || typeof examItem.draft_scopes !== 'object') {
+                examItem.draft_scopes = {};
+              }
+              const answeredCount = Number(data.answered_count || 0);
+              if (answeredCount > 0) {
+                const totalCount = scope === 'full'
+                  ? Number(examItem.total_questions || 0)
+                  : Number(examItem.section_counts?.[scope] || 0);
+                examItem.draft_scopes[scope] = {
+                  answered_count: totalCount > 0 ? Math.min(answeredCount, totalCount) : answeredCount,
+                  total_count: totalCount,
+                  updated_at_ms: data.saved_at || Date.now()
+                };
+              } else {
+                delete examItem.draft_scopes[scope];
+              }
+              this.draftSyncRevision++;
+            }
+          } catch (_) {
+            // Keep localStorage unsynced=true so next load or online action syncs it.
+          }
+        },
+
+        async clearExamDraftStorageAndServer(examId, scope = 'full') {
+          if (this.draftSyncTimer) {
+            clearTimeout(this.draftSyncTimer);
+            this.draftSyncTimer = null;
+          }
+          if (!examId || !this.currentUser) return;
+          localStorage.removeItem(this.examDraftStorageKey(examId, scope));
+          const examItem = this.exams.find(item => Number(item.id) === Number(examId));
+          if (examItem?.draft_scopes && scope in examItem.draft_scopes) {
+            delete examItem.draft_scopes[scope];
+          }
+          this.draftSyncRevision++;
+          try {
+            await fetch(`/api/exams/${examId}/draft?scope_name=${encodeURIComponent(scope || 'full')}`, {
+              method: 'DELETE',
+              headers: this.headers()
+            });
+          } catch (_) { /* ignore network errors when clearing */ }
+        },
+
+        saveExamDraft(options = {}) {
           if (!this.currentExam || !this.currentUser) return;
-          const draftKey = this.examDraftStorageKey(this.currentExam.id, this.practiceScope);
+          const { syncServer = true, immediate = false, keepalive = false } = options;
+          const examId = this.currentExam.id;
+          const scope = this.practiceScope || 'full';
+          const draftKey = this.examDraftStorageKey(examId, scope);
           localStorage.setItem(draftKey, JSON.stringify({
             answers: this.userAnswers,
             bookmarks: this.bookmarkedQuestions,
@@ -4323,9 +4508,26 @@
             highlights: this.examHighlights,
             whiteboardStrokes: this.whiteboardStrokes,
             savedAt: Date.now(),
-            draftVersion: 2,
+            draftVersion: 3,
+            unsynced: true,
             timerPolicy: 'pause-when-exited'
           }));
+          this.draftSyncRevision++;
+
+          if (!syncServer) return;
+          if (immediate) {
+            if (this.draftSyncTimer) {
+              clearTimeout(this.draftSyncTimer);
+              this.draftSyncTimer = null;
+            }
+            return this.flushExamDraftToServer({ keepalive, examId, scope });
+          }
+          if (this.draftSyncTimer) clearTimeout(this.draftSyncTimer);
+          const payload = this.buildDraftPayload(scope);
+          this.draftSyncTimer = setTimeout(() => {
+            this.draftSyncTimer = null;
+            this.flushExamDraftToServer({ examId, scope, payload });
+          }, 1000);
         },
 
         async submitExam(auto = false) {
@@ -4372,8 +4574,13 @@
               }
             }
             this.examSubmitted = true;
+            if (this.draftSyncTimer) {
+              clearTimeout(this.draftSyncTimer);
+              this.draftSyncTimer = null;
+            }
             const draftKey = this.examDraftStorageKey(this.currentExam.id, this.practiceScope);
             localStorage.removeItem(draftKey);
+            this.draftSyncRevision++;
             await Promise.all([this.loadMistakes(), this.loadSubmissions(), this.loadLibrary()]);
             window.scrollTo({ top: 0, behavior: 'smooth' });
             this.$nextTick(() => {
@@ -4404,7 +4611,7 @@
             });
             if (!ok) return;
           }
-          if (!this.examSubmitted) this.saveExamDraft();
+          if (!this.examSubmitted) await this.saveExamDraft({ syncServer: true, immediate: true });
           if (this.timerInterval) clearInterval(this.timerInterval);
           this.timerInterval = null;
           this.practiceScope = 'full';
@@ -5187,6 +5394,7 @@
             this.examHighlights[qKey].push(selectedText);
           }
 
+          if (this.activeTab === 'exam_room' && !this.examSubmitted) this.saveExamDraft();
           this.clearStudySelection();
         },
 
@@ -5238,6 +5446,7 @@
             this.examHighlights[qKey] = this.examHighlights[qKey].filter(t => !t.includes(selText) && !selText.includes(t));
           }
 
+          if (this.activeTab === 'exam_room' && !this.examSubmitted) this.saveExamDraft();
           this.clearStudySelection();
         },
 
@@ -5377,6 +5586,7 @@
           if (confirm('Bạn có chắc muốn xóa toàn bộ nét vẽ trên bảng trắng?')) {
             this.whiteboardStrokes = [];
             this.redrawWhiteboard();
+            if (this.activeTab === 'exam_room' && !this.examSubmitted) this.saveExamDraft();
           }
         },
 
@@ -5384,6 +5594,7 @@
           if (this.whiteboardStrokes && this.whiteboardStrokes.length > 0) {
             this.whiteboardStrokes.pop();
             this.redrawWhiteboard();
+            if (this.activeTab === 'exam_room' && !this.examSubmitted) this.saveExamDraft();
           }
         },
 
@@ -5462,6 +5673,7 @@
           this.whiteboardStrokes = (this.whiteboardStrokes || []).filter(s => s.id !== this.selectedWhiteboardItemId);
           this.selectedWhiteboardItemId = null;
           this.redrawWhiteboard();
+          if (this.activeTab === 'exam_room' && !this.examSubmitted) this.saveExamDraft();
         },
 
         finishWhiteboardText() {
@@ -5486,6 +5698,7 @@
           this.whiteboardTextEditing = false;
           this.whiteboardTextInput = '';
           this.redrawWhiteboard();
+          if (this.activeTab === 'exam_room' && !this.examSubmitted) this.saveExamDraft();
         },
 
         cancelWhiteboardText() {
@@ -5799,6 +6012,7 @@
           if (this.currentStroke && this.currentStroke.points?.length > 0) {
             if (!this.whiteboardStrokes) this.whiteboardStrokes = [];
             this.whiteboardStrokes.push(this.currentStroke);
+            if (this.activeTab === 'exam_room' && !this.examSubmitted) this.saveExamDraft();
           }
           this.currentStroke = null;
           const canvas = document.getElementById('whiteboard-canvas');

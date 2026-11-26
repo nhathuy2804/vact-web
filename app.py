@@ -37,6 +37,7 @@ from sqlalchemy import (
     create_engine, Column, Integer, String, Text, Boolean, DateTime, ForeignKey,
     inspect, text, func, UniqueConstraint, event
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base, sessionmaker, Session, relationship
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -195,6 +196,25 @@ class Submission(Base):
     highlights_json = Column(Text, default="{}")
     whiteboard_data_json = Column(Text, default="{}")
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ExamDraft(Base):
+    __tablename__ = "exam_drafts"
+    __table_args__ = (
+        UniqueConstraint("user_id", "exam_id", "scope_name", name="uq_exam_draft_user_exam_scope"),
+    )
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    exam_id = Column(Integer, ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
+    scope_name = Column(String(80), nullable=False, default="full")
+    mode = Column(String(20), nullable=False, default="countdown")
+    timer_seconds = Column(Integer, nullable=False, default=0)
+    answers_json = Column(Text, nullable=False, default="{}")
+    bookmarks_json = Column(Text, nullable=False, default="[]")
+    highlights_json = Column(Text, nullable=False, default="{}")
+    whiteboard_data_json = Column(Text, nullable=False, default="[]")
+    answered_count = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
 class Mistake(Base):
@@ -1292,6 +1312,16 @@ class SubmitExamRequest(BaseModel):
     whiteboard: Optional[Dict[str, Any]] = None
 
 
+class ExamDraftUpsertRequest(BaseModel):
+    scope_name: str = Field(default="full", max_length=80)
+    mode: str = Field(default="countdown", max_length=20)
+    timer_seconds: int = Field(default=0, ge=0, le=604_800)
+    answers: Dict[str, str] = Field(default_factory=dict)
+    bookmarks: List[int] = Field(default_factory=list)
+    highlights: Dict[str, Any] = Field(default_factory=dict)
+    whiteboard_strokes: List[Any] = Field(default_factory=list)
+
+
 class MistakeUpdateRequest(BaseModel):
     user_note: Optional[str] = None
     is_mastered: Optional[bool] = None
@@ -1582,6 +1612,20 @@ async def api_list_exams(current_user: User = Depends(get_current_user), db: Ses
     sub_map: Dict[int, List[Any]] = {}
     for s in subs:
         sub_map.setdefault(s.exam_id, []).append(s)
+
+    draft_rows = db.query(
+        ExamDraft.exam_id,
+        ExamDraft.scope_name,
+        ExamDraft.answered_count,
+        ExamDraft.updated_at,
+    ).filter(
+        ExamDraft.user_id == current_user.id,
+        ExamDraft.answered_count > 0,
+    ).all()
+    draft_map: Dict[int, Dict[str, Any]] = {}
+    for d in draft_rows:
+        draft_map.setdefault(d.exam_id, {})[d.scope_name] = d
+
     source_name_by_id = dict(db.query(ExamSource.id, ExamSource.name).all())
     section_order = ("Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học")
 
@@ -1642,6 +1686,20 @@ async def api_list_exams(current_user: User = Depends(get_current_user), db: Ses
         else:
             completion_tag = ""
 
+        draft_scopes: Dict[str, Dict[str, int]] = {}
+        for scope_key, draft_row in draft_map.get(ex.id, {}).items():
+            total_target = ex.total_questions if scope_key == "full" else int(section_counts.get(scope_key, 0) or 0)
+            if total_target <= 0:
+                continue
+            updated_dt = draft_row.updated_at
+            if updated_dt.tzinfo is None:
+                updated_dt = updated_dt.replace(tzinfo=timezone.utc)
+            draft_scopes[scope_key] = {
+                "answered_count": min(int(draft_row.answered_count or 0), total_target),
+                "total_count": total_target,
+                "updated_at_ms": int(updated_dt.timestamp() * 1000),
+            }
+
         result.append({
             "id": ex.id,
             "title": ex.title,
@@ -1662,8 +1720,180 @@ async def api_list_exams(current_user: User = Depends(get_current_user), db: Ses
             "total_section_count": total_sections_target,
             "is_fully_completed": is_fully_completed,
             "completion_tag": completion_tag,
+            "draft_scopes": draft_scopes,
         })
     return {"exams": result}
+
+
+ALLOWED_DRAFT_SCOPES = {"full", "Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học"}
+
+
+def _normalize_draft_scope(scope_name: Optional[str]) -> str:
+    normalized = (scope_name or "full").strip() or "full"
+    if normalized not in ALLOWED_DRAFT_SCOPES:
+        raise HTTPException(status_code=400, detail="Phạm vi bài nháp không hợp lệ.")
+    return normalized
+
+
+def _draft_to_dict(row: ExamDraft) -> Dict[str, Any]:
+    updated_dt = row.updated_at
+    if updated_dt.tzinfo is None:
+        updated_dt = updated_dt.replace(tzinfo=timezone.utc)
+    try:
+        answers = json.loads(row.answers_json or "{}")
+    except (TypeError, json.JSONDecodeError):
+        answers = {}
+    try:
+        bookmarks = json.loads(row.bookmarks_json or "[]")
+    except (TypeError, json.JSONDecodeError):
+        bookmarks = []
+    try:
+        highlights = json.loads(row.highlights_json or "{}")
+    except (TypeError, json.JSONDecodeError):
+        highlights = {}
+    try:
+        strokes = json.loads(row.whiteboard_data_json or "[]")
+    except (TypeError, json.JSONDecodeError):
+        strokes = []
+    return {
+        "scope_name": row.scope_name,
+        "mode": row.mode,
+        "timerSeconds": int(row.timer_seconds or 0),
+        "answers": answers if isinstance(answers, dict) else {},
+        "bookmarks": bookmarks if isinstance(bookmarks, list) else [],
+        "highlights": highlights if isinstance(highlights, dict) else {},
+        "whiteboardStrokes": strokes if isinstance(strokes, list) else [],
+        "answeredCount": int(row.answered_count or 0),
+        "savedAt": int(updated_dt.timestamp() * 1000),
+    }
+
+
+@app.get("/api/exams/{exam_id}/draft")
+async def api_get_exam_draft(
+    exam_id: int,
+    scope_name: str = "full",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    scope = _normalize_draft_scope(scope_name)
+    row = db.query(ExamDraft).filter(
+        ExamDraft.user_id == current_user.id,
+        ExamDraft.exam_id == exam_id,
+        ExamDraft.scope_name == scope,
+    ).first()
+    return {"draft": _draft_to_dict(row) if row else None}
+
+
+@app.put("/api/exams/{exam_id}/draft")
+async def api_upsert_exam_draft(
+    exam_id: int,
+    req: ExamDraftUpsertRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    scope = _normalize_draft_scope(req.scope_name)
+    if req.mode not in {"countdown", "countup"}:
+        raise HTTPException(status_code=400, detail="Chế độ làm bài không hợp lệ.")
+    ex = db.query(Exam).filter(Exam.id == exam_id).first()
+    if not ex:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+
+    all_questions = json.loads(ex.questions_json or "[]")
+    valid_numbers = {
+        int(q.get("number"))
+        for q in all_questions
+        if q.get("number") is not None
+        and (scope == "full" or str(q.get("section") or "Tư duy khoa học") == scope)
+    }
+
+    normalized_answers: Dict[str, str] = {}
+    for raw_k, raw_v in (req.answers or {}).items():
+        try:
+            q_num = int(raw_k)
+        except (TypeError, ValueError):
+            continue
+        if q_num not in valid_numbers:
+            continue
+        ans = str(raw_v or "").strip().upper()
+        if ans in {"A", "B", "C", "D"}:
+            normalized_answers[str(q_num)] = ans
+
+    normalized_bookmarks: List[int] = []
+    seen_bm = set()
+    for raw_bm in (req.bookmarks or []):
+        try:
+            q_num = int(raw_bm)
+        except (TypeError, ValueError):
+            continue
+        if q_num in valid_numbers and q_num not in seen_bm:
+            seen_bm.add(q_num)
+            normalized_bookmarks.append(q_num)
+
+    now = datetime.utcnow()
+    payload_values = {
+        "mode": req.mode,
+        "timer_seconds": max(0, int(req.timer_seconds or 0)),
+        "answers_json": json.dumps(normalized_answers, ensure_ascii=False),
+        "bookmarks_json": json.dumps(normalized_bookmarks, ensure_ascii=False),
+        "highlights_json": json.dumps(req.highlights if isinstance(req.highlights, dict) else {}, ensure_ascii=False),
+        "whiteboard_data_json": json.dumps(req.whiteboard_strokes if isinstance(req.whiteboard_strokes, list) else [], ensure_ascii=False),
+        "answered_count": len(normalized_answers),
+        "updated_at": now,
+    }
+
+    row = db.query(ExamDraft).filter(
+        ExamDraft.user_id == current_user.id,
+        ExamDraft.exam_id == exam_id,
+        ExamDraft.scope_name == scope,
+    ).first()
+    if row:
+        for k, v in payload_values.items():
+            setattr(row, k, v)
+        db.commit()
+        db.refresh(row)
+    else:
+        row = ExamDraft(
+            user_id=current_user.id,
+            exam_id=exam_id,
+            scope_name=scope,
+            **payload_values,
+        )
+        db.add(row)
+        try:
+            db.commit()
+            db.refresh(row)
+        except IntegrityError:
+            db.rollback()
+            row = db.query(ExamDraft).filter(
+                ExamDraft.user_id == current_user.id,
+                ExamDraft.exam_id == exam_id,
+                ExamDraft.scope_name == scope,
+            ).first()
+            if row:
+                for k, v in payload_values.items():
+                    setattr(row, k, v)
+                db.commit()
+                db.refresh(row)
+
+    saved_ms = int(row.updated_at.replace(tzinfo=timezone.utc).timestamp() * 1000)
+    return {"ok": True, "answered_count": row.answered_count, "saved_at": saved_ms}
+
+
+@app.delete("/api/exams/{exam_id}/draft")
+async def api_delete_exam_draft(
+    exam_id: int,
+    scope_name: str = "full",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    scope = _normalize_draft_scope(scope_name)
+    db.query(ExamDraft).filter(
+        ExamDraft.user_id == current_user.id,
+        ExamDraft.exam_id == exam_id,
+        ExamDraft.scope_name == scope,
+    ).delete(synchronize_session=False)
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/api/exams/{exam_id}")
@@ -2446,6 +2676,11 @@ async def api_submit_exam(
         whiteboard_data_json=json.dumps(req.whiteboard or {}, ensure_ascii=False)
     )
     db.add(sub)
+    db.query(ExamDraft).filter(
+        ExamDraft.user_id == current_user.id,
+        ExamDraft.exam_id == ex.id,
+        ExamDraft.scope_name == scope_name,
+    ).delete(synchronize_session=False)
     db.commit()
     db.refresh(sub)
 
@@ -3759,6 +3994,7 @@ async def api_admin_delete_exam(
         db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id.in_(room_ids)).delete(synchronize_session=False)
         db.query(CoopRoomMember).filter(CoopRoomMember.room_id.in_(room_ids)).delete(synchronize_session=False)
         db.query(CoopRoom).filter(CoopRoom.id.in_(room_ids)).delete(synchronize_session=False)
+    db.query(ExamDraft).filter(ExamDraft.exam_id == exam_id).delete()
     db.query(Submission).filter(Submission.exam_id == exam_id).delete()
     db.query(Mistake).filter(Mistake.exam_id == exam_id).delete()
     db.query(Exam).filter(Exam.id == exam_id).delete()
@@ -3806,11 +4042,12 @@ async def api_admin_reset_user_data(
     db: Session = Depends(get_db)
 ):
     """Xóa toàn bộ lịch sử làm bài và sổ tay lỗi sai của một user bất kỳ nhưng giữ lại tài khoản."""
+    db.query(ExamDraft).filter(ExamDraft.user_id == user_id).delete()
     db.query(Submission).filter(Submission.user_id == user_id).delete()
     db.query(Mistake).filter(Mistake.user_id == user_id).delete()
     db.query(AIStudyNote).filter(AIStudyNote.user_id == user_id).delete()
     db.commit()
-    return {"ok": True, "message": "Đã xóa sạch lịch sử làm bài, sổ tay lỗi sai và sổ tay AI của người dùng."}
+    return {"ok": True, "message": "Đã xóa sạch lịch sử làm bài, bài làm dở, sổ tay lỗi sai và sổ tay AI của người dùng."}
 
 
 @app.delete("/api/admin/users/{user_id}")
@@ -3825,6 +4062,7 @@ async def api_admin_delete_user(
         raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
     if target.id == admin.id:
         raise HTTPException(status_code=400, detail="Không thể tự xóa tài khoản Admin đang đăng nhập.")
+    db.query(ExamDraft).filter(ExamDraft.user_id == user_id).delete()
     db.query(Submission).filter(Submission.user_id == user_id).delete()
     db.query(Mistake).filter(Mistake.user_id == user_id).delete()
     db.query(AIStudyNote).filter(AIStudyNote.user_id == user_id).delete()
