@@ -12,6 +12,8 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from services.latex_guard import sanitize_latex, validate_latex
+
 # Re-export and import dependencies from app
 from app import (
     GEMINI_CHAT_MODEL, GEMINI_CHAT_FALLBACK_MODEL,
@@ -52,7 +54,8 @@ class AIRouter:
     ) -> str:
         if not api_key:
             raise ValueError("Chưa cấu hình Gemini API Key")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        headers = {"x-goog-api-key": api_key}
         parts = [{"text": prompt}]
         if images_b64:
             for img in images_b64:
@@ -77,11 +80,11 @@ class AIRouter:
 
         request_timeout = float(request_timeout_seconds or 32.0)
         async with httpx.AsyncClient(timeout=httpx.Timeout(request_timeout, connect=min(10.0, request_timeout))) as client:
-            resp = await client.post(url, json=payload)
+            resp = await client.post(url, headers=headers, json=payload)
             if resp.status_code == 503:
                 # 503 is a temporary high-demand spike on Gemini; brief pause and retry once
                 await asyncio.sleep(2.0)
-                resp = await client.post(url, json=payload)
+                resp = await client.post(url, headers=headers, json=payload)
             if resp.status_code != 200:
                 raise RuntimeError(f"Gemini {model} HTTP {resp.status_code}: {resp.text[:200]}")
             data = resp.json()
@@ -239,6 +242,50 @@ class AIRouter:
             raise RuntimeError(f"{model} trả về nội dung rỗng trong luồng streaming.")
         return result
 
+    @staticmethod
+    async def _finalize_tutor_reply(
+        raw_reply: str,
+        original_prompt: str,
+        retry_call,
+        deadline: float,
+        provider_timeout: float,
+        on_chunk=None,
+        on_reset=None,
+        chunks_sent: int = 0,
+    ) -> str:
+        """Sanitize LaTeX, validate syntax, and run at most one silent retry on errors."""
+        raw_stripped = raw_reply.strip()
+        cleaned = sanitize_latex(raw_stripped)
+        errs = validate_latex(cleaned)
+        if errs:
+            remaining = deadline - time.monotonic()
+            if remaining > 2.5:
+                repair_prompt = (
+                    f"{original_prompt}\n\n"
+                    "[LỖI ĐỊNH DẠNG LATEX CẦN SỬA NGAY]\n"
+                    f"Câu trả lời trước bị lỗi cú pháp KaTeX: {'; '.join(errs[:3])}.\n"
+                    "Hãy xuất lại toàn bộ câu trả lời với công thức LaTeX hợp lệ cho KaTeX "
+                    "(đóng đủ {} và delimiter $...$ / $$...$$, không dùng \\begin{align})."
+                )
+                try:
+                    retried = await asyncio.wait_for(
+                        retry_call(repair_prompt),
+                        timeout=min(provider_timeout, remaining),
+                    )
+                    if retried and retried.strip():
+                        retried_clean = sanitize_latex(retried.strip())
+                        if len(validate_latex(retried_clean)) < len(errs):
+                            cleaned = retried_clean
+                except Exception:
+                    pass
+        if on_chunk and chunks_sent > 0 and cleaned != raw_stripped and on_reset:
+            try:
+                await on_reset()
+                await on_chunk(cleaned)
+            except Exception:
+                pass
+        return cleaned
+
     @classmethod
     async def ask_tutor(
         cls,
@@ -284,8 +331,8 @@ class AIRouter:
         request_timeout = 10.0 if fast_mode else 32.0
 
         def compatible_call(label, base_url, api_key, model):
-            normal = lambda: cls.call_openai_compatible(
-                base_url, api_key, model, prompt, images_b64=images_b64,
+            normal = lambda p=prompt: cls.call_openai_compatible(
+                base_url, api_key, model, p, images_b64=images_b64,
                 max_tokens=max_tokens, request_timeout_seconds=request_timeout
             )
             streamed = lambda callback: cls.call_openai_compatible_stream(
@@ -296,8 +343,8 @@ class AIRouter:
             return (label, normal, streamed)
 
         def gemini_call(model):
-            normal = lambda: cls.call_gemini(
-                keys["gemini"], model, prompt, images_b64=images_b64,
+            normal = lambda p=prompt: cls.call_gemini(
+                keys["gemini"], model, p, images_b64=images_b64,
                 request_timeout_seconds=request_timeout,
                 max_output_tokens=max_tokens
             )
@@ -372,7 +419,10 @@ class AIRouter:
                         call = normal_call()
                     answer_text = await asyncio.wait_for(call, timeout=min(provider_timeout, remaining))
                     if answer_text and answer_text.strip():
-                        reply_cleaned = answer_text.strip()
+                        reply_cleaned = await cls._finalize_tutor_reply(
+                            answer_text, prompt, normal_call, deadline, provider_timeout,
+                            on_chunk=on_chunk, on_reset=on_reset, chunks_sent=chunks_sent
+                        )
                         if db is not None and cache_key:
                             try:
                                 db.add(AICachedResponse(
@@ -403,7 +453,9 @@ class AIRouter:
                                     normal_call(), timeout=min(provider_timeout, retry_remaining)
                                 )
                                 if fallback_answer and fallback_answer.strip():
-                                    reply_cleaned = fallback_answer.strip()
+                                    reply_cleaned = await cls._finalize_tutor_reply(
+                                        fallback_answer, prompt, normal_call, deadline, provider_timeout
+                                    )
                                     if db is not None and cache_key:
                                         try:
                                             db.add(AICachedResponse(
@@ -437,10 +489,15 @@ class AIRouter:
             AI_CHAT_SEMAPHORE.release()
 
         if not queue:
-            errors.append("Chưa cấu hình API Key cho bất kỳ nhà cung cấp AI nào.")
+            logging.getLogger("uvicorn.error").warning("AI tutor called with no configured provider API keys.")
+            raise HTTPException(
+                status_code=503,
+                detail="Hệ thống AI chưa được cấu hình API Key. Vui lòng liên hệ quản trị viên."
+            )
+        logging.getLogger("uvicorn.error").warning("AI tutor all providers failed: %s", " | ".join(errors))
         raise HTTPException(
             status_code=503,
-            detail="Tất cả các AI trong hàng chờ hiện đều bận hoặc chưa nhập API Key. Chi tiết: " + " | ".join(errors)
+            detail="Trợ lý AI hiện đang bận hoặc gặp sự cố kết nối. Vui lòng thử lại sau ít phút."
         )
 
     @classmethod

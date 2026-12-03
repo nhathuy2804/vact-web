@@ -3,15 +3,16 @@ import os
 import json
 import asyncio
 import logging
-from typing import Dict, Optional
+from typing import Dict
 from fastapi import WebSocket
 
 logger = logging.getLogger("uvicorn.error")
 
+
 class CoopWebSocketManager:
     """Hybrid Realtime Manager:
-    - M?c ??nh: Local in-memory lock-protected broadcaster cho single instance.
-    - Scale ?a worker / ?a server: T? ??ng k?ch ho?t Redis Pub/Sub khi c? c?u h?nh REDIS_URL.
+    - Mặc định: Local in-memory lock-protected broadcaster cho single instance.
+    - Scale đa worker / đa server: Tự động kích hoạt Redis Pub/Sub khi có cấu hình REDIS_URL.
     """
 
     def __init__(self):
@@ -27,11 +28,11 @@ class CoopWebSocketManager:
             import redis.asyncio as aioredis
             self._redis_client = aioredis.from_url(self.redis_url, decode_responses=True)
             self._pubsub_task = asyncio.create_task(self._redis_listener())
-            logger.info("CoopWebSocketManager: ?? k?t n?i Redis Pub/Sub th?nh c?ng ?? scale ?a worker.")
+            logger.info("CoopWebSocketManager: Đã kết nối Redis Pub/Sub thành công để scale đa worker.")
         except ImportError:
-            logger.warning("CoopWebSocketManager: REDIS_URL ?? c?u h?nh nh?ng g?i 'redis' ch?a c?i ??t. Ch?y ch? ?? In-Memory.")
+            logger.warning("CoopWebSocketManager: REDIS_URL đã cấu hình nhưng gói 'redis' chưa cài đặt. Chạy chế độ In-Memory.")
         except Exception as e:
-            logger.error(f"CoopWebSocketManager: Kh?ng th? k?t n?i Redis ({e}). Ch?y ch? ?? In-Memory fallback.")
+            logger.error(f"CoopWebSocketManager: Không thể kết nối Redis ({e}). Chạy chế độ In-Memory fallback.")
 
     async def _redis_listener(self):
         try:
@@ -46,7 +47,7 @@ class CoopWebSocketManager:
         except asyncio.CancelledError:
             pass
         except Exception as e:
-            logger.error(f"L?i lu?ng Redis listener: {e}")
+            logger.error(f"Lỗi luồng Redis listener: {e}")
 
     async def connect(self, room_id: int, websocket: WebSocket) -> None:
         self.rooms.setdefault(room_id, {})[websocket] = asyncio.Lock()
@@ -91,7 +92,8 @@ class CoopWebSocketManager:
                 await self._redis_client.publish(channel, json.dumps(payload))
                 return
             except Exception as e:
-                logger.warning(f"L?i publish Redis ({e}), fallback sang broadcast n?i b?")
+                logger.warning(f"Lỗi publish Redis ({e}), fallback sang broadcast nội bộ")
         await self._local_broadcast(room_id, payload)
+
 
 coop_ws_manager = CoopWebSocketManager()

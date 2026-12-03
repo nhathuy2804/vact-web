@@ -24,7 +24,8 @@ from typing import List, Optional, Dict, Any, Tuple
 
 import httpx
 from fastapi import FastAPI, Depends, HTTPException, Header, Request, WebSocket, WebSocketDisconnect, BackgroundTasks
-from fastapi.responses import HTMLResponse, FileResponse, PlainTextResponse, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, FileResponse, PlainTextResponse, Response, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.cors import CORSMiddleware
@@ -193,6 +194,7 @@ class Submission(Base):
     section_scores_json = Column(Text, default="{}")
     answers_json = Column(Text, default="{}")       # {"1": "C", "2": "B", ...}
     scope_name = Column(String(80), nullable=False, default="full", index=True)
+    attempt_uuid = Column(String(64), nullable=True, unique=True, index=True)
     highlights_json = Column(Text, default="{}")
     whiteboard_data_json = Column(Text, default="{}")
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -309,6 +311,9 @@ class Feedback(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     rating = Column(Integer, nullable=False)  # 1 to 5
     category = Column(String(50), nullable=False)  # exam_error, experience_error, general, feature_request
+    exam_id = Column(Integer, nullable=True, index=True)
+    exam_title = Column(String(255), nullable=True)
+    question_number = Column(Integer, nullable=True)
     content = Column(Text, nullable=False)
     status = Column(String(30), default="pending", nullable=False)  # pending, reviewed, resolved, dismissed
     admin_response = Column(Text, nullable=True)
@@ -363,6 +368,26 @@ def migrate_schema():
                 connection.execute(text(
                     "ALTER TABLE submissions ADD COLUMN whiteboard_data_json TEXT NOT NULL DEFAULT '{}'"
                 ))
+        if "attempt_uuid" not in submission_columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE submissions ADD COLUMN attempt_uuid VARCHAR(64) NULL"
+                ))
+        with engine.begin() as connection:
+            connection.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_submissions_attempt_uuid ON submissions (attempt_uuid)"
+            ))
+    if "feedbacks" in table_names:
+        feedback_columns = {column["name"] for column in inspector.get_columns("feedbacks")}
+        if "exam_id" not in feedback_columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE feedbacks ADD COLUMN exam_id INTEGER NULL"))
+        if "exam_title" not in feedback_columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE feedbacks ADD COLUMN exam_title VARCHAR(255) NULL"))
+        if "question_number" not in feedback_columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE feedbacks ADD COLUMN question_number INTEGER NULL"))
     if "coop_rooms" in table_names:
         coop_columns = {column["name"] for column in inspector.get_columns("coop_rooms")}
         if "scope_name" not in coop_columns:
@@ -432,6 +457,8 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 _GATE_PASSWORD_CACHE: Dict[str, Tuple[bool, float]] = {}
 _SITE_PASSWORD_HASH_CACHE: Optional[str] = None
+_AI_DAILY_USAGE: Dict[Tuple[int, str], int] = {}
+AI_DAILY_USER_LIMIT = bounded_env_int("AI_DAILY_USER_LIMIT", 150, 10, 5000)
 
 
 def _gate_cache_key(candidate: str) -> str:
@@ -439,10 +466,57 @@ def _gate_cache_key(candidate: str) -> str:
     return hashlib.sha256(candidate.encode("utf-8")).hexdigest()
 
 
+def _put_gate_cache(cache_key: str, valid: bool, expires_at: float) -> None:
+    if len(_GATE_PASSWORD_CACHE) >= 512:
+        _GATE_PASSWORD_CACHE.clear()
+    _GATE_PASSWORD_CACHE[cache_key] = (valid, expires_at)
+
+
 def invalidate_gate_password_cache():
     global _SITE_PASSWORD_HASH_CACHE
     _GATE_PASSWORD_CACHE.clear()
     _SITE_PASSWORD_HASH_CACHE = None
+
+
+def _current_gate_secret_fingerprint(db: Session) -> str:
+    global _SITE_PASSWORD_HASH_CACHE
+    if _SITE_PASSWORD_HASH_CACHE is None:
+        _SITE_PASSWORD_HASH_CACHE = get_setting(db, "site_password_hash", "")
+    raw = _SITE_PASSWORD_HASH_CACHE or get_setting(db, "site_password", "")
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16] if raw else ""
+
+
+def create_gate_token(db: Session) -> str:
+    return create_token({
+        "type": "gate",
+        "fp": _current_gate_secret_fingerprint(db),
+    })
+
+
+def verify_gate_token_value(token: str, db: Session) -> bool:
+    data = decode_token(token)
+    if not data or data.get("type") != "gate":
+        return False
+    expected_fp = _current_gate_secret_fingerprint(db)
+    token_fp = str(data.get("fp") or "")
+    return bool(expected_fp and token_fp and hmac.compare_digest(token_fp, expected_fp))
+
+
+def _check_and_increment_ai_quota(user: User) -> None:
+    if user.role == "admin":
+        return
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    if len(_AI_DAILY_USAGE) > 2048:
+        for k in [k for k in _AI_DAILY_USAGE if k[1] != today]:
+            _AI_DAILY_USAGE.pop(k, None)
+    key = (user.id, today)
+    used = _AI_DAILY_USAGE.get(key, 0)
+    if used >= AI_DAILY_USER_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Bạn đã đạt giới hạn {AI_DAILY_USER_LIMIT} lượt hỏi AI trong ngày hôm nay."
+        )
+    _AI_DAILY_USAGE[key] = used + 1
 
 
 def verify_gate_password_value(candidate: str, db: Session) -> bool:
@@ -461,8 +535,7 @@ def verify_gate_password_value(candidate: str, db: Session) -> bool:
     stored_hash = _SITE_PASSWORD_HASH_CACHE
     if stored_hash:
         is_valid = verify_password(candidate, stored_hash)
-        if is_valid:
-            _GATE_PASSWORD_CACHE[cache_key] = (True, now + 3600)
+        _put_gate_cache(cache_key, is_valid, now + (3600 if is_valid else 15))
         return is_valid
 
     # Upgrade a legacy plaintext setting when it is first used.
@@ -477,8 +550,9 @@ def verify_gate_password_value(candidate: str, db: Session) -> bool:
         if old_setting:
             db.delete(old_setting)
             db.commit()
-        _GATE_PASSWORD_CACHE[cache_key] = (True, now + 3600)
+        _put_gate_cache(cache_key, True, now + 3600)
         return True
+    _put_gate_cache(cache_key, False, now + 15)
     return False
 
 
@@ -1158,11 +1232,11 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 # CORS — chỉ cho phép cùng origin (SPA cùng domain). Nếu sau này có custom domain,
 # thêm vào ALLOWED_ORIGINS qua biến môi trường PUBLIC_BASE_URL.
 _cors_origins_env = os.getenv("CORS_ALLOWED_ORIGINS", "")
-_allowed_origins = [o.strip() for o in _cors_origins_env.split(",") if o.strip()] or ["*"]
+_configured_origins = [o.strip() for o in _cors_origins_env.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_allowed_origins,
-    allow_credentials=True,
+    allow_origins=_configured_origins or ["*"],
+    allow_credentials=bool(_configured_origins),
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
@@ -1192,6 +1266,8 @@ async def add_security_and_cache_headers(request: Request, call_next):
         "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com data:; "
         "img-src 'self' data: blob:; "
         "connect-src 'self' wss: ws: https://cdn.tailwindcss.com; "
+        "form-action 'self'; "
+        "base-uri 'none'; "
         "frame-ancestors 'none';"
     )
     # HSTS — chỉ có hiệu lực trên HTTPS (Render luôn dùng HTTPS)
@@ -1218,17 +1294,17 @@ def get_public_base_url(request: Request) -> str:
 
 
 @app.get("/favicon.ico", include_in_schema=False)
-async def favicon_ico():
+def favicon_ico():
     return FileResponse(STATIC_DIR / "favicon.ico", media_type="image/x-icon")
 
 
 @app.get("/site.webmanifest", include_in_schema=False)
-async def site_manifest():
+def site_manifest():
     return FileResponse(STATIC_DIR / "site.webmanifest", media_type="application/manifest+json")
 
 
 @app.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
-async def robots_txt(request: Request):
+def robots_txt(request: Request):
     base_url = get_public_base_url(request)
     return PlainTextResponse(
         "User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: " + base_url + "/sitemap.xml\n",
@@ -1237,7 +1313,7 @@ async def robots_txt(request: Request):
 
 
 @app.get("/sitemap.xml", include_in_schema=False)
-async def sitemap_xml(request: Request):
+def sitemap_xml(request: Request):
     base_url = get_public_base_url(request)
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -1249,11 +1325,14 @@ async def sitemap_xml(request: Request):
 
 def verify_gate_password(
     db: Session = Depends(get_db),
-    x_gate_password: Optional[str] = Header(None)
+    x_gate_password: Optional[str] = Header(None),
+    x_gate_token: Optional[str] = Header(None),
 ):
-    if not x_gate_password or len(x_gate_password) > 256 or not verify_gate_password_value(x_gate_password, db):
-        raise HTTPException(status_code=403, detail="Mật khẩu truy cập Website không đúng!")
-    return True
+    if x_gate_token and len(x_gate_token) <= 1024 and verify_gate_token_value(x_gate_token, db):
+        return True
+    if x_gate_password and len(x_gate_password) <= 256 and verify_gate_password_value(x_gate_password, db):
+        return True
+    raise HTTPException(status_code=403, detail="Mật khẩu truy cập Website không đúng!")
 
 
 def get_current_user(
@@ -1310,6 +1389,7 @@ class SubmitExamRequest(BaseModel):
     question_numbers: Optional[List[int]] = None
     highlights: Optional[Dict[str, Any]] = None
     whiteboard: Optional[Dict[str, Any]] = None
+    attempt_uuid: Optional[str] = Field(default=None, max_length=64)
 
 
 class ExamDraftUpsertRequest(BaseModel):
@@ -1377,6 +1457,9 @@ class CreateFeedbackRequest(BaseModel):
     rating: int = Field(ge=1, le=5)
     category: str = Field(min_length=1, max_length=50)
     content: str = Field(min_length=1, max_length=5000)
+    exam_id: Optional[int] = None
+    exam_title: Optional[str] = Field(default=None, max_length=255)
+    question_number: Optional[int] = Field(default=None, ge=1, le=120)
 
 
 class UpdateFeedbackStatusRequest(BaseModel):
@@ -1466,13 +1549,13 @@ def get_spa_html(request: Request) -> str:
 
 
 @app.get("/", response_class=HTMLResponse)
-async def serve_spa(request: Request):
+def serve_spa(request: Request):
     return HTMLResponse(content=get_spa_html(request), headers={"Cache-Control": "no-cache"})
 
 
 @app.api_route("/cron/ping", methods=["GET", "HEAD"], include_in_schema=False)
 @app.api_route("/ping", methods=["GET", "HEAD"], include_in_schema=False)
-async def cron_ping():
+def cron_ping():
     """Tiny liveness response for external cron monitors; intentionally skips DB and HTML."""
     return Response(
         content=b"ok",
@@ -1482,7 +1565,7 @@ async def cron_ping():
 
 
 @app.get("/healthz")
-async def health_check():
+def health_check():
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
@@ -1494,17 +1577,36 @@ async def health_check():
     return {"ok": True, "service": "vact-private-practice", "database": "connected"}
 
 
+@app.get("/livez")
+def live_check():
+    return {"ok": True, "service": "vact-private-practice"}
+
+
+@app.get("/readyz")
+def ready_check():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception as exc:
+        logger.warning(f"Readiness database ping failed: {exc}")
+        return JSONResponse(
+            status_code=503,
+            content={"ok": False, "service": "vact-private-practice", "database": "unavailable"}
+        )
+    return {"ok": True, "service": "vact-private-practice", "database": "connected"}
+
+
 @app.post("/api/gate/verify")
 @limiter.limit("10/minute")
-async def api_verify_gate(request: Request, req: GateCheckRequest, db: Session = Depends(get_db)):
+def api_verify_gate(request: Request, req: GateCheckRequest, db: Session = Depends(get_db)):
     if len(req.password) > 256 or not verify_gate_password_value(req.password, db):
         raise HTTPException(status_code=403, detail="Mật khẩu cổng Website chưa chính xác!")
-    return {"ok": True}
+    return {"ok": True, "gate_token": create_gate_token(db)}
 
 
 @app.post("/api/auth/login")
 @limiter.limit("8/minute")
-async def api_login(request: Request, req: AuthRequest, db: Session = Depends(get_db), _gate: bool = Depends(verify_gate_password)):
+def api_login(request: Request, req: AuthRequest, db: Session = Depends(get_db), _gate: bool = Depends(verify_gate_password)):
     if len(req.username) > 50 or len(req.password) > 256:
         raise HTTPException(status_code=400, detail="Thông tin đăng nhập không hợp lệ.")
     username = req.username.strip().lower()
@@ -1523,7 +1625,8 @@ async def api_login(request: Request, req: AuthRequest, db: Session = Depends(ge
 
 
 @app.post("/api/auth/register")
-async def api_register(req: AuthRequest, db: Session = Depends(get_db), _gate: bool = Depends(verify_gate_password)):
+@limiter.limit("5/minute")
+def api_register(request: Request, req: AuthRequest, db: Session = Depends(get_db), _gate: bool = Depends(verify_gate_password)):
     username = req.username.strip().lower()
     if not re.fullmatch(r"[a-z0-9_.-]{3,50}", username):
         raise HTTPException(status_code=400, detail="Tên đăng nhập chỉ được gồm chữ thường, số, dấu chấm, gạch ngang hoặc gạch dưới (3–50 ký tự).")
@@ -1550,7 +1653,9 @@ async def api_register(req: AuthRequest, db: Session = Depends(get_db), _gate: b
 
 
 @app.post("/api/account/password")
-async def api_change_password(
+@limiter.limit("5/minute")
+def api_change_password(
+    request: Request,
     req: ChangePasswordRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -1574,7 +1679,7 @@ _EXAM_SECTION_COUNTS_CACHE: Dict[int, Dict[str, int]] = {}
 
 
 @app.get("/api/exams")
-async def api_list_exams(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def api_list_exams(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     exam_rows = db.query(
         Exam.id,
         Exam.title,
@@ -1769,7 +1874,7 @@ def _draft_to_dict(row: ExamDraft) -> Dict[str, Any]:
 
 
 @app.get("/api/exams/{exam_id}/draft")
-async def api_get_exam_draft(
+def api_get_exam_draft(
     exam_id: int,
     scope_name: str = "full",
     current_user: User = Depends(get_current_user),
@@ -1785,7 +1890,7 @@ async def api_get_exam_draft(
 
 
 @app.put("/api/exams/{exam_id}/draft")
-async def api_upsert_exam_draft(
+def api_upsert_exam_draft(
     exam_id: int,
     req: ExamDraftUpsertRequest,
     current_user: User = Depends(get_current_user),
@@ -1880,7 +1985,7 @@ async def api_upsert_exam_draft(
 
 
 @app.delete("/api/exams/{exam_id}/draft")
-async def api_delete_exam_draft(
+def api_delete_exam_draft(
     exam_id: int,
     scope_name: str = "full",
     current_user: User = Depends(get_current_user),
@@ -1897,7 +2002,7 @@ async def api_delete_exam_draft(
 
 
 @app.get("/api/exams/{exam_id}")
-async def api_get_exam(exam_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def api_get_exam(exam_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     ex = db.query(Exam).filter(Exam.id == exam_id).first()
     if not ex:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
@@ -1920,7 +2025,7 @@ async def api_get_exam(exam_id: int, current_user: User = Depends(get_current_us
 
 
 @app.get("/api/admin/exams/{exam_id}")
-async def api_admin_get_exam(
+def api_admin_get_exam(
     exam_id: int,
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
@@ -1941,7 +2046,7 @@ async def api_admin_get_exam(
 
 
 @app.get("/api/exam-sources")
-async def api_list_exam_sources(
+def api_list_exam_sources(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -1953,7 +2058,7 @@ async def api_list_exam_sources(
 
 
 @app.post("/api/admin/exam-sources")
-async def api_create_exam_source(
+def api_create_exam_source(
     req: ExamSourceCreateRequest,
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
@@ -1973,7 +2078,7 @@ async def api_create_exam_source(
 
 
 @app.patch("/api/admin/exam-sources/{source_id}")
-async def api_rename_exam_source(
+def api_rename_exam_source(
     source_id: int,
     req: ExamSourceUpdateRequest,
     admin: User = Depends(get_admin_user),
@@ -1994,7 +2099,7 @@ async def api_rename_exam_source(
 
 
 @app.delete("/api/admin/exam-sources/{source_id}")
-async def api_delete_exam_source(
+def api_delete_exam_source(
     source_id: int,
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
@@ -2009,7 +2114,7 @@ async def api_delete_exam_source(
 
 
 @app.get("/api/dashboard")
-async def api_dashboard(
+def api_dashboard(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -2120,7 +2225,7 @@ async def api_dashboard(
 
 
 @app.get("/api/submissions")
-async def api_list_submissions(
+def api_list_submissions(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -2164,7 +2269,7 @@ async def api_list_submissions(
 
 
 @app.delete("/api/submissions")
-async def api_delete_all_submissions(
+def api_delete_all_submissions(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -2223,7 +2328,7 @@ def _parse_study_note_json(raw_text: str) -> dict:
 
 
 @app.get("/api/ai-notes")
-async def api_list_ai_study_notes(
+def api_list_ai_study_notes(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -2234,11 +2339,14 @@ async def api_list_ai_study_notes(
 
 
 @app.post("/api/ai-notes/generate")
+@limiter.limit("20/minute")
 async def api_generate_ai_study_note(
+    request: Request,
     req: AIStudyNoteGenerateRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    _check_and_increment_ai_quota(current_user)
     selected_text = req.selected_text.strip()
     if not selected_text:
         raise HTTPException(status_code=400, detail="Bạn chưa chọn nội dung cần lưu.")
@@ -2292,7 +2400,7 @@ YÊU CẦU:
 
 
 @app.post("/api/ai-notes")
-async def api_create_ai_study_note(
+def api_create_ai_study_note(
     req: AIStudyNoteCreateRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -2319,11 +2427,14 @@ async def api_create_ai_study_note(
 
 
 @app.post("/api/ai-notes/preview")
+@limiter.limit("20/minute")
 async def api_preview_ai_study_note(
+    request: Request,
     req: AIStudyNotePreviewRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    _check_and_increment_ai_quota(current_user)
     term = req.term.strip()
     if not term:
         raise HTTPException(status_code=400, detail="Vui lòng nhập từ hoặc kiến thức cần phân tích.")
@@ -2362,7 +2473,7 @@ YÊU CẦU:
 
 
 @app.patch("/api/ai-notes/{note_id}")
-async def api_update_ai_study_note(
+def api_update_ai_study_note(
     note_id: int,
     req: AIStudyNoteUpdateRequest,
     current_user: User = Depends(get_current_user),
@@ -2391,7 +2502,7 @@ async def api_update_ai_study_note(
 
 
 @app.delete("/api/ai-notes/{note_id}")
-async def api_delete_ai_study_note(
+def api_delete_ai_study_note(
     note_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -2408,7 +2519,7 @@ async def api_delete_ai_study_note(
 
 
 @app.post("/api/ai-notes/batch-delete")
-async def api_batch_delete_ai_study_notes(
+def api_batch_delete_ai_study_notes(
     req: BatchDeleteIdsRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -2424,7 +2535,7 @@ async def api_batch_delete_ai_study_notes(
 
 
 @app.get("/api/submissions/{submission_id}")
-async def api_get_submission_detail(
+def api_get_submission_detail(
     submission_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -2520,7 +2631,7 @@ async def api_get_submission_detail(
 
 
 @app.delete("/api/submissions/{submission_id}")
-async def api_delete_one_submission(
+def api_delete_one_submission(
     submission_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -2536,8 +2647,37 @@ async def api_delete_one_submission(
     return {"ok": True, "deleted_id": submission_id}
 
 
+def _build_submission_response(sub: Submission, all_questions: List[dict]) -> dict:
+    q_by_num = {int(q.get("number", -1)): q for q in all_questions}
+    answers = json.loads(sub.answers_json or "{}")
+    section_stats = json.loads(sub.section_scores_json or "{}")
+    question_results = []
+    for q in all_questions:
+        q_num = int(q.get("number", 1))
+        user_ans = (answers.get(str(q_num)) or "").strip().upper()
+        correct_ans = (q.get("correct_answer") or "").strip().upper()
+        if str(q_num) in answers or sub.scope_name == "full":
+            question_results.append({
+                "number": q_num,
+                "user_answer": user_ans,
+                "correct_answer": correct_ans,
+                "is_correct": (user_ans != "" and user_ans == correct_ans),
+                "explanation": q.get("explanation", "")
+            })
+    return {
+        "submission_id": sub.id,
+        "total_score": sub.total_score,
+        "max_score": sub.total_questions * 10,
+        "correct_count": sub.correct_count,
+        "total_questions": sub.total_questions,
+        "section_stats": section_stats,
+        "question_results": question_results,
+        "idempotent": True,
+    }
+
+
 @app.post("/api/exams/{exam_id}/submit")
-async def api_submit_exam(
+def api_submit_exam(
     exam_id: int,
     req: SubmitExamRequest,
     current_user: User = Depends(get_current_user),
@@ -2546,6 +2686,16 @@ async def api_submit_exam(
     ex = db.query(Exam).filter(Exam.id == exam_id).first()
     if not ex:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
+
+    clean_attempt_uuid = (req.attempt_uuid or "").strip()[:64] or None
+    if clean_attempt_uuid:
+        existing_sub = db.query(Submission).filter(
+            Submission.attempt_uuid == clean_attempt_uuid,
+            Submission.user_id == current_user.id,
+        ).first()
+        if existing_sub:
+            all_questions = json.loads(ex.questions_json)
+            return _build_submission_response(existing_sub, all_questions)
 
     if req.mode not in {"countdown", "countup"}:
         raise HTTPException(status_code=400, detail="Chế độ làm bài không hợp lệ.")
@@ -2644,8 +2794,15 @@ async def api_submit_exam(
                     is_bookmarked=is_bookmarked
                 ))
         elif q_num in existing_mistakes:
-            # The notebook represents current review items, not stale mistakes.
-            db.delete(existing_mistakes[q_num])
+            m_obj = existing_mistakes[q_num]
+            if (m_obj.user_note or "").strip():
+                # Preserve user notes when a previously missed question is answered correctly.
+                m_obj.is_mastered = True
+                m_obj.user_answer = user_ans or "Bỏ trống"
+                m_obj.correct_answer = correct_ans
+            else:
+                # The notebook represents current review items, not stale mistakes.
+                db.delete(m_obj)
 
         question_results.append({
             "number": q_num,
@@ -2672,6 +2829,7 @@ async def api_submit_exam(
         section_scores_json=json.dumps(section_stats, ensure_ascii=False),
         answers_json=json.dumps(normalized_answers, ensure_ascii=False),
         scope_name=scope_name,
+        attempt_uuid=clean_attempt_uuid,
         highlights_json=json.dumps(req.highlights or {}, ensure_ascii=False),
         whiteboard_data_json=json.dumps(req.whiteboard or {}, ensure_ascii=False)
     )
@@ -2681,7 +2839,18 @@ async def api_submit_exam(
         ExamDraft.exam_id == ex.id,
         ExamDraft.scope_name == scope_name,
     ).delete(synchronize_session=False)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if clean_attempt_uuid:
+            existing_sub = db.query(Submission).filter(
+                Submission.attempt_uuid == clean_attempt_uuid,
+                Submission.user_id == current_user.id,
+            ).first()
+            if existing_sub:
+                return _build_submission_response(existing_sub, all_questions)
+        raise
     db.refresh(sub)
 
     return {
@@ -2696,8 +2865,18 @@ async def api_submit_exam(
 
 
 @app.get("/api/mistakes")
-async def api_get_mistakes(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    items = db.query(Mistake).filter(Mistake.user_id == current_user.id).order_by(Mistake.id.desc()).all()
+def api_get_mistakes(
+    limit: int = 0,
+    offset: int = 0,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    base_q = db.query(Mistake).filter(Mistake.user_id == current_user.id).order_by(Mistake.id.desc())
+    total_count = base_q.count()
+    if limit > 0:
+        items = base_q.offset(max(0, offset)).limit(min(limit, 200)).all()
+    else:
+        items = base_q.all()
     result = []
     for m in items:
         result.append({
@@ -2714,11 +2893,11 @@ async def api_get_mistakes(current_user: User = Depends(get_current_user), db: S
             "is_mastered": m.is_mastered,
             "created_at": format_datetime_vn(m.created_at, include_time=True)
         })
-    return {"mistakes": result}
+    return {"mistakes": result, "total": total_count}
 
 
 @app.delete("/api/mistakes")
-async def api_delete_all_mistakes(
+def api_delete_all_mistakes(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -2731,7 +2910,7 @@ async def api_delete_all_mistakes(
 
 
 @app.patch("/api/mistakes/{mistake_id}")
-async def api_update_mistake(
+def api_update_mistake(
     mistake_id: int,
     req: MistakeUpdateRequest,
     current_user: User = Depends(get_current_user),
@@ -2749,7 +2928,7 @@ async def api_update_mistake(
 
 
 @app.delete("/api/mistakes/{mistake_id}")
-async def api_delete_mistake(
+def api_delete_mistake(
     mistake_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -2762,7 +2941,7 @@ async def api_delete_mistake(
 
 
 @app.post("/api/mistakes/batch-delete")
-async def api_batch_delete_mistakes(
+def api_batch_delete_mistakes(
     req: BatchDeleteIdsRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -2947,7 +3126,10 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
         db.commit()
         return {"ok": True, "empty_scope": True}
     answers = {str(a.question_number): a.answer for a in db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id == room.id).all()}
-    members = db.query(CoopRoomMember).filter(CoopRoomMember.room_id == room.id).all()
+    members = db.query(CoopRoomMember).filter(
+        CoopRoomMember.room_id == room.id,
+        CoopRoomMember.left_at.is_(None),
+    ).all()
     elapsed_seconds = max(0, int((_utcnow_naive() - room.started_at).total_seconds())) if room.started_at else 0
     room_duration = getattr(room, "duration_minutes", None) or _coop_duration_minutes(exam, all_questions, scope_name)
     timer_mode = getattr(room, "timer_mode", "countdown") or "countdown"
@@ -3004,7 +3186,13 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
                         user_note="", is_mastered=False, is_bookmarked=is_flagged
                     ))
             elif number in existing_mistakes:
-                db.delete(existing_mistakes[number])
+                old = existing_mistakes[number]
+                if (old.user_note or "").strip():
+                    old.is_mastered = True
+                    old.user_answer = answer or "Bỏ trống"
+                    old.correct_answer = correct
+                else:
+                    db.delete(old)
             results.append({"number": number, "user_answer": answer, "correct_answer": correct, "is_correct": is_correct, "explanation": q.get("explanation", "")})
         for stat in section_stats.values():
             stat["score"] = stat["correct"] * 10
@@ -3023,7 +3211,7 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
 
 
 @app.get("/api/coop/my-rooms")
-async def api_coop_my_rooms(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def api_coop_my_rooms(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     member_room_ids = [row.room_id for row in db.query(CoopRoomMember).filter(CoopRoomMember.user_id == current_user.id).order_by(CoopRoomMember.joined_at.desc()).limit(50).all()]
     rooms = db.query(CoopRoom).filter(CoopRoom.id.in_(member_room_ids)).order_by(CoopRoom.created_at.desc()).all() if member_room_ids else []
     result = []
@@ -3051,7 +3239,7 @@ async def api_coop_my_rooms(current_user: User = Depends(get_current_user), db: 
 
 
 @app.post("/api/coop/rooms")
-async def api_coop_create_room(req: CoopCreateRoomRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def api_coop_create_room(req: CoopCreateRoomRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     exam = db.query(Exam).filter(Exam.id == req.exam_id).first()
     if not exam:
         raise HTTPException(status_code=404, detail="Không tìm thấy đề thi.")
@@ -3104,7 +3292,8 @@ async def api_coop_create_room(req: CoopCreateRoomRequest, current_user: User = 
 
 
 @app.post("/api/coop/rooms/join")
-async def api_coop_join_room(req: CoopJoinRoomRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+@limiter.limit("15/minute")
+async def api_coop_join_room(request: Request, req: CoopJoinRoomRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     code = re.sub(r"[^A-Z0-9]", "", req.code.upper())
     # Serialize concurrent joins on PostgreSQL so the 10-member cap cannot be exceeded.
     room = db.query(CoopRoom).filter(CoopRoom.code == code).with_for_update().first()
@@ -3136,16 +3325,17 @@ async def api_coop_join_room(req: CoopJoinRoomRequest, current_user: User = Depe
 
 
 @app.get("/api/coop/rooms/by-code/{code}")
-async def api_coop_room_by_code(code: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def api_coop_room_by_code(code: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     clean_code = re.sub(r"[^A-Z0-9]", "", code.upper())
     room = db.query(CoopRoom).filter(CoopRoom.code == clean_code).first()
     if not room:
         raise HTTPException(status_code=404, detail="Không tìm thấy phòng với mã này.")
+    exam = db.query(Exam.title).filter(Exam.id == room.exam_id).first()
     return {
         "room_id": room.id,
         "code": room.code,
         "status": room.status,
-        "exam_title": room.exam_title,
+        "exam_title": exam.title if exam else "Đề đã xóa",
         "scope_name": room.scope_name or "full",
         "is_finished": room.status == "finished"
     }
@@ -3190,7 +3380,7 @@ async def api_coop_room_state(room_id: int, after_message_id: int = 0, current_u
 
 
 @app.get("/api/coop/rooms/{room_id}/exam")
-async def api_coop_room_exam(room_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def api_coop_room_exam(room_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     room = db.query(CoopRoom).filter(CoopRoom.id == room_id).first()
     if not room:
         raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
@@ -3413,7 +3603,7 @@ async def _process_coop_ai_message(room_id: int, user_id: int, display_name: str
 
     # Database session is fully released before awaiting LLM responses:
     prompt = f"""Bạn là gia sư V-ACT trong phòng học nhóm. Tất cả thành viên đều nhìn thấy câu trả lời.
-Giải thích chính xác, đi thẳng vào trọng tâm; dùng LaTeX cho công thức. Ưu tiên đáp án và lời giải nguồn, báo rõ nếu nguồn thiếu hoặc mâu thuẫn. Không tự bịa dữ kiện. Nếu câu phụ thuộc hình mà ảnh không được gửi thì phải nói rõ, không đoán. Câu trả lời nên súc tích, trừ khi người hỏi yêu cầu phân tích sâu.
+Giải thích chính xác, đi thẳng vào trọng tâm; dùng LaTeX chuẩn KaTeX ($...$ hoặc $$...$$, không xuống dòng trong $...$, dùng \\begin{{aligned}} thay \\begin{{align}}, đóng đủ {{}} và \\left...\\right). Ưu tiên đáp án và lời giải nguồn, báo rõ nếu nguồn thiếu hoặc mâu thuẫn. Không tự bịa dữ kiện. Nếu câu phụ thuộc hình mà ảnh không được gửi thì phải nói rõ, không đoán. Câu trả lời nên súc tích, trừ khi người hỏi yêu cầu phân tích sâu.
 NGỮ CẢNH:\n{chr(10).join(context)}
 LỊCH SỬ GẦN ĐÂY:\n{history or 'Chưa có.'}
 TIN NHẮN MỚI TỪ {display_name}:\n{message.strip()}"""
@@ -3457,6 +3647,42 @@ TIN NHẮN MỚI TỪ {display_name}:\n{message.strip()}"""
         await coop_ws_manager.broadcast(room_id, {"type": "ai_status", "busy": False})
 
 
+def _authenticate_coop_ws_sync(room_id: int, gate_token: str, gate_password: str, token: str) -> Tuple[Optional[int], Optional[Tuple[int, str]]]:
+    with SessionLocal() as db:
+        gate_ok = False
+        if gate_token and len(gate_token) <= 1024 and verify_gate_token_value(gate_token, db):
+            gate_ok = True
+        elif gate_password and len(gate_password) <= 256 and verify_gate_password_value(gate_password, db):
+            gate_ok = True
+        if not gate_ok:
+            return None, (4403, "Invalid website access password")
+        token_data = decode_token(token)
+        if not token_data:
+            return None, (4401, "Invalid or expired login")
+        user = db.query(User).filter(User.id == token_data.get("user_id")).first()
+        if not user or not token_data.get("password_fingerprint") or not hmac.compare_digest(
+            str(token_data.get("password_fingerprint")), password_fingerprint(user.password_hash)
+        ):
+            return None, (4401, "Login expired")
+        room = db.query(CoopRoom).filter(CoopRoom.id == room_id).first()
+        if not room:
+            return None, (4404, "Room not found")
+        member = _active_room_member(db, room.id, user.id)
+        member.last_seen_at = _utcnow_naive()
+        db.commit()
+        return user.id, None
+
+
+def _touch_coop_ws_heartbeat_sync(room_id: int, user_id: int) -> None:
+    with SessionLocal() as db:
+        db.query(CoopRoomMember).filter(
+            CoopRoomMember.room_id == room_id,
+            CoopRoomMember.user_id == user_id,
+            CoopRoomMember.left_at.is_(None),
+        ).update({"last_seen_at": _utcnow_naive()}, synchronize_session=False)
+        db.commit()
+
+
 @app.websocket("/ws/coop/{room_id}")
 async def websocket_coop_room(websocket: WebSocket, room_id: int):
     """Authenticated realtime channel; credentials are sent in the first WS frame, not URL params.
@@ -3471,31 +3697,16 @@ async def websocket_coop_room(websocket: WebSocket, room_id: int):
         if auth_payload.get("type") != "auth":
             await websocket.close(code=4401, reason="Authentication required")
             return
+        gate_token = str(auth_payload.get("gate_token") or "")
         gate_password = str(auth_payload.get("gate_password") or "")
         token = str(auth_payload.get("token") or "")
 
-        with SessionLocal() as db:
-            if not verify_gate_password_value(gate_password, db):
-                await websocket.close(code=4403, reason="Invalid website access password")
-                return
-            token_data = decode_token(token)
-            if not token_data:
-                await websocket.close(code=4401, reason="Invalid or expired login")
-                return
-            user = db.query(User).filter(User.id == token_data.get("user_id")).first()
-            if not user or not token_data.get("password_fingerprint") or not hmac.compare_digest(
-                str(token_data.get("password_fingerprint")), password_fingerprint(user.password_hash)
-            ):
-                await websocket.close(code=4401, reason="Login expired")
-                return
-            user_id = user.id
-            room = db.query(CoopRoom).filter(CoopRoom.id == room_id).first()
-            if not room:
-                await websocket.close(code=4404, reason="Room not found")
-                return
-            member = _active_room_member(db, room.id, user.id)
-            member.last_seen_at = _utcnow_naive()
-            db.commit()
+        user_id, auth_err = await run_in_threadpool(
+            _authenticate_coop_ws_sync, room_id, gate_token, gate_password, token
+        )
+        if auth_err:
+            await websocket.close(code=auth_err[0], reason=auth_err[1])
+            return
 
         # Database session is closed and connection returned to pool before entering socket loop:
         await coop_ws_manager.connect(room_id, websocket)
@@ -3510,13 +3721,7 @@ async def websocket_coop_room(websocket: WebSocket, room_id: int):
             except json.JSONDecodeError:
                 continue
             if payload.get("type") == "heartbeat" and user_id:
-                with SessionLocal() as db:
-                    db.query(CoopRoomMember).filter(
-                        CoopRoomMember.room_id == room_id,
-                        CoopRoomMember.user_id == user_id,
-                        CoopRoomMember.left_at.is_(None),
-                    ).update({"last_seen_at": _utcnow_naive()}, synchronize_session=False)
-                    db.commit()
+                await run_in_threadpool(_touch_coop_ws_heartbeat_sync, room_id, user_id)
                 await coop_ws_manager.send_personal(room_id, websocket, {"type": "pong"})
     except WebSocketDisconnect:
         pass
@@ -3541,7 +3746,8 @@ async def websocket_coop_room(websocket: WebSocket, room_id: int):
 
 
 @app.post("/api/coop/rooms/{room_id}/chat")
-async def api_coop_room_chat(room_id: int, req: CoopChatRequest, background_tasks: BackgroundTasks, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+@limiter.limit("15/minute")
+async def api_coop_room_chat(request: Request, room_id: int, req: CoopChatRequest, background_tasks: BackgroundTasks, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     room = db.query(CoopRoom).filter(CoopRoom.id == room_id).with_for_update().first()
     if not room:
         raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
@@ -3633,17 +3839,24 @@ async def api_coop_delete_room(
 
 
 @app.post("/api/ai/chat")
+@limiter.limit("20/minute")
 async def api_ai_chat(
+    request: Request,
     req: ChatTutorRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    _check_and_increment_ai_quota(current_user)
     section = req.section or "Toán học"
     question_context = (req.question_context or "").strip()
     chat_images: List[str] = []
     if req.include_images and req.images_b64:
-        for img in req.images_b64:
-            if isinstance(img, str) and (img.startswith("data:image/") or img.startswith("http")):
+        for img in req.images_b64[:4]:
+            if (
+                isinstance(img, str)
+                and len(img) <= 4_000_000
+                and re.match(r"^data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$", img)
+            ):
                 chat_images.append(img)
 
     # If the browser identifies a question number while an exam is open, load
@@ -3722,9 +3935,11 @@ async def api_ai_chat(
     full_prompt = f"""Bạn là Gia sư luyện thi Đánh giá năng lực ĐHQG TP.HCM (V-ACT) xuất sắc.
 Hãy giải thích ngắn gọn, súc tích, đi thẳng vào bản chất, dùng công thức LaTeX kẹp trong dấu $...$ hoặc $$...$$.
 
-QUY TẮC ĐỊNH DẠNG CÔNG THỨC:
-- Công thức ngắn trong câu dùng $...$; công thức độc lập hoặc nhiều dòng dùng $$...$$.
+QUY TẮC ĐỊNH DẠNG CÔNG THỨC (KATEX-SAFE):
+- Công thức ngắn trong câu dùng $...$ (không xuống dòng bên trong $...$); công thức độc lập hoặc nhiều dòng dùng $$...$$.
 - Có thể dùng \\( ... \\) cho công thức inline và \\[ ... \\] cho công thức display, nhưng phải mở/đóng đủ cặp delimiter.
+- Cấm dùng \\begin{{align}}, \\begin{{eqnarray}}, \\mathscr; hệ phương trình hoặc nhiều dòng bắt buộc dùng \\begin{{aligned}}...\\end{{aligned}} hoặc \\begin{{cases}}...\\end{{cases}} bên trong $$...$$.
+- Mọi \\left( / \\left[ / \\left\\{{ phải có \\right) / \\right] / \\right. tương ứng; kiểm tra đủ cặp ngoặc nhọn {{ }} trước khi kết thúc.
 - Không đặt công thức LaTeX trong dấu backtick hoặc code block; không HTML-escape dấu $, dấu gạch chéo ngược hay dấu ngoặc nhọn.
 - Không để ký hiệu LaTeX rời rạc không có delimiter; nếu không cần công thức thì giải thích bằng văn bản bình thường.
 
@@ -3750,7 +3965,9 @@ CÂU HỎI CỦA HỌC SINH:
 # 8.5. CÁC API GÓP Ý & ĐÁNH GIÁ (FEEDBACK)
 # ==============================================================================
 @app.post("/api/feedback")
-async def api_create_feedback(
+@limiter.limit("10/minute")
+def api_create_feedback(
+    request: Request,
     req: CreateFeedbackRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -3766,10 +3983,19 @@ async def api_create_feedback(
     if cat not in allowed_categories:
         cat = "general"
 
+    exam_title = (req.exam_title or "").strip()[:255] or None
+    if req.exam_id is not None and not exam_title:
+        ex = db.query(Exam.title).filter(Exam.id == req.exam_id).first()
+        if ex:
+            exam_title = ex.title[:255]
+
     fb = Feedback(
         user_id=current_user.id,
         rating=req.rating,
         category=cat,
+        exam_id=req.exam_id,
+        exam_title=exam_title,
+        question_number=req.question_number,
         content=clean_content,
         status="pending",
         created_at=datetime.utcnow(),
@@ -3784,6 +4010,9 @@ async def api_create_feedback(
             "id": fb.id,
             "rating": fb.rating,
             "category": fb.category,
+            "exam_id": fb.exam_id,
+            "exam_title": fb.exam_title,
+            "question_number": fb.question_number,
             "content": fb.content,
             "status": fb.status,
             "created_at": fb.created_at.isoformat()
@@ -3792,7 +4021,7 @@ async def api_create_feedback(
 
 
 @app.get("/api/feedback/my")
-async def api_get_my_feedbacks(
+def api_get_my_feedbacks(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -3803,6 +4032,9 @@ async def api_get_my_feedbacks(
                 "id": f.id,
                 "rating": f.rating,
                 "category": f.category,
+                "exam_id": f.exam_id,
+                "exam_title": f.exam_title,
+                "question_number": f.question_number,
                 "content": f.content,
                 "status": f.status,
                 "admin_response": f.admin_response,
@@ -3814,7 +4046,7 @@ async def api_get_my_feedbacks(
 
 
 @app.get("/api/admin/feedbacks")
-async def api_admin_get_feedbacks(
+def api_admin_get_feedbacks(
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
 ):
@@ -3856,6 +4088,9 @@ async def api_admin_get_feedbacks(
                 "full_name": user_map.get(f.user_id, {}).get("full_name", "Ẩn danh"),
                 "rating": f.rating,
                 "category": f.category,
+                "exam_id": f.exam_id,
+                "exam_title": f.exam_title,
+                "question_number": f.question_number,
                 "content": f.content,
                 "status": f.status,
                 "admin_response": f.admin_response,
@@ -3867,7 +4102,7 @@ async def api_admin_get_feedbacks(
 
 
 @app.patch("/api/admin/feedbacks/{feedback_id}")
-async def api_admin_update_feedback(
+def api_admin_update_feedback(
     feedback_id: int,
     req: UpdateFeedbackStatusRequest,
     admin: User = Depends(get_admin_user),
@@ -3888,7 +4123,7 @@ async def api_admin_update_feedback(
 
 
 @app.delete("/api/admin/feedbacks/{feedback_id}")
-async def api_admin_delete_feedback(
+def api_admin_delete_feedback(
     feedback_id: int,
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
@@ -3941,7 +4176,7 @@ async def api_admin_preview_exam_package(
 
 
 @app.post("/api/admin/exams")
-async def api_admin_save_exam(
+def api_admin_save_exam(
     req: SaveExamRequest,
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
@@ -3983,7 +4218,7 @@ async def api_admin_save_exam(
 
 
 @app.delete("/api/admin/exams/{exam_id}")
-async def api_admin_delete_exam(
+def api_admin_delete_exam(
     exam_id: int,
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
@@ -4004,39 +4239,49 @@ async def api_admin_delete_exam(
 
 
 @app.get("/api/admin/users")
-async def api_admin_list_users(admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
+def api_admin_list_users(admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
     users = db.query(User).order_by(User.id.asc()).all()
-    subs = db.query(Submission).all()
-    mistakes = db.query(Mistake).all()
+    sub_rows = db.query(
+        Submission.user_id,
+        Submission.total_score,
+        Submission.total_questions,
+    ).all()
+    sub_stats: Dict[int, Dict[str, Any]] = {}
+    for user_id, total_score, total_questions in sub_rows:
+        entry = sub_stats.setdefault(user_id, {"count": 0, "best_score": 0, "best_score_max": 0, "best_ratio": -1.0})
+        entry["count"] += 1
+        max_score = min(int(total_questions or 0), 120) * 10
+        ratio = float(total_score or 0) / max(max_score, 1)
+        if (ratio, int(total_score or 0)) > (entry["best_ratio"], entry["best_score"]):
+            entry["best_ratio"] = ratio
+            entry["best_score"] = int(total_score or 0)
+            entry["best_score_max"] = max_score
+
+    mistake_counts = dict(
+        db.query(Mistake.user_id, func.count(Mistake.id))
+        .group_by(Mistake.user_id)
+        .all()
+    )
 
     result = []
     for u in users:
-        u_subs = [s for s in subs if s.user_id == u.id]
-        u_mistakes = [m for m in mistakes if m.user_id == u.id]
-        best_attempt = max(
-            u_subs,
-            key=lambda s: (
-                s.total_score / max(min(s.total_questions, 120) * 10, 1),
-                s.total_score
-            ),
-            default=None
-        )
+        u_sub = sub_stats.get(u.id, {"count": 0, "best_score": 0, "best_score_max": 0})
         result.append({
             "id": u.id,
             "username": u.username,
             "full_name": u.full_name,
             "role": u.role,
             "created_at": format_datetime_vn(u.created_at),
-            "submission_count": len(u_subs),
-            "best_score": best_attempt.total_score if best_attempt else 0,
-            "best_score_max": min(best_attempt.total_questions, 120) * 10 if best_attempt else 0,
-            "mistake_count": len(u_mistakes)
+            "submission_count": u_sub["count"],
+            "best_score": u_sub["best_score"],
+            "best_score_max": u_sub["best_score_max"],
+            "mistake_count": int(mistake_counts.get(u.id, 0)),
         })
     return {"users": result}
 
 
 @app.delete("/api/admin/users/{user_id}/data")
-async def api_admin_reset_user_data(
+def api_admin_reset_user_data(
     user_id: int,
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
@@ -4051,7 +4296,7 @@ async def api_admin_reset_user_data(
 
 
 @app.delete("/api/admin/users/{user_id}")
-async def api_admin_delete_user(
+def api_admin_delete_user(
     user_id: int,
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
@@ -4083,7 +4328,7 @@ async def api_admin_delete_user(
 
 
 @app.get("/api/admin/settings")
-async def api_admin_get_settings(admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
+def api_admin_get_settings(admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
     keys = AIRouter.get_keys(db)
     return {
         "site_password_set": bool(get_setting(db, "site_password_hash", "") or get_setting(db, "site_password", "")),
@@ -4097,7 +4342,7 @@ async def api_admin_get_settings(admin: User = Depends(get_admin_user), db: Sess
 
 
 @app.post("/api/admin/settings")
-async def api_admin_save_settings(
+def api_admin_save_settings(
     req: AdminSettingsRequest,
     admin: User = Depends(get_admin_user),
     db: Session = Depends(get_db)
@@ -4136,11 +4381,14 @@ async def api_admin_save_settings(
             if len(val) > 128:
                 raise HTTPException(status_code=400, detail="Tên model xKiro không được vượt quá 128 ký tự.")
             set_setting(db, field, val.strip())
-    return {"ok": True}
+    resp_payload: Dict[str, Any] = {"ok": True}
+    if new_gate:
+        resp_payload["gate_token"] = create_gate_token(db)
+    return resp_payload
 
 
 @app.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)
-async def serve_spa_catch_all(request: Request, full_path: str):
+def serve_spa_catch_all(request: Request, full_path: str):
     if full_path.startswith(("api/", "static/", "ws/", "docs", "redoc", "openapi.json")):
         raise HTTPException(status_code=404, detail="Not Found")
     return HTMLResponse(content=get_spa_html(request), headers={"Cache-Control": "no-cache"})

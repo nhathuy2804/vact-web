@@ -6,7 +6,7 @@
   <title>V-ACT Private Practice | Luyện đề ĐGNL ĐHQG TP.HCM</title>
   <meta name="description" content="V-ACT Private Practice là không gian luyện đề Đánh giá năng lực ĐHQG TP. Hồ Chí Minh, hỗ trợ làm bài theo thời gian, xem kết quả và ôn tập lỗi sai cá nhân." />
   <meta name="robots" content="index,follow,max-image-preview:large" />
-  <meta name="canonical" href="__PUBLIC_BASE_URL__/" />
+  <link rel="canonical" href="__PUBLIC_BASE_URL__/" />
   <meta name="theme-color" content="#18181B" />
   <meta name="color-scheme" content="light" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
@@ -75,7 +75,8 @@
       const urls = {
         css: 'https://unpkg.com/katex@0.19.1/dist/katex.min.css',
         core: 'https://unpkg.com/katex@0.19.1/dist/katex.min.js',
-        auto: 'https://unpkg.com/katex@0.19.1/dist/contrib/auto-render.min.js'
+        auto: 'https://unpkg.com/katex@0.19.1/dist/contrib/auto-render.min.js',
+        mhchem: 'https://unpkg.com/katex@0.19.1/dist/contrib/mhchem.min.js'
       };
       const integrity = {
         css: 'sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG',
@@ -92,7 +93,9 @@
       } else {
         const script = document.createElement('script');
         script.src = urls[kind];
-        script.integrity = integrity[kind]; script.crossOrigin = 'anonymous';
+        if (integrity[kind]) {
+          script.integrity = integrity[kind]; script.crossOrigin = 'anonymous';
+        }
         script.onload = done;
         script.onerror = () => { console.error('Không tải được KaTeX fallback:', kind); };
         document.head.appendChild(script);
@@ -102,6 +105,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css" integrity="sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG" crossorigin="anonymous" onerror="window.__vactLoadKatexFallback('css')" />
   <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js" integrity="sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE" crossorigin="anonymous" onload="window.__vactMathAssetLoaded('core')" onerror="window.__vactLoadKatexFallback('core')"></script>
   <script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/auto-render.min.js" integrity="sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz" crossorigin="anonymous" onload="window.__vactMathAssetLoaded('auto')" onerror="window.__vactLoadKatexFallback('auto')"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/contrib/mhchem.min.js" crossorigin="anonymous" onload="window.__vactMathAssetLoaded('mhchem')" onerror="window.__vactLoadKatexFallback('mhchem')"></script>
 
   <!-- Marked.js (Render bảng biểu Markdown & lời giải) -->
   <script src="https://cdn.jsdelivr.net/npm/marked@18.1.2/lib/marked.umd.js" integrity="sha384-nCN5FOaVTXXYilftBH/VQuC9ypBYOxrctAZn2x7ggYClXaporWSzM0y+ODhb8MTi" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
@@ -1057,7 +1061,7 @@
                   <template x-for="msg in coopMessages" :key="msg.id">
                     <div :class="msg.role === 'assistant' ? 'bg-[#FBF9F5] border-[#E5E0D5]' : (msg.role === 'system' ? 'bg-[#F3EFE6] border-[#E5E0D5] text-center' : 'bg-[#FDF2F1] border-[#F2CECB]')" class="p-3 rounded-xl border">
                       <div class="flex justify-between gap-2 mb-1"><span class="text-[11px] font-bold text-[#18181B]" x-text="msg.display_name"></span><span class="font-mono text-[10px] text-[#71717A]" x-text="msg.created_at"></span></div>
-                      <div class="text-sm prose-content break-words" x-html="renderRichText(msg.content)"></div>
+                      <div class="text-sm prose-content break-words" x-html="renderChatRichText(msg.content, msg.role)"></div>
                       <div x-show="msg.provider" class="font-mono text-[10px] text-[#71717A] mt-1" x-text="msg.provider"></div>
                       <div x-show="msg.role === 'assistant'" class="pt-1.5 mt-1.5 border-t border-[#E5E0D5] flex items-center justify-end">
                         <button type="button" @click="saveNoteFromAiReply(msg.content)"
@@ -1301,77 +1305,93 @@
     <!-- TAB 2: PHÒNG LÀM BÀI & XEM ĐÁP ÁN CHI TIẾT                          -->
     <!-- =================================================================== -->
     <div x-show="activeTab === 'exam_room'" class="flex-1 flex flex-col bg-[#F3EFE6]">
-      <!-- Review Banner khi xem lại bài từ Lịch sử -->
-      <div x-show="reviewMode" x-cloak class="bg-[#18181B] text-[#FBF9F5] border-b border-[#27272A] px-4 py-2.5 sticky top-0 z-40 shadow-md">
-        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5">
-            <span class="px-2.5 py-1 rounded-lg bg-[#C83228] text-white text-xs font-bold uppercase tracking-wider">Chế độ xem lại</span>
-            <span class="text-xs sm:text-sm font-medium text-[#E4E4E7]">Bạn đang xem lại kết quả bài làm, highlight và bảng nháp từ Lịch sử.</span>
+      <!-- Sticky Top Wrapper: Review Banner + Top Bar stacked cleanly without overlapping -->
+      <div class="sticky top-0 z-30">
+        <!-- Review Banner khi xem lại bài từ Lịch sử -->
+        <div x-show="reviewMode" x-cloak class="bg-[#18181B] text-[#FBF9F5] border-b border-[#27272A] px-3 sm:px-4 py-2 shadow-sm">
+          <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="px-2 py-0.5 rounded-md bg-[#C83228] text-white text-[11px] font-bold uppercase tracking-wider shrink-0">Chế độ xem lại</span>
+              <span class="hidden sm:inline text-xs sm:text-sm font-medium text-[#E4E4E7] truncate">Bạn đang xem lại kết quả bài làm, highlight và bảng nháp từ Lịch sử.</span>
+            </div>
+            <button type="button" @click="exitReviewMode()"
+              class="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition inline-flex items-center gap-1.5 shrink-0">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+              <span>Quay lại Lịch sử</span>
+            </button>
           </div>
-          <button type="button" @click="exitReviewMode()"
-            class="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-semibold transition inline-flex items-center gap-1.5">
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
-            <span>Quay lại Lịch sử</span>
-          </button>
         </div>
-      </div>
 
-      <!-- Top Bar Phòng Thi -->
-      <div class="bg-white/95 backdrop-blur border-b border-[#E5E0D5] sticky top-0 z-30 px-3 sm:px-5 py-2.5 sm:py-3">
-        <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-          <div class="flex items-center gap-3">
-            <button @click="exitExamRoom()" class="vact-btn-ghost px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
-              Thoát
-            </button>
-            <div class="min-w-0">
-              <h2 class="font-bold text-[#18181B] text-sm sm:text-base line-clamp-1 tracking-tight" x-text="currentExam?.title"></h2>
-              <p class="text-xs text-[#71717A] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
-                <span x-text="examMode === 'countdown' ? 'Đếm ngược chuẩn phòng thi' : 'Đếm lên tự luyện'"></span>
-                <span x-show="practiceScope !== 'full'" class="inline-flex items-center px-2 py-0.5 rounded-full bg-[#FDF2F1] text-[#C83228] border border-[#F3C5C0] font-semibold text-[11px]" x-text="'Luyện riêng: ' + practiceScope"></span>
-                <span>• Đã chọn: <strong class="font-mono tabular-nums text-[#C83228]" x-text="Object.keys(userAnswers).length + '/' + (currentExam?.questions?.length || 0)"></strong></span>
-              </p>
+        <!-- Top Bar Phòng Thi -->
+        <div class="bg-white/95 backdrop-blur border-b border-[#E5E0D5] px-3 sm:px-5 py-2 sm:py-2.5">
+          <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+            <div class="flex items-center justify-between gap-2 min-w-0">
+              <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+                <button @click="exitExamRoom()" class="vact-btn-ghost px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1 shrink-0">
+                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+                  <span class="hidden sm:inline">Thoát</span>
+                </button>
+                <div class="min-w-0">
+                  <h2 class="font-bold text-[#18181B] text-xs sm:text-base line-clamp-1 tracking-tight" x-text="currentExam?.title"></h2>
+                  <p class="text-[11px] sm:text-xs text-[#71717A] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <span class="hidden sm:inline" x-text="examMode === 'countdown' ? 'Đếm ngược chuẩn phòng thi' : 'Đếm lên tự luyện'"></span>
+                    <span x-show="practiceScope !== 'full'" class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#FDF2F1] text-[#C83228] border border-[#F3C5C0] font-semibold text-[10px]" x-text="practiceScope"></span>
+                    <span>Đã chọn: <strong class="font-mono tabular-nums text-[#C83228]" x-text="Object.keys(userAnswers).length + '/' + (currentExam?.questions?.length || 0)"></strong></span>
+                  </p>
+                </div>
+              </div>
+              <!-- Mobile-only compact timer & submit -->
+              <div class="flex lg:hidden items-center gap-1.5 shrink-0">
+                <div class="px-2.5 py-1 rounded-lg font-mono tabular-nums font-bold text-xs border"
+                  :class="examSubmitted ? 'bg-[#EDF7F2] text-[#1F7A5C] border-[#BBE2CF]' : (examMode === 'countdown' && timerSeconds < 300 ? 'bg-[#FDF2F1] text-[#C83228] border-[#C83228] animate-pulse' : 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]')"
+                  x-text="formatTime(timerSeconds)">
+                </div>
+                <button x-show="!examSubmitted" @click="submitExam()"
+                  class="px-2.5 py-1.5 rounded-lg bg-[#1F7A5C] hover:bg-[#176148] text-white text-xs font-semibold transition whitespace-nowrap">
+                  Nộp bài
+                </button>
+              </div>
             </div>
-          </div>
 
-          <!-- Bộ lọc 3 Phần chuẩn cấu trúc V-ACT -->
-          <div class="exam-section-tabs flex items-center gap-1 bg-[#F3EFE6] border border-[#E5E0D5] p-1 rounded-xl text-xs font-semibold overflow-x-auto">
-            <button @click="sectionFilter = 'ALL'"
-              :class="sectionFilter === 'ALL' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
-              class="px-2.5 py-1.5 rounded-lg border transition whitespace-nowrap">Tất cả</button>
-            <button @click="sectionFilter = 'LANG'"
-              :class="sectionFilter === 'LANG' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
-              class="px-2.5 py-1.5 rounded-lg border transition whitespace-nowrap">P1: Ngôn ngữ</button>
-            <button @click="sectionFilter = 'MATH'"
-              :class="sectionFilter === 'MATH' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
-              class="px-2.5 py-1.5 rounded-lg border transition whitespace-nowrap">P2: Toán học</button>
-            <button @click="sectionFilter = 'SCI'"
-              :class="sectionFilter === 'SCI' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
-              class="px-2.5 py-1.5 rounded-lg border transition whitespace-nowrap">P3: Tư duy KH</button>
-          </div>
-
-          <!-- Đồng hồ & Nút nộp bài -->
-          <div class="flex items-center justify-between sm:justify-end gap-2 sm:gap-2.5">
-            <button type="button" @click="toggleWhiteboard()"
-              class="px-3 py-1.5 rounded-xl bg-white hover:bg-[#FBF9F5] text-[#18181B] border border-[#D0C8B8] text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-sm"
-              title="Mở Bảng trắng / Nháp">
-              <span>✏️</span>
-              <span class="hidden sm:inline">Bảng trắng</span>
-            </button>
-            <div class="px-3.5 py-1.5 rounded-xl font-mono tabular-nums font-bold text-base border"
-              :class="examSubmitted ? 'bg-[#EDF7F2] text-[#1F7A5C] border-[#BBE2CF]' : (examMode === 'countdown' && timerSeconds < 300 ? 'bg-[#FDF2F1] text-[#C83228] border-[#C83228] animate-pulse' : 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]')"
-              x-text="formatTime(timerSeconds)">
+            <!-- Bộ lọc 3 Phần chuẩn cấu trúc V-ACT -->
+            <div class="exam-section-tabs flex items-center gap-1 bg-[#F3EFE6] border border-[#E5E0D5] p-1 rounded-xl text-[11px] sm:text-xs font-semibold overflow-x-auto">
+              <button @click="sectionFilter = 'ALL'"
+                :class="sectionFilter === 'ALL' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
+                class="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border transition whitespace-nowrap">Tất cả</button>
+              <button @click="sectionFilter = 'LANG'"
+                :class="sectionFilter === 'LANG' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
+                class="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border transition whitespace-nowrap">P1: Ngôn ngữ</button>
+              <button @click="sectionFilter = 'MATH'"
+                :class="sectionFilter === 'MATH' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
+                class="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border transition whitespace-nowrap">P2: Toán học</button>
+              <button @click="sectionFilter = 'SCI'"
+                :class="sectionFilter === 'SCI' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
+                class="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border transition whitespace-nowrap">P3: Tư duy KH</button>
             </div>
-            <button x-show="!examSubmitted" @click="submitExam()"
-              class="px-3.5 sm:px-4 py-2 rounded-xl bg-[#1F7A5C] hover:bg-[#176148] text-white text-xs sm:text-sm font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-              Nộp bài & Chấm điểm
-            </button>
-            <button x-show="reviewMode" @click="exitReviewMode()"
-              class="px-3.5 sm:px-4 py-2 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-xs sm:text-sm font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
-              Quay lại Lịch sử
-            </button>
+
+            <!-- Desktop Đồng hồ & Nút nộp bài -->
+            <div class="hidden lg:flex items-center justify-end gap-2.5">
+              <button type="button" @click="toggleWhiteboard()"
+                class="px-3 py-1.5 rounded-xl bg-white hover:bg-[#FBF9F5] text-[#18181B] border border-[#D0C8B8] text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-sm"
+                title="Mở Bảng trắng / Nháp">
+                <span>✏️</span>
+                <span>Bảng trắng</span>
+              </button>
+              <div class="px-3.5 py-1.5 rounded-xl font-mono tabular-nums font-bold text-base border"
+                :class="examSubmitted ? 'bg-[#EDF7F2] text-[#1F7A5C] border-[#BBE2CF]' : (examMode === 'countdown' && timerSeconds < 300 ? 'bg-[#FDF2F1] text-[#C83228] border-[#C83228] animate-pulse' : 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]')"
+                x-text="formatTime(timerSeconds)">
+              </div>
+              <button x-show="!examSubmitted" @click="submitExam()"
+                class="px-4 py-2 rounded-xl bg-[#1F7A5C] hover:bg-[#176148] text-white text-sm font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                Nộp bài & Chấm điểm
+              </button>
+              <button x-show="reviewMode" @click="exitReviewMode()"
+                class="px-4 py-2 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-white text-sm font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18"/></svg>
+                Quay lại Lịch sử
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1441,6 +1461,12 @@
                     class="px-2.5 py-1 rounded-lg bg-[#FBF9F5] hover:bg-[#F3EFE6] text-[#18181B] border border-[#D0C8B8] text-xs font-semibold transition inline-flex items-center gap-1.5">
                     <svg class="w-3.5 h-3.5 text-[#C83228]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z"/></svg>
                     Hỏi AI câu này
+                  </button>
+                  <button type="button" @click="openQuestionReportModal(q)"
+                    class="px-2.5 py-1 rounded-lg bg-[#FBF9F5] hover:bg-[#FDF2F1] text-[#71717A] hover:text-[#C83228] border border-[#E5E0D5] hover:border-[#F3C5C0] text-xs font-medium transition inline-flex items-center gap-1"
+                    title="Báo lỗi đề hoặc sai đáp án câu này">
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"/></svg>
+                    <span>Báo sai</span>
                   </button>
                 </div>
               </div>
@@ -2465,6 +2491,8 @@
                   <span class="text-xs font-mono text-[#71717A]" x-text="'(@' + fb.username + ')'"></span>
                   <span class="text-[#B48327] text-sm font-bold" x-text="'★'.repeat(fb.rating)"></span>
                   <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold" :class="getCategoryBadgeClass(fb.category)" x-text="getCategoryTitle(fb.category)"></span>
+                  <span x-show="fb.exam_title || fb.question_number" class="px-2 py-0.5 rounded-md bg-[#F3EFE6] border border-[#E5E0D5] text-[11px] font-mono text-[#18181B]"
+                    x-text="(fb.exam_title ? fb.exam_title + ' • ' : '') + (fb.question_number ? 'Câu ' + fb.question_number : '')"></span>
                 </div>
                 <div class="flex items-center gap-2">
                   <span class="text-xs font-mono text-[#71717A]" x-text="formatDate(fb.created_at)"></span>
@@ -2857,6 +2885,67 @@
           <button type="button" @click="accountModalOpen = false" class="vact-btn-ghost px-4 py-2 rounded-xl text-sm font-semibold">Hủy</button>
           <button type="submit" :disabled="passwordChanging" class="vact-btn-primary px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-50"
             x-text="passwordChanging ? 'Đang lưu...' : 'Cập nhật mật khẩu'"></button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL BÁO SAI ĐÁP ÁN / ĐỀ THI TRỰC TIẾP TẠI CÂU HỎI -->
+  <div x-show="reportModalOpen" x-cloak @keydown.escape.window="reportModalOpen = false" role="dialog" aria-modal="true" aria-label="Báo sai đề hoặc đáp án"
+    class="fixed inset-0 z-[105] bg-[#18181B]/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#FBF9F5] rounded-2xl max-w-md w-full border border-[#D0C8B8] shadow-2xl overflow-hidden" @click.stop>
+      <div class="px-5 py-3.5 bg-white border-b border-[#E5E0D5] flex items-center justify-between gap-2">
+        <div>
+          <h3 class="font-bold text-sm text-[#18181B]" x-text="'Báo sai Câu ' + (reportForm.question_number || '')"></h3>
+          <p class="text-xs text-[#71717A] truncate max-w-[260px]" x-text="reportForm.exam_title || ''"></p>
+        </div>
+        <button type="button" @click="reportModalOpen = false" class="vact-btn-ghost px-2.5 py-1 rounded-lg text-xs">Đóng</button>
+      </div>
+      <form @submit.prevent="submitQuestionReport()" class="p-5 space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-[#52525B] mb-1.5">Mô tả lỗi (sai đáp án, lỗi công thức, thiếu hình...)</label>
+          <textarea x-model="reportForm.content" required rows="4" maxlength="5000"
+            placeholder="VD: Đáp án chuẩn phải là B vì..."
+            class="vact-input w-full px-3.5 py-2.5 text-sm"></textarea>
+        </div>
+        <div class="flex justify-end gap-2">
+          <button type="button" @click="reportModalOpen = false" class="vact-btn-ghost px-4 py-2 rounded-xl text-xs font-semibold">Hủy</button>
+          <button type="submit" :disabled="reportSubmitting || !reportForm.content.trim()"
+            class="vact-btn-primary px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+            x-text="reportSubmitting ? 'Đang gửi...' : 'Gửi báo lỗi'"></button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL XÁC THỰC LẠI KHI PHIÊN HẾT HẠN GIỮA BÀI THI -->
+  <div x-show="reauthModalOpen" x-cloak role="dialog" aria-modal="true" aria-label="Xác thực lại phiên làm bài"
+    class="fixed inset-0 z-[110] bg-[#18181B]/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#FBF9F5] rounded-2xl max-w-md w-full border border-[#D0C8B8] shadow-2xl overflow-hidden" @click.stop>
+      <div class="px-5 py-4 bg-white border-b border-[#E5E0D5]">
+        <h3 class="font-bold text-base text-[#18181B]">Phiên xác thực đã hết hạn</h3>
+        <p class="text-xs text-[#52525B] mt-1">Bài làm của bạn vẫn được giữ nguyên. Đăng nhập lại để tiếp tục nộp bài ngay.</p>
+      </div>
+      <form @submit.prevent="submitReauth()" class="p-5 space-y-3.5">
+        <div>
+          <label class="block text-xs font-semibold text-[#52525B] mb-1">Mật khẩu cổng Website (nếu có thay đổi)</label>
+          <input type="password" x-model="reauthForm.gate_password" placeholder="Để trống nếu cổng web không đổi"
+            class="vact-input w-full px-3.5 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-[#52525B] mb-1">Tên đăng nhập</label>
+          <input type="text" x-model="reauthForm.username" required class="vact-input w-full px-3.5 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-[#52525B] mb-1">Mật khẩu tài khoản</label>
+          <input type="password" x-model="reauthForm.password" required class="vact-input w-full px-3.5 py-2 text-sm" />
+        </div>
+        <p x-show="reauthError" x-text="reauthError" class="text-xs text-[#C83228] font-medium"></p>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" @click="reauthModalOpen = false" class="vact-btn-ghost px-4 py-2 rounded-xl text-xs font-semibold">Đóng</button>
+          <button type="submit" :disabled="reauthSubmitting"
+            class="vact-btn-primary px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
+            x-text="reauthSubmitting ? 'Đang xác thực...' : 'Xác thực & Nộp bài'"></button>
         </div>
       </form>
     </div>
@@ -3266,6 +3355,7 @@
         gateUnlocked: false,
         gatePasswordInput: '',
         gatePassword: '',
+        gateToken: '',
         gateError: '',
         showGatePassword: false,
 
@@ -3358,6 +3448,15 @@
         bookmarkedQuestions: [],
         timerSeconds: 0,
         timerInterval: null,
+        currentAttemptUuid: '',
+        reportModalOpen: false,
+        reportSubmitting: false,
+        reportForm: { exam_id: null, exam_title: '', question_number: null, content: '' },
+        reauthModalOpen: false,
+        reauthSubmitting: false,
+        reauthError: '',
+        reauthForm: { gate_password: '', username: '', password: '' },
+        pendingSubmitAuto: false,
         examSubmitted: false,
         isSubmitting: false,
         autoSubmitFailed: false,
@@ -3665,11 +3764,18 @@
             });
           }
 
+          const savedGateToken = localStorage.getItem('vact_gate_token');
           const savedGate = localStorage.getItem('vact_gate_pwd');
-          if (savedGate) {
+          if (savedGateToken) {
+            this.gateToken = savedGateToken;
+            this.gateUnlocked = true;
+            if (savedGate) localStorage.removeItem('vact_gate_pwd');
+          } else if (savedGate) {
             this.gatePassword = savedGate;
             this.gatePasswordInput = savedGate;
             this.gateUnlocked = true;
+            // Upgrade legacy plaintext gate password to signed token asynchronously.
+            this.unlockGate(true);
           }
 
           const savedToken = localStorage.getItem('vact_token');
@@ -3724,9 +3830,10 @@
 
         headers() {
           const h = {
-            'Content-Type': 'application/json',
-            'X-Gate-Password': this.gatePassword
+            'Content-Type': 'application/json'
           };
+          if (this.gateToken) h['X-Gate-Token'] = this.gateToken;
+          else if (this.gatePassword) h['X-Gate-Password'] = this.gatePassword;
           if (this.token) h['Authorization'] = 'Bearer ' + this.token;
           return h;
         },
@@ -3739,15 +3846,23 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ password: this.gatePasswordInput })
             });
+            const data = await resp.json().catch(() => ({}));
             if (!resp.ok) {
-              const err = await resp.json();
-              if (silent) localStorage.removeItem('vact_gate_pwd');
-              if (!silent) this.gateError = err.detail || 'Sai mật khẩu Website';
+              if (silent) {
+                localStorage.removeItem('vact_gate_pwd');
+                localStorage.removeItem('vact_gate_token');
+                this.gateUnlocked = false;
+              }
+              if (!silent) this.gateError = data.detail || 'Sai mật khẩu Website';
               return;
             }
             this.gatePassword = this.gatePasswordInput;
+            this.gateToken = data.gate_token || '';
             this.gateUnlocked = true;
-            localStorage.setItem('vact_gate_pwd', this.gatePassword);
+            if (this.gateToken) {
+              localStorage.setItem('vact_gate_token', this.gateToken);
+              localStorage.removeItem('vact_gate_pwd');
+            }
 
             if (this.token && this.currentUser) {
               await this.applyRouteFromUrl(true);
@@ -3759,8 +3874,10 @@
 
         lockGate() {
           localStorage.removeItem('vact_gate_pwd');
+          localStorage.removeItem('vact_gate_token');
           this.gateUnlocked = false;
           this.gatePassword = '';
+          this.gateToken = '';
           this.gatePasswordInput = '';
         },
 
@@ -4249,6 +4366,7 @@
           this.examHighlights = {};
           this.whiteboardStrokes = [];
           this.whiteboardQuestion = null;
+          this.currentAttemptUuid = this.generateAttemptUuid();
 
           const draftKey = this.examDraftStorageKey(examId, this.practiceScope);
           const localDraft = this.getLocalDraft(examId, this.practiceScope);
@@ -4268,12 +4386,12 @@
             restoredFromLocal = true;
           } else if (validServerDraft) {
             parsed = serverDraft;
-            localStorage.setItem(draftKey, JSON.stringify({
+            this.safeSetLocalDraft(draftKey, {
               ...serverDraft,
               draftVersion: 3,
               unsynced: false,
               timerPolicy: 'pause-when-exited'
-            }));
+            });
           } else if (localDraft && localDraft.draftVersion === 3 && !localDraft.unsynced) {
             // Draft was already submitted or discarded on another device.
             localStorage.removeItem(draftKey);
@@ -4299,6 +4417,7 @@
               this.bookmarkedQuestions = Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [];
               if (parsed.highlights && typeof parsed.highlights === 'object') this.examHighlights = parsed.highlights;
               if (parsed.whiteboardStrokes && Array.isArray(parsed.whiteboardStrokes)) this.whiteboardStrokes = parsed.whiteboardStrokes;
+              if (parsed.attemptUuid) this.currentAttemptUuid = String(parsed.attemptUuid);
               // Paused-resume policy: time spent outside the exam room is NOT deducted.
               // This prevents leaving the page from silently expiring and submitting the attempt.
               restoredTimer = Math.max(0, Number(parsed.timerSeconds));
@@ -4494,24 +4613,52 @@
           } catch (_) { /* ignore network errors when clearing */ }
         },
 
+        generateAttemptUuid() {
+          if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+            return window.crypto.randomUUID();
+          }
+          return 'att-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+        },
+
+        safeSetLocalDraft(draftKey, draftObj) {
+          try {
+            localStorage.setItem(draftKey, JSON.stringify(draftObj));
+            return true;
+          } catch (err) {
+            // Fallback when browser localStorage quota (~5MB) is exceeded by whiteboard strokes.
+            try {
+              const slim = { ...draftObj, whiteboardStrokes: [] };
+              localStorage.setItem(draftKey, JSON.stringify(slim));
+              if (!this._quotaWarned) {
+                this._quotaWarned = true;
+                this.notifyInfo('Bộ nhớ trình duyệt gần đầy; đáp án vẫn được lưu, bảng trắng tạm không lưu cục bộ.');
+              }
+              return true;
+            } catch (_) {
+              return false;
+            }
+          }
+        },
+
         saveExamDraft(options = {}) {
           if (!this.currentExam || !this.currentUser) return;
           const { syncServer = true, immediate = false, keepalive = false } = options;
           const examId = this.currentExam.id;
           const scope = this.practiceScope || 'full';
           const draftKey = this.examDraftStorageKey(examId, scope);
-          localStorage.setItem(draftKey, JSON.stringify({
+          this.safeSetLocalDraft(draftKey, {
             answers: this.userAnswers,
             bookmarks: this.bookmarkedQuestions,
             mode: this.examMode,
             timerSeconds: this.timerSeconds,
             highlights: this.examHighlights,
             whiteboardStrokes: this.whiteboardStrokes,
+            attemptUuid: this.currentAttemptUuid || '',
             savedAt: Date.now(),
             draftVersion: 3,
             unsynced: true,
             timerPolicy: 'pause-when-exited'
-          }));
+          });
           this.draftSyncRevision++;
 
           if (!syncServer) return;
@@ -4545,6 +4692,7 @@
           if (this.timerInterval) clearInterval(this.timerInterval);
           this.isSubmitting = true;
           this.autoSubmitFailed = false;
+          if (!this.currentAttemptUuid) this.currentAttemptUuid = this.generateAttemptUuid();
 
           const totalDurationSec = this.currentExam.duration_minutes * 60;
           const spent = this.examMode === 'countdown' ? (totalDurationSec - this.timerSeconds) : this.timerSeconds;
@@ -4559,9 +4707,22 @@
                 bookmarked_numbers: this.bookmarkedQuestions,
                 question_numbers: this.currentExam.questions.map(q => Number(q.number)),
                 highlights: this.examHighlights || {},
-                whiteboard: { strokes: this.whiteboardStrokes || [] }
+                whiteboard: { strokes: this.whiteboardStrokes || [] },
+                attempt_uuid: this.currentAttemptUuid
               })
             });
+            if (resp.status === 401 || resp.status === 403) {
+              this.pendingSubmitAuto = auto;
+              this.reauthError = '';
+              this.reauthForm = {
+                gate_password: '',
+                username: this.currentUser?.username || '',
+                password: ''
+              };
+              this.reauthModalOpen = true;
+              this.startTimerLoop();
+              return;
+            }
             const data = await resp.json();
             if (!resp.ok) throw new Error(data.detail || 'Không thể nộp bài.');
             this.submissionResult = data;
@@ -4589,7 +4750,7 @@
             });
           } catch (e) {
             this.autoSubmitFailed = auto;
-            alert('Lỗi khi nộp bài: ' + e.message + '\nBài làm vẫn được giữ trong bản nháp. Bạn có thể thử nộp lại.');
+            this.notifyError('Lỗi khi nộp bài: ' + e.message + ' (Bài làm vẫn được giữ trong bản nháp.)');
             this.startTimerLoop();
           } finally {
             this.isSubmitting = false;
@@ -4869,7 +5030,12 @@
           this.coopSocket = socket;
           this.coopRealtimeStatus = 'Đang kết nối realtime…';
           socket.onopen = () => {
-            socket.send(JSON.stringify({ type: 'auth', token: this.token, gate_password: this.gatePassword }));
+            socket.send(JSON.stringify({
+              type: 'auth',
+              token: this.token,
+              gate_token: this.gateToken,
+              gate_password: this.gatePassword
+            }));
           };
           socket.onmessage = async (event) => {
             let payload;
@@ -7328,7 +7494,11 @@
           if (!resp.ok) return alert(data.detail || 'Không thể lưu cấu hình.');
           if (newGate) {
             this.gatePassword = newGate;
-            localStorage.setItem('vact_gate_pwd', newGate);
+            if (data.gate_token) {
+              this.gateToken = data.gate_token;
+              localStorage.setItem('vact_gate_token', data.gate_token);
+              localStorage.removeItem('vact_gate_pwd');
+            }
           }
           this.adminSettings.site_password = '';
           this.adminSettings.gemini_api_key = '';
@@ -7583,7 +7753,102 @@
           return Number.isNaN(d.getTime()) ? String(val) : d.toLocaleString('vi-VN');
         },
 
-        renderRichText(raw) {
+        openQuestionReportModal(q) {
+          this.reportForm = {
+            exam_id: this.currentExam?.id || null,
+            exam_title: this.currentExam?.title || '',
+            question_number: q?.number ? Number(q.number) : null,
+            content: ''
+          };
+          this.reportModalOpen = true;
+        },
+
+        async submitQuestionReport() {
+          const content = (this.reportForm.content || '').trim();
+          if (!content) return;
+          this.reportSubmitting = true;
+          try {
+            const resp = await fetch('/api/feedback', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({
+                rating: 5,
+                category: 'exam_error',
+                exam_id: this.reportForm.exam_id,
+                exam_title: this.reportForm.exam_title,
+                question_number: this.reportForm.question_number,
+                content: content
+              })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Không thể gửi báo lỗi.');
+            this.reportModalOpen = false;
+            this.notifySuccess(`Đã gửi báo lỗi Câu ${this.reportForm.question_number || ''} tới Admin.`);
+          } catch (e) {
+            this.notifyError(e.message || 'Lỗi kết nối khi gửi báo lỗi.');
+          } finally {
+            this.reportSubmitting = false;
+          }
+        },
+
+        async submitReauth() {
+          this.reauthError = '';
+          this.reauthSubmitting = true;
+          try {
+            const gatePwd = (this.reauthForm.gate_password || '').trim();
+            if (gatePwd) {
+              const gResp = await fetch('/api/gate/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: gatePwd })
+              });
+              const gData = await gResp.json().catch(() => ({}));
+              if (!gResp.ok) {
+                this.reauthError = gData.detail || 'Mật khẩu cổng Website chưa chính xác.';
+                return;
+              }
+              this.gatePassword = gatePwd;
+              this.gateToken = gData.gate_token || '';
+              if (this.gateToken) {
+                localStorage.setItem('vact_gate_token', this.gateToken);
+                localStorage.removeItem('vact_gate_pwd');
+              }
+            }
+            const lResp = await fetch('/api/auth/login', {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({
+                username: this.reauthForm.username,
+                password: this.reauthForm.password
+              })
+            });
+            const lData = await lResp.json().catch(() => ({}));
+            if (!lResp.ok) {
+              this.reauthError = lData.detail || 'Đăng nhập lại thất bại.';
+              return;
+            }
+            this.token = lData.token;
+            this.currentUser = lData.user;
+            localStorage.setItem('vact_token', this.token);
+            localStorage.setItem('vact_user', JSON.stringify(this.currentUser));
+            this.reauthModalOpen = false;
+            this.notifySuccess('Xác thực thành công! Đang tự động nộp bài...');
+            await this.submitExam(this.pendingSubmitAuto);
+          } catch (e) {
+            this.reauthError = 'Không thể kết nối máy chủ.';
+          } finally {
+            this.reauthSubmitting = false;
+          }
+        },
+
+        renderChatRichText(raw, role = 'user') {
+          if (role === 'assistant' || role === 'system') {
+            return this.renderRichText(raw);
+          }
+          return this.renderRichText(raw, { strictChat: true });
+        },
+
+        renderRichText(raw, options = {}) {
           if (raw === null || raw === undefined || raw === '') return '';
           const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -7634,13 +7899,20 @@
                 window.marked.setOptions({ breaks: true, gfm: true });
               }
               let html = window.marked.parse(protectedText, { breaks: true, gfm: true });
-              html = window.DOMPurify.sanitize(html, {
-                USE_PROFILES: { html: true },
-                ADD_TAGS: ['img'],
-                ADD_ATTR: ['src', 'alt', 'title', 'class', 'width', 'height', 'loading'],
-                FORBID_TAGS: ['iframe', 'style', 'video', 'audio', 'script'],
-                FORBID_ATTR: ['style', 'onerror', 'onload', 'onclick']
-              });
+              const sanitizeConfig = options?.strictChat
+                ? {
+                    USE_PROFILES: { html: true },
+                    FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'option', 'iframe', 'style', 'video', 'audio', 'script', 'object', 'embed', 'img'],
+                    FORBID_ATTR: ['class', 'style', 'action', 'formaction', 'onerror', 'onload', 'onclick']
+                  }
+                : {
+                    USE_PROFILES: { html: true },
+                    ADD_TAGS: ['img'],
+                    ADD_ATTR: ['src', 'alt', 'title', 'class', 'width', 'height', 'loading'],
+                    FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'option', 'iframe', 'style', 'video', 'audio', 'script', 'object', 'embed'],
+                    FORBID_ATTR: ['style', 'action', 'formaction', 'onerror', 'onload', 'onclick']
+                  };
+              html = window.DOMPurify.sanitize(html, sanitizeConfig);
               // The spans are generated by this function, not supplied HTML.
               return restoreMath(html);
             }
@@ -7727,6 +7999,23 @@
           });
         },
 
+        autoFixLatex(rawTex) {
+          let tex = String(rawTex || '')
+            .replace(/\\(begin|end)\{(align\*?|eqnarray\*?)\}/g, '\\$1{aligned}')
+            .replace(/\\mathscr\b/g, '\\mathcal');
+          let braceBalance = 0;
+          for (let i = 0; i < tex.length; i++) {
+            if (tex[i] === '\\' && i + 1 < tex.length) { i++; continue; }
+            if (tex[i] === '{') braceBalance++;
+            else if (tex[i] === '}') braceBalance--;
+          }
+          if (braceBalance > 0) tex += '}'.repeat(braceBalance);
+          const lefts = (tex.match(/\\left(?![A-Za-z])/g) || []).length;
+          const rights = (tex.match(/\\right(?![A-Za-z])/g) || []).length;
+          if (lefts > rights) tex += ' \\right.'.repeat(lefts - rights);
+          return tex;
+        },
+
         async renderAllMath() {
           const roots = Array.from(document.querySelectorAll('.prose-content'));
           if (!roots.length) return;
@@ -7734,44 +8023,50 @@
             .filter(el => el.dataset.vactMathDone !== '1' && el.dataset.vactMathBusy !== '1');
           if (!markers.length) return;
 
-          // Fast path: render each TeX marker directly with KaTeX. We yield to main
-          // thread every 30 formulas (INP optimization) so user input is never blocked.
+          let mathJaxQueueMarkers = markers;
+
+          // Fast path: render each TeX marker directly with KaTeX (throwOnError: true
+          // prevents red .katex-error output and routes broken formulas to auto-fix / MathJax).
           if (window.katex && typeof window.katex.renderToString === 'function') {
+            mathJaxQueueMarkers = [];
             let processed = 0;
             for (const el of markers) {
               const tex = el.getAttribute('data-vact-tex') || '';
               const displayMode = el.getAttribute('data-vact-display') === '1';
+              const renderOpts = { displayMode, throwOnError: true, strict: 'ignore', trust: false };
               try {
-                el.innerHTML = window.katex.renderToString(tex, {
-                  displayMode,
-                  throwOnError: false,
-                  strict: 'ignore',
-                  trust: false
-                });
+                el.innerHTML = window.katex.renderToString(tex, renderOpts);
                 el.dataset.vactMathDone = '1';
                 el.classList.remove('vact-math-source');
                 el.classList.add('vact-math-rendered');
-              } catch (error) {
-                console.warn('V-ACT KaTeX render failed:', error);
-                el.textContent = displayMode ? `\\[${tex}\\]` : `\\(${tex}\\)`;
-                el.dataset.vactMathFallbackText = '1';
+              } catch (firstErr) {
+                const repaired = this.autoFixLatex(tex);
+                try {
+                  el.innerHTML = window.katex.renderToString(repaired, renderOpts);
+                  el.dataset.vactMathDone = '1';
+                  el.classList.remove('vact-math-source');
+                  el.classList.add('vact-math-rendered');
+                } catch (secondErr) {
+                  console.warn('V-ACT KaTeX render failed, routing to MathJax fallback:', secondErr);
+                  el.setAttribute('data-vact-tex', repaired);
+                  mathJaxQueueMarkers.push(el);
+                }
               }
               processed++;
               if (processed % 30 === 0) {
                 await yieldToMain();
               }
             }
-            return;
+            if (!mathJaxQueueMarkers.length) return;
           }
 
-          // Offline fallback: typeset the same explicit TeX payload using the local
-          // MathJax bundle. tex2chtmlPromise avoids reparsing Markdown delimiters.
+          // Offline / KaTeX-error fallback: typeset with the local MathJax bundle.
           if (window.MathJax && typeof window.MathJax.tex2chtmlPromise === 'function') {
-            markers.forEach(el => { el.dataset.vactMathBusy = '1'; });
+            mathJaxQueueMarkers.forEach(el => { el.dataset.vactMathBusy = '1'; });
             this._vactMathJaxQueue = (this._vactMathJaxQueue || Promise.resolve())
               .then(async () => {
                 await (window.MathJax.startup?.promise || Promise.resolve());
-                for (const el of markers) {
+                for (const el of mathJaxQueueMarkers) {
                   if (!el.isConnected) continue;
                   const tex = el.getAttribute('data-vact-tex') || '';
                   const display = el.getAttribute('data-vact-display') === '1';
@@ -7784,15 +8079,17 @@
                     el.classList.add('vact-math-rendered');
                   } catch (error) {
                     console.warn('V-ACT MathJax render failed:', error);
-                    el.textContent = display ? `\\[${tex}\\]` : `\\(${tex}\\)`;
+                    el.textContent = tex;
+                    el.dataset.vactMathDone = '1';
                     el.dataset.vactMathFallbackText = '1';
+                    el.classList.remove('vact-math-source');
                     delete el.dataset.vactMathBusy;
                   }
                 }
               })
               .catch(error => {
                 console.warn('V-ACT local MathJax queue failed:', error);
-                markers.forEach(el => {
+                mathJaxQueueMarkers.forEach(el => {
                   delete el.dataset.vactMathBusy;
                   if (!el.dataset.vactMathFallbackText) {
                     const tex = el.getAttribute('data-vact-tex') || '';
