@@ -1,47 +1,78 @@
 # V-ACT Private Practice
 
-Website luyện đề V-ACT riêng tư: FastAPI + HTML/Alpine.js + Supabase PostgreSQL, có thể chạy local bằng SQLite.
+Website luyện đề V-ACT riêng tư: **FastAPI + HTML/Alpine.js + Supabase PostgreSQL**, có thể chạy local bằng SQLite. Hệ thống phục vụ nhóm học sinh ôn thi Đánh giá năng lực ĐHQG TP.HCM với đề 120 câu / 150 phút, chia bốn phần theo chuẩn 2026.
 
-## Cập nhật hiển thị công thức (Math Render Fix)
+- Giao diện và design system: xem [`DESIGN.md`](DESIGN.md).
+- Quy trình chuẩn hóa đề từ PDF: xem [`docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md`](docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md).
 
-Bản này sửa việc công thức đôi khi còn hiện nguyên `$...$` trong câu hỏi/lời giải hoặc tin nhắn AI:
+---
 
-- Bảo vệ công thức trước Markdown với bốn dạng delimiter: `$...$`, `$$...$$`, `\(...\)`, `\[...\]`.
-- Dùng `MutationObserver` để tự render lại sau khi Alpine cập nhật `x-html`/danh sách câu hỏi/chat; không còn phụ thuộc vào một số lần gọi `$nextTick()` thủ công.
-- Có fallback renderer trực tiếp qua `katex.renderToString` nếu Auto-render extension không hoạt động.
-- Có CDN dự phòng unpkg cùng SRI integrity pin nếu jsDelivr không tải được.
-- Prompt gia sư AI nhắc rõ định dạng LaTeX, không đặt công thức trong code block và không HTML-escape delimiter.
+## 1. Tính năng
 
-Sau khi deploy, hard refresh trình duyệt bằng `Ctrl + F5` rồi kiểm tra công thức trong câu hỏi Toán, lời giải và chat AI.
+### Làm đề và luyện tập
+- **Thư viện đề**: đề 120 câu hoặc đề test ngắn; mỗi câu đúng 10 điểm (đề 120 câu tối đa 1.200 điểm).
+- **Phòng thi cá nhân**: đồng hồ đếm ngược 150 phút, phiếu trả lời OMR chia bốn nhóm, đánh dấu câu phân vân, tự động nộp khi hết giờ.
+- **Tiếp tục bài làm**: bản nháp lưu tại `localStorage` theo user và exam; rời phòng thi thì đồng hồ tạm dừng, thời gian ngoài phòng không bị trừ.
+- **Luyện theo phần**: chọn một đề rồi luyện riêng Tiếng Việt (1–30), Tiếng Anh (31–60), Toán học (61–90) hoặc Tư duy khoa học (91–120). Chế độ đếm lên, lưu thành lượt riêng, không cộng vào số lần thi đủ đề hay điểm trung bình bảng xếp hạng.
+- **Nguồn/nhãn đề**: Admin tự tạo thẻ nguồn (ví dụ `Empire`); thẻ hiển thị trên card đề, hỗ trợ lọc theo từng nguồn hoặc đề chưa gắn nguồn.
 
-## 1. Cấu trúc
+### Coop – phòng làm đề chung
+- Tạo/tham gia phòng bằng mã 6 ký tự; chủ phòng giới hạn 2–10 thành viên, chọn đề, chọn nhãn và phạm vi luyện (toàn đề hoặc một phần).
+- Đồng bộ đáp án qua **WebSocket** (`/ws/coop/{room_id}`); polling chỉ là phương án dự phòng khi mất kết nối.
+- Chat chung có AI streaming; khi chủ phòng kết thúc hoặc hết giờ, backend chấm phiếu chung và ghi lịch sử cho từng thành viên; sổ tay lỗi sai cập nhật riêng theo từng người.
+- Nếu chủ phòng rời/mất kết nối quá thời gian heartbeat, quyền chủ phòng chuyển cho thành viên đang hoạt động.
+
+### AI
+- **Gia sư AI theo ngữ cảnh câu hỏi**: gõ “Giải câu 61”, backend tra câu từ database và gửi văn bản/đoạn dẫn/phương án cho model chat (không gửi ảnh, không gọi Vision). API tải đề về trình duyệt luôn loại `correct_answer` và `explanation`; đáp án/lời giải chính thức chỉ được lấy ở backend.
+- **Sổ tay AI**: bôi chọn văn bản trong câu hỏi/phương án (tối đa 800 ký tự) → AI tạo bốn trường `expression`, `meaning_vi`, `usage`, `example`; lưu vào bảng `ai_study_notes`, sửa và xóa riêng từng mục.
+- **Sổ tay lỗi sai**: câu sai, bỏ trống hoặc đánh dấu phân vân được đưa vào danh sách ôn tập; làm lại đúng và bỏ đánh dấu thì mục cũ được gỡ.
+- **Dashboard**: biểu đồ radar độ chính xác theo bốn phần, bảng xếp hạng trung bình chuẩn hóa % giữa các lần nộp (kèm quy đổi thang 1.200 điểm).
+
+### Lịch sử và dữ liệu cá nhân
+- Tab Lịch sử: xóa từng lượt làm bài (`DELETE /api/submissions/{id}`) hoặc xóa toàn bộ (`DELETE /api/submissions`); chỉ tác động tài khoản hiện tại.
+- Tab Sổ tay: xóa từng mục hoặc xóa tất cả (`DELETE /api/mistakes`), chỉ tác động tài khoản hiện tại.
+- Xóa đề hoặc xóa một lượt làm bài không làm mất ghi chú AI.
+
+---
+
+## 2. Cấu trúc dự án
 
 ```text
 vact-web/
-├── app.py
+├── app.py                    # FastAPI app, routes, migration, import đề
 ├── requirements.txt
-├── render.yaml
+├── render.yaml               # Blueprint Render
 ├── .python-version
 ├── .env.example
 ├── .gitignore
+├── README.md
+├── DESIGN.md                 # Design system "Sơn Mài & Triện Chu Sa"
+├── VACT_ZIP_AI_PROMPT_VI.txt # Prompt tạo gói ZIP (bản 1)
+├── test_exam_drafts.py
+├── test_latex_guard.py
+├── test_review_fixes.py
+├── models/                   # SQLAlchemy models
+├── routes/                   # auth.py, ...
+├── services/                 # ai_router.py, coop_realtime.py, latex_guard.py
+├── templates/
+│   └── index.html            # SPA Alpine.js
 ├── static/
-│   ├── favicon.ico
-│   ├── favicon-32x32.png
-│   ├── apple-touch-icon.png
-│   ├── og-image.png
-│   ├── site.webmanifest
+│   ├── favicon.*, apple-touch-icon.png, og-image.png, site.webmanifest
 │   ├── vact-exam-package-template.zip
-│   └── vact-zip-ai-prompt-vi.txt
-├── VACT_ZIP_AI_PROMPT_VI.txt
-└── templates/
-    └── index.html
+│   ├── vact-zip-ai-prompt-vi.txt
+│   └── VACT_ZIP_AI_PROMPT_V2_VI.txt
+└── docs/
+    ├── VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md
+    ├── VACT_ZIP_AI_PROMPT_V2_VI.txt
+    ├── VACT_ZIP_AI_PROMPT_V3_VI.txt
+    └── crop_pdf_regions.py
 ```
 
-## 2. Chạy local trên Windows
+---
 
-Yêu cầu Python 3.12.x.
+## 3. Chạy local trên Windows
 
-Mở PowerShell tại thư mục dự án:
+Yêu cầu Python 3.12.x. Mở PowerShell tại thư mục dự án:
 
 ```powershell
 py -3.12 -m venv .venv
@@ -51,21 +82,23 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Mở `.env`, thay `SECRET_KEY`, `SITE_PASSWORD`, `ADMIN_PASSWORD` bằng giá trị riêng. Có thể tạo `SECRET_KEY` bằng:
+Mở `.env`, thay `SECRET_KEY`, `SITE_PASSWORD`, `ADMIN_PASSWORD` bằng giá trị riêng. Tạo `SECRET_KEY` bằng:
 
 ```powershell
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Sau đó chạy:
+Chạy ứng dụng:
 
 ```powershell
 uvicorn app:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Mở `http://127.0.0.1:8000`. Khi dùng local, `DATABASE_URL=sqlite:///./vact.db` sẽ tạo file SQLite trong thư mục dự án.
+Mở `http://127.0.0.1:8000`. Với local, `DATABASE_URL=sqlite:///./vact.db` sẽ tạo file SQLite trong thư mục dự án.
 
-## 3. Tạo PostgreSQL trên Supabase
+---
+
+## 4. Database: Supabase PostgreSQL
 
 1. Tạo project PostgreSQL trên Supabase.
 2. Mở **Connect** trong Supabase Dashboard.
@@ -79,9 +112,11 @@ Ví dụ hình thức URL (chỉ minh họa, không phải host thật):
 postgresql://postgres.PROJECT_REF:DB_PASSWORD@POOLER_HOST:5432/postgres?sslmode=require
 ```
 
-Ứng dụng tự chuyển `postgresql://` thành `postgresql+psycopg://` để dùng psycopg 3 đã được cài trong `requirements.txt`. Session pooler phù hợp với host IPv4-only như một số môi trường triển khai; Supabase Direct connection dùng IPv6 trừ khi có IPv4 add-on.
+Ứng dụng tự chuyển `postgresql://` thành `postgresql+psycopg://` để dùng psycopg 3. Session pooler phù hợp với host IPv4-only; Supabase Direct connection dùng IPv6 trừ khi có IPv4 add-on.
 
-## 4. Deploy lên Render Free bằng Blueprint
+---
+
+## 5. Deploy lên Render Free
 
 ### A. Đưa code lên GitHub
 
@@ -91,22 +126,21 @@ postgresql://postgres.PROJECT_REF:DB_PASSWORD@POOLER_HOST:5432/postgres?sslmode=
 
 ### B. Tạo dịch vụ Render
 
-1. Mở Render Dashboard.
-2. Chọn **New → Blueprint**.
-3. Kết nối repository vừa tạo và chọn branch cần deploy.
-4. Render đọc `render.yaml`, tạo một Web Service Free và yêu cầu nhập các biến bí mật được đánh dấu `sync: false`.
-5. Nhập tối thiểu:
+1. Mở Render Dashboard → **New → Blueprint**.
+2. Kết nối repository và chọn branch cần deploy.
+3. Render đọc `render.yaml`, tạo một Web Service Free và yêu cầu nhập các biến bí mật được đánh dấu `sync: false`.
+4. Nhập tối thiểu:
    - `DATABASE_URL`: Supabase Session Pooler connection string.
    - `SITE_PASSWORD`: mật khẩu chung của cổng website, tối thiểu 5 ký tự.
    - `ADMIN_PASSWORD`: mật khẩu ban đầu cho tài khoản admin, tối thiểu 5 ký tự.
    - `GEMINI_API_KEY` hoặc một API key AI khác nếu muốn bật chức năng AI.
-6. `SECRET_KEY` được Render tự sinh. Không tự thay đổi giá trị này sau khi deploy.
-7. Deploy và chờ Build/Deploy hoàn tất.
+5. `SECRET_KEY` được Render tự sinh. Không tự thay đổi giá trị này sau khi deploy.
+6. Deploy và chờ Build/Deploy hoàn tất.
 
 Nếu không dùng Blueprint, tạo **New → Web Service**, chọn runtime Python, nhập:
 
 - Build Command: `pip install -r requirements.txt`
-- Start Command: `uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1`
+- Start Command: `uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips="*"`
 - Health Check Path: `/healthz`
 
 Sau đó tự khai báo các biến môi trường tương tự danh sách trong `render.yaml`.
@@ -115,21 +149,38 @@ Sau đó tự khai báo các biến môi trường tương tự danh sách trong
 
 - Mở URL `*.onrender.com` được Render cấp.
 - Nhập `SITE_PASSWORD` tại cổng nội bộ.
-- Đăng nhập bằng username `admin` (hoặc `ADMIN_USERNAME` nếu bạn đã đổi) và `ADMIN_PASSWORD` vừa thiết lập.
+- Đăng nhập bằng username `admin` (hoặc `ADMIN_USERNAME` nếu đã đổi) và `ADMIN_PASSWORD` vừa thiết lập.
 - Tạo tài khoản user cho bạn bè từ màn hình đăng nhập/đăng ký.
 - Vào trang Quản trị để kiểm tra trạng thái API key, đổi mật khẩu cổng web và nhập đề.
 
-Lần khởi động đầu, ứng dụng tự tạo bảng và tài khoản admin trong database; migration bổ sung cột `is_bookmarked` cũng chạy tự động. Không cần chạy lệnh SQL thủ công.
+Lần khởi động đầu, ứng dụng tự tạo bảng và tài khoản admin; migration bổ sung cột/bảng mới cũng chạy tự động. Không cần chạy lệnh SQL thủ công.
 
-### Dùng tiếp database từ bản ZIP cũ
+### D. Dùng tiếp database từ bản ZIP cũ
 
 - Dùng lại đúng Supabase project chứa dữ liệu cũ và cập nhật `DATABASE_URL` sang **Session pooler**.
 - Đặt `ADMIN_USERNAME` đúng với tài khoản admin hiện có nếu muốn giữ tài khoản đó. Nếu tài khoản cũ dùng mật khẩu mặc định `admin123`, cần khai báo `ADMIN_PASSWORD` mới (tối thiểu 5 ký tự); ứng dụng sẽ thay mật khẩu cũ lúc khởi động.
 - Nếu cổng web cũ dùng `vact2026` hoặc mật khẩu dưới 5 ký tự, bắt buộc đặt `SITE_PASSWORD` mới (tối thiểu 5 ký tự). Ứng dụng sẽ chuyển hash cũ sang hash mới và xóa giá trị plaintext cũ.
-- Lần đăng nhập đầu sau khi nâng cấp, tất cả người dùng nên đăng nhập lại vì định dạng token mới có thể làm token cũ mất hiệu lực. Dữ liệu đề thi, lịch sử và sổ tay hiện có được giữ lại; migration bổ sung cột bookmark tự động.
+- Lần đăng nhập đầu sau khi nâng cấp, người dùng nên đăng nhập lại vì định dạng token mới có thể làm token cũ mất hiệu lực.
 - API key dạng plaintext do bản cũ lưu trong database sẽ được mã hóa lại khi backend đọc cấu hình lần đầu. Giữ cố định `SECRET_KEY` kể từ bản nâng cấp này.
 
-## 5. Google Search Console, favicon và SEO cơ bản
+### E. Cập nhật phiên bản đang deploy
+
+Không tạo service Render hoặc Supabase mới. Ghi đè code mới trong repository local, giữ nguyên `.git/`, `.env` và cấu hình Render; sau đó:
+
+```powershell
+git status
+git add .
+git commit -m "Mô tả thay đổi"
+git push origin main
+```
+
+Render Auto-Deploy sẽ triển khai commit mới (hoặc chọn **Manual Deploy → Deploy latest commit**). Giữ nguyên `DATABASE_URL`, `SECRET_KEY`, `SITE_PASSWORD`, `ADMIN_PASSWORD` và các API key hiện có.
+
+> **Quan trọng:** giữ cấu hình `--workers 1`. WebSocket Coop dùng bộ quản lý trong bộ nhớ của một tiến trình; nếu chạy nhiều worker/instance phải khai báo `REDIS_URL` (Upstash / Redis Cloud / self-hosted) để bật Redis Pub/Sub, nếu không sự kiện sẽ không broadcast chéo tiến trình.
+
+---
+
+## 6. SEO, favicon và Google Search Console
 
 Ứng dụng có sẵn favicon nhiều kích thước, ảnh Open Graph 1200×630, metadata chia sẻ, `robots.txt`, `sitemap.xml` và `site.webmanifest`.
 
@@ -138,17 +189,19 @@ Lần khởi động đầu, ứng dụng tự tạo bảng và tài khoản adm
 1. Mở https://search.google.com/search-console/ và chọn **Add property → URL prefix**.
 2. Nhập URL chính xác, ví dụ `https://vact-private-practice.onrender.com/`.
 3. Chọn phương thức **HTML tag** và sao chép riêng giá trị `content` trong thẻ `google-site-verification` do Google cấp.
-4. Trên Render, mở **Environment** của Web Service và tạo biến `GOOGLE_SITE_VERIFICATION` với đúng token đó (chỉ token, không dán cả thẻ meta).
-5. Lưu thay đổi để Render deploy lại, mở trang chủ và kiểm tra View Page Source có `google-site-verification` đúng token; sau đó nhấn **Verify** trong Search Console.
+4. Trên Render, mở **Environment** và tạo biến `GOOGLE_SITE_VERIFICATION` với đúng token đó (chỉ token, không dán cả thẻ meta).
+5. Lưu thay đổi để Render deploy lại, kiểm tra View Page Source có `google-site-verification` đúng token; sau đó nhấn **Verify** trong Search Console.
 6. Sau khi xác minh, gửi sitemap tại `https://TEN-MIEN/sitemap.xml` trong mục **Sitemaps**.
 
 Với domain `onrender.com`, dùng **URL-prefix property**. Chỉ dùng Domain property khi bạn sở hữu và có thể sửa DNS của tên miền gốc. Search Console chỉ xác minh quyền sở hữu và cung cấp báo cáo; không đảm bảo website sẽ xuất hiện ngay trên Google.
 
 Website vẫn có cổng mật khẩu ở giao diện và các API yêu cầu thông tin truy cập. Google có thể nhìn thấy metadata/trang giới thiệu công khai, nhưng không thể đăng nhập để đọc đề thi, điểm số hay dữ liệu cá nhân. Không đặt nội dung riêng tư vào metadata hoặc sitemap.
 
-## 6. Cấu hình AI
+---
 
-Có thể khai báo key qua Render Environment hoặc vào **Quản trị → Cấu hình hệ thống** để nhập key. Các key được mã hóa Fernet trước khi lưu trong bảng `system_settings`; API quản trị chỉ trả về trạng thái đã/chưa cấu hình, không trả key gốc về trình duyệt.
+## 7. Cấu hình AI
+
+Có thể khai báo key qua Render Environment hoặc vào **Quản trị → Cấu hình hệ thống**. Các key được mã hóa Fernet trước khi lưu trong bảng `system_settings`; API quản trị chỉ trả về trạng thái đã/chưa cấu hình, không trả key gốc về trình duyệt.
 
 Model mặc định trong cấu hình hiện tại:
 
@@ -164,19 +217,28 @@ Model mặc định trong cấu hình hiện tại:
 
 Tên model và quota có thể thay đổi theo nhà cung cấp. Có thể ghi đè bằng biến môi trường trong `render.yaml` hoặc Render Dashboard. Hàng chờ AI chuyển provider tuần tự và có giới hạn thời gian tổng; không có cam kết chuyển model trong 0,5 giây. Bộ giới hạn đồng thời trong một tiến trình mặc định cho phép tối đa 3 lượt chat và 1 lượt quét PDF Vision cùng lúc; request tiếp theo chờ tối đa 12 giây (chat) hoặc 15 giây (PDF), sau đó trả lỗi 503 để người dùng thử lại. Đây là hàng chờ trong một tiến trình Render, không phải queue phân tán bền vững. Chức năng Vision chỉ được định tuyến đến provider nhận ảnh, không chuyển ảnh sang model chỉ hỗ trợ văn bản.
 
+**Streaming (Coop):** với nhà cung cấp tương thích OpenAI streaming (Groq, xKiro, OpenRouter), server phát từng đoạn `ai_delta` qua WebSocket để cả phòng thấy câu trả lời đang hình thành. Gemini trong bản này vẫn trả lời theo chế độ đầy đủ (non-streaming). Chế độ Coop giới hạn output khoảng 900 token, timeout mỗi provider và tổng ngân sách thời gian; chỉ thử tuần tự, không gọi song song để tránh phát sinh gấp đôi lượt API. Một phòng chỉ xử lý một câu hỏi AI tại một thời điểm.
+
 **Quan trọng:** `SECRET_KEY` vừa ký token đăng nhập vừa là gốc sinh khóa mã hóa API key. Giữ nguyên nó. Nếu thay hoặc mất `SECRET_KEY`, token cũ mất hiệu lực và các API key đã mã hóa không thể giải mã; khi đó phải nhập lại API key trong trang Quản trị.
 
-## 7. Nhập đề và quy tắc điểm
+---
 
-- ZIP ban đầu chỉ có một đề mẫu 5 câu để kiểm tra luồng làm bài; đây không phải đề V-ACT đủ 120 câu.
-- Muốn có đề thật, đăng nhập Admin và nhập PDF từ trang Quản trị.
-- Trình nhập chia PDF thành batch tối đa 2 trang/lượt, gửi ảnh trang + text layer tới AI Vision. Sau khi quét, cần rà lại số câu, đáp án, lời giải, đoạn dẫn và ảnh cắt trước khi lưu. AI có thể đọc nhầm chữ/đáp án hoặc xác định vùng ảnh chưa chính xác.
-- Mỗi câu đúng được 10 điểm. Đề 120 câu đạt tối đa 1.200 điểm; đề test 5 câu chỉ đạt tối đa 50 điểm.
-- Câu sai, bỏ trống và câu được đánh dấu phân vân được đưa vào Sổ tay lỗi sai. Khi làm lại đúng một câu và không còn đánh dấu, mục cũ của câu đó được gỡ khỏi danh sách ôn tập.
-- Ảnh cắt được lưu Base64 WebP trong JSON của đề, không phải file Storage riêng. Mỗi ảnh bị giới hạn kích thước dữ liệu và toàn đề có giới hạn 25 MB; kích thước ảnh thực tế phụ thuộc độ phân giải/nội dung, không thể cam kết mọi ảnh đều 10–25 KB.
+## 8. Nhập đề
 
+### 8.1. Nhập PDF bằng AI Vision
 
-## 7.1. Nhập đề từ ZIP không cần AI API (version 1)
+- Đăng nhập Admin, mở **Quản trị → Nhập / Chỉnh sửa đề** và nhập PDF.
+- Trình nhập chia PDF thành batch tối đa 2 trang/lượt, gửi ảnh trang + text layer tới AI Vision.
+- Batch dùng **cửa sổ hai trang chồng lấn một trang** (1–2, 2–3, 3–4...), giúp câu hỏi/đoạn dẫn/phương án vắt qua hai trang có đủ ngữ cảnh. Các câu trùng số do overlap được hợp nhất theo độ đầy đủ và giữ ảnh đã cắt.
+- **Đánh đổi:** file N trang cần tối đa N−1 lượt Vision (thay vì khoảng N/2), nên số lượt gọi và chi phí token có thể tăng gần gấp đôi. Nếu ngân sách API hạn chế, nên quét theo từng khoảng nhỏ hoặc dùng nhập ZIP offline.
+- Nếu hai batch trả về đáp án khác nhau cho cùng một câu, hệ thống gắn cảnh báo `answer_conflict`; câu đó được tính vào số câu cần Admin rà soát và **không** được xem là đáp án đã xác thực.
+- **Xử lý lỗi batch:** nếu một batch lỗi, quá trình dừng tại batch đó (không âm thầm tiếp tục, không để trạng thái “Đang gọi AI” treo); các batch đã thành công vẫn được giữ. Khối lỗi hiển thị provider/status và có nút **Thử lại từ trang X–Y**.
+- **Ngân sách Vision:** mặc định 300 giây mỗi batch, timeout từng provider 60 giây; hết một vòng model mà còn thời gian thì lặp vòng tiếp theo. Lỗi cấu hình/credit/model vĩnh viễn (400/401/402/403/404/413/422) loại provider đó khỏi các vòng còn lại; timeout, lỗi mạng, 429, 5xx và output không hợp lệ được thử lại.
+- Vision request giới hạn output token mặc định 8.192 (`VISION_MAX_OUTPUT_TOKENS`) bằng `max_completion_tokens` trên OpenRouter để tránh yêu cầu mặc định 65.536 token gây HTTP 402. Khi OpenRouter báo số token có thể chi trả thấp hơn, backend tự thử lại một lần với 90% ngân sách được báo (nếu tối thiểu 1.024 token). Hạn mức thấp hơn 1.024 hoặc credit thực sự bằng 0 vẫn cần nạp credit/đổi nhà cung cấp.
+
+> AI có thể đọc nhầm chữ/đáp án hoặc xác định vùng ảnh chưa chính xác. Luôn rà lại số câu, đáp án, lời giải, đoạn dẫn và ảnh cắt trước khi lưu.
+
+### 8.2. Nhập đề từ ZIP không cần AI API
 
 Trong **Quản trị → Nhập / Chỉnh sửa đề**, khu vực “Nhập đề từ ZIP — không gọi AI API” nhận một gói ZIP đã chuẩn hóa. Website chỉ kiểm tra và nạp **bản xem trước** vào trình biên tập; không lưu database cho đến khi Admin rà soát và nhấn **Lưu Đề Thi Vào Thư Viện**. Có thể tải gói mẫu tại `/static/vact-exam-package-template.zip`.
 
@@ -210,98 +272,135 @@ Ví dụ `manifest.json`:
 
 Section bắt buộc theo dải số: 1–30 `Tiếng Việt`; 31–60 `Tiếng Anh`; 61–90 `Toán học`; 91–120 `Tư duy khoa học`. Câu phải có số duy nhất từ 1 đến 120, đủ bốn lựa chọn, đáp án A/B/C/D và stem không rỗng.
 
-Giới hạn bảo vệ server: ZIP tải lên tối đa 25 MB; tổng giải nén tối đa 35 MB; tối đa 300 file; tối đa 120 câu; mỗi ảnh tối đa 1,05 MB; tổng ảnh tối đa 16 MB; dữ liệu đề sau khi gắn ảnh tối đa 25 MB. Ảnh hỗ trợ WebP, PNG, JPEG. Không dùng ZIP mã hóa mật khẩu. Gói mẫu trong `static/vact-exam-package-template.zip` chỉ có 3 câu minh họa, không phải đề dùng để thi.
+Giới hạn bảo vệ server: ZIP tải lên tối đa 25 MB; tổng giải nén tối đa 35 MB; tối đa 300 file; tối đa 120 câu; mỗi ảnh tối đa 1,05 MB; tổng ảnh tối đa 16 MB; dữ liệu đề sau khi gắn ảnh tối đa 25 MB. Ảnh hỗ trợ WebP, PNG, JPEG. Không dùng ZIP mã hóa mật khẩu. Gói mẫu trong `static/vact-exam-package-template.zip` chỉ có 3 câu minh họa, không phải đề để thi.
 
-**Quy trình khuyến nghị:** gửi PDF cho ChatGPT để phân tích và chuẩn hóa; yêu cầu xuất đúng `manifest.json`, `questions.json` và ảnh; đóng thành ZIP; vào Admin tải ZIP; rà soát đáp án/ảnh/LaTeX/nguồn; cuối cùng mới lưu vào thư viện. Không nên coi bản trích xuất từ AI là chính xác tuyệt đối.
+Ảnh cắt được lưu Base64 WebP trong JSON của đề (không phải file Storage riêng). Mỗi ảnh bị giới hạn kích thước dữ liệu và toàn đề có giới hạn 25 MB; kích thước ảnh thực tế phụ thuộc độ phân giải/nội dung.
 
-## 7.2. Xử lý lỗi và thử lại batch PDF
+### 8.3. Kiểm soát chất lượng OCR/LaTeX
 
-Nếu batch AI Vision lỗi, quá trình dừng tại batch đó (không âm thầm tiếp tục và không để trạng thái “Đang gọi AI” treo). Những batch đã thành công vẫn được giữ lại. Khối lỗi hiển thị chi tiết provider/status và có nút **Thử lại từ trang X–Y**; nút này thử lại batch lỗi rồi tiếp tục các trang còn lại trong khoảng ban đầu.
+Mọi luồng nhập ZIP và lưu/chỉnh đề trong Admin đều chạy qua `validate_exam_questions`. Backend từ chối:
 
-Vision request giới hạn output token mặc định 8.192 (`VISION_MAX_OUTPUT_TOKENS`) bằng `max_completion_tokens` trên OpenRouter (tham số hiện được tài liệu OpenRouter khuyến nghị thay cho `max_tokens`) để tránh yêu cầu mặc định 65.536 token gây HTTP 402 khi tài khoản không đủ credit. Khi OpenRouter báo số token có thể chi trả thấp hơn, backend tự thử lại một lần với 90% ngân sách được báo (nếu tối thiểu 1.024 token). Hạn mức thấp hơn 1.024 hoặc credit thực sự bằng 0 vẫn cần nạp credit/đổi nhà cung cấp. HTTP 503 từ nhà cung cấp vẫn có thể xảy ra; dùng nút retry hoặc nhập ZIP offline.
+- Ký tự Private Use Area (thường là lỗi font/OCR).
+- Phương án có dấu hiệu bị dính lời giải/đoạn dẫn.
+- Lời giải dính nội dung câu kế tiếp.
+- Lời giải Toán có biểu thức nhưng thiếu delimiter LaTeX.
 
-## 8. Kiểm tra sau deploy
+Các lỗi này bị chặn trước khi ghi vào PostgreSQL.
 
-1. Mở `https://TEN-DICH-VU.onrender.com/healthz`. Kết quả thành công có `ok: true` và `database: connected`.
+Prompt hỗ trợ tạo gói ZIP:
+
+- `/static/VACT_ZIP_AI_PROMPT_V2_VI.txt` — bắt AI dựng lại lời giải Toán từ ảnh trang PDF, tách riêng nguồn PDF đề và PDF đáp án, tạo `IMAGE_AUDIT.csv`, contact sheet và kiểm tra OCR trước khi đóng gói.
+- `docs/VACT_ZIP_AI_PROMPT_V3_VI.txt` — phiên bản mới hơn.
+
+### 8.4. Quy trình chuẩn hóa từ PDF
+
+Hướng dẫn đầy đủ (tách hai PDF đề/lời giải, quy tắc gán ảnh, dựng LaTeX từ ảnh, `IMAGE_AUDIT.csv`, contact sheet): xem [`docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md`](docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md).
+
+**Quy trình khuyến nghị:** gửi PDF cho AI để phân tích và chuẩn hóa; yêu cầu xuất đúng `manifest.json`, `questions.json` và ảnh; đóng thành ZIP; vào Admin tải ZIP; rà soát đáp án/ảnh/LaTeX/nguồn; cuối cùng mới lưu vào thư viện. Không nên coi bản trích xuất từ AI là chính xác tuyệt đối.
+
+---
+
+## 9. Kiểm tra sau deploy
+
+1. Mở `https://TEN-DICH-VU.onrender.com/healthz` — kết quả thành công có `ok: true` và `database: connected`.
 2. Đăng nhập Admin, mở trang Thư viện, kiểm tra đề mẫu.
 3. Làm thử đề mẫu, nộp một câu đúng và kiểm tra điểm 10/50.
 4. Đánh dấu một câu, nộp bài và kiểm tra Sổ tay lỗi sai có nhãn phân vân.
 5. Thử đổi mật khẩu tài khoản, đăng xuất rồi đăng nhập lại.
 6. Nhập API key và kiểm tra trang Quản trị chỉ hiển thị trạng thái đã cấu hình.
-7. Nhập một PDF ngắn để kiểm chứng AI Vision trước khi import đề lớn.
+7. Tạo thẻ nguồn trong Quản trị, gắn vào đề và thử bộ lọc thư viện.
+8. Thử tab **Luyện theo phần**: chọn một phần, làm vài câu, kiểm tra lịch sử ghi đúng scope và Dashboard không cộng vào bảng xếp hạng thi đủ đề.
+9. Thử **Coop** với hai tài khoản: tạo phòng, chọn đáp án ở máy A và xác nhận máy B cập nhật qua WebSocket; thử hỏi AI và quan sát nội dung stream.
+10. Thử **Sổ tay AI**: bôi chọn văn bản trong câu hỏi, lưu ghi chú, sửa và xóa.
+11. Thử xóa một lượt trong Lịch sử và xác nhận các lượt khác/ghi chú AI còn nguyên.
+12. Nhập một PDF ngắn để kiểm chứng AI Vision trước khi import đề lớn.
 
-## 9. Giới hạn của gói miễn phí và sao lưu
+**Cron monitor:** dùng `GET https://<service>.onrender.com/cron/ping` (hoặc `/ping`) cho monitor chỉ cần body `ok` rất nhỏ (2 bytes, không query PostgreSQL). Dùng `/healthz` khi cần kiểm tra luôn kết nối database. Không dùng homepage `/` vì endpoint này trả HTML giao diện lớn.
 
-- Render Free tự spin down sau 15 phút không có traffic; lần truy cập kế tiếp có thể mất khoảng một phút để thức dậy. Filesystem của Render là ephemeral, nên **không được dùng SQLite để lưu dữ liệu trên Render**. Phải cấu hình `DATABASE_URL` trỏ đến Supabase.
-- Supabase Free có thể pause project khi hoạt động database thấp trong khoảng một tuần. Khi project bị pause, dữ liệu vẫn được giữ và có thể resume trong thời hạn theo chính sách của Supabase; đây không phải là cam kết uptime liên tục.
-- Supabase Free không có automatic daily backups. Hãy chủ động export database định kỳ và lưu bản backup ngoài Supabase/GitHub. Với dữ liệu quan trọng hoặc nhóm sử dụng thường xuyên, nên cân nhắc gói có backup tự động.
+---
+
+## 10. Vận hành, giới hạn và bảo mật
+
+### Giới hạn gói miễn phí
+- **Render Free** tự spin down sau 15 phút không có traffic; lần truy cập kế tiếp có thể mất khoảng một phút để thức dậy. Filesystem của Render là ephemeral, nên **không được dùng SQLite để lưu dữ liệu trên Render**; phải cấu hình `DATABASE_URL` trỏ đến Supabase.
+- **Supabase Free** có thể pause project khi hoạt động database thấp trong khoảng một tuần. Khi project bị pause, dữ liệu vẫn được giữ và có thể resume trong thời hạn theo chính sách của Supabase; đây không phải cam kết uptime liên tục.
+- Supabase Free **không có automatic daily backups**. Hãy chủ động export database định kỳ và lưu bản backup ngoài Supabase/GitHub. Với dữ liệu quan trọng hoặc nhóm dùng thường xuyên, nên cân nhắc gói có backup tự động.
 - Render Free và Supabase Free có giới hạn tài nguyên/quota; nhiều request AI/PDF hoặc nhiều người dùng đồng thời có thể chậm, lỗi giới hạn nhà cung cấp hoặc chạm quota.
 - Đồng hồ và tự động nộp bài chạy ở trình duyệt; đây là công cụ luyện tập, không phải hệ thống thi có giám sát. Người dùng có quyền kiểm soát trình duyệt vẫn có thể can thiệp thời gian bằng Developer Tools.
 
-## 10. Bảo mật vận hành
-
-- Đặt repository GitHub ở chế độ Private.
+### Bảo mật vận hành
+- Đặt repository GitHub ở chế độ **Private**.
 - Không commit `.env`, API key, connection string hoặc file database.
 - Không chia sẻ `SITE_PASSWORD` công khai. Người có mật khẩu cổng và tự đăng ký vẫn có thể tạo tài khoản user; đây là cổng hạn chế truy cập, không thay thế tài khoản.
 - Không gửi `DATABASE_URL` hoặc `SECRET_KEY` cho người dùng khác.
 - Kiểm tra log Render sau lần deploy đầu và sau khi thay cấu hình AI.
 - Giữ bản backup trước khi xóa đề, xóa user hoặc nâng cấp schema lớn.
 
+---
 
-## 11. Cập nhật phiên bản đang deploy
+## 11. Kiểm thử
 
-Không tạo service Render hoặc Supabase mới. Ghi đè code mới trong repository local, giữ nguyên `.git/`, `.env` và cấu hình Render; sau đó chạy:
+Các file kiểm thử trong repo (chạy bằng `pytest` hoặc trực tiếp):
 
-```powershell
-git add app.py templates/index.html README.md render.yaml .env.example static/
-git commit -m "Add offline ZIP exam import and resumable PDF batches"
-git push origin main
-```
+- `test_exam_drafts.py`
+- `test_latex_guard.py`
+- `test_review_fixes.py`
 
-Render Auto-Deploy sẽ deploy commit mới. Biến `VISION_MAX_OUTPUT_TOKENS` trong code mặc định là 8192 nên không cần tự tạo biến môi trường thủ công; Blueprint có khai báo giá trị này để đồng bộ rõ ràng. Giữ nguyên `DATABASE_URL`, `SECRET_KEY`, `SITE_PASSWORD`, `ADMIN_PASSWORD` và các API key hiện có.
+Quy trình kiểm thử đã áp dụng qua các phiên bản:
 
+- `python -m py_compile app.py` (và các module trong `models/`, `routes/`, `services/`).
+- Kiểm tra cú pháp JavaScript inline bằng `node --check`.
+- FastAPI `TestClient` với SQLite cô lập và AI mock: import ZIP, migration schema cũ, tạo phòng Coop theo phần, xác thực WebSocket, phát đáp án, chat AI nền, chấm điểm/lịch sử, giới hạn 10 thành viên, phân quyền ghi chú AI.
+- Migration test: database phiên bản cũ được giữ nguyên và tự thêm cột/bảng mới.
 
-## Update 2026-11-01 v3
-
-- Cron monitor: dùng `GET https://<service>.onrender.com/cron/ping` (hoặc `/ping`) để nhận body `ok` rất nhỏ; `/healthz` vẫn dùng khi cần kiểm tra kết nối database. Không dùng homepage `/` cho cron monitor vì endpoint này trả HTML giao diện lớn.
-- PDF Vision: ngân sách mặc định 300 giây mỗi batch; timeout từng provider 60 giây; nếu hết một vòng model mà còn thời gian, hệ thống lặp lại vòng tiếp theo. Lỗi cấu hình/credit/model vĩnh viễn (400/401/402/403/404/413/422) sẽ loại provider đó khỏi các vòng còn lại; timeout, lỗi mạng, 429, 5xx và output không hợp lệ được thử lại.
-- Dashboard: `/api/dashboard` trả radar accuracy theo Tiếng Việt, Tiếng Anh, Toán học, Tư duy khoa học và bảng xếp hạng trung bình chuẩn hóa theo % của các lần nộp.
-- AI tutor: khi đang làm một đề, nhập “giải câu 61”; frontend gửi exam ID + question number, backend tra câu từ PostgreSQL và chỉ gửi văn bản/đoạn dẫn/phương án cho model chat. Không gửi ảnh và không dùng Vision.
-- Prompt tạo ZIP offline: `VACT_ZIP_AI_PROMPT_VI.txt` và `/static/vact-zip-ai-prompt-vi.txt`.
-
-
-### Cron monitor endpoint
-
-Use `GET https://<your-render-service>.onrender.com/cron/ping` (or `/ping`) for an external monitor that only needs a small response. It returns plain text `ok` (2 bytes) and does not query PostgreSQL. Use `/healthz` instead when the monitor should also verify the database connection. Do not configure a body-heavy route such as `/` as a cron health probe.
-
-### Dashboard and tutor context
-
-- The Dashboard tab is available to authenticated members. The spider chart aggregates correct/total counts for each of the four V-ACT sections across all their submitted attempts.
-- The common leaderboard averages each user's normalized attempt percentages, so short sample exams and full 120-question exams are comparable; the score equivalent is also shown on a 1,200-point scale. It returns display names and aggregates only, not account identifiers or per-attempt answers.
-- While a user is in the exam room, entering a message such as `Giải câu 61` lets the backend load that question's text, passage, and A/B/C/D options from PostgreSQL. The tutor request is text-only and does not include the question's image or call Vision. If a figure is essential, the tutor must say so rather than guess.
-
-
-## 9. Cập nhật v4 — xóa dữ liệu cá nhân, tiếp tục bài làm và quét PDF chồng lấn
-
-- **Lịch sử:** tab Lịch sử có nút Xóa toàn bộ lịch sử. API `DELETE /api/submissions` chỉ xóa các lần nộp thuộc tài khoản đang đăng nhập.
-- **Sổ tay:** tab Sổ tay có nút Xóa tất cả. API `DELETE /api/mistakes` chỉ xóa các mục thuộc tài khoản đang đăng nhập.
-- **Tiếp tục bài làm:** bản nháp được lưu tại localStorage theo user và exam. Khi rời phòng thi, hệ thống lưu trạng thái và tạm dừng đồng hồ. Khi mở lại, người dùng chọn tiếp tục bản nháp hoặc xác nhận xóa bản nháp để bắt đầu lượt mới. Thời gian ở ngoài phòng thi không bị trừ; bài chỉ tự nộp khi đồng hồ đếm ngược thực sự về 0 trong lúc phòng thi đang chạy.
-- **PDF cross-page:** batch Vision dùng cửa sổ hai trang chồng lấn một trang (1–2, 2–3, 3–4...). Mỗi ranh giới trang được gửi cùng nhau ít nhất một lần, giúp câu hỏi/đoạn dẫn/phương án vắt qua hai trang có đủ ngữ cảnh. Các câu trùng số do trang overlap được hợp nhất theo độ đầy đủ và giữ ảnh đã cắt.
-
-**Đánh đổi của chế độ PDF chồng lấn:** một file N trang sẽ cần tối đa N−1 lượt Vision cho khoảng N trang liên tiếp (thay vì khoảng N/2 lượt trước đây), nên số lượt gọi và chi phí token có thể tăng gần gấp đôi. Đổi lại, giảm nguy cơ bỏ sót câu hỏi bị chia giữa hai trang. Nếu ngân sách API hạn chế, nên quét theo từng khoảng nhỏ hoặc dùng phương án nhập ZIP offline.
-
-Bản quét chồng lấn cũng đánh dấu cảnh báo `answer_conflict` nếu hai batch trả về đáp án khác nhau cho cùng một số câu. Câu đó được tính vào số câu cần Admin rà soát và hiển thị nhãn cảnh báo trong trình biên tập; không được xem là đáp án đã xác thực.
-
-
-## Update V6 — kiểm soát chất lượng OCR/LaTeX và đáp án cho AI tutor
-
-- Mọi luồng nhập ZIP và lưu/chỉnh đề trong Admin đều chạy qua `validate_exam_questions`. Backend từ chối ký tự Private Use Area (thường là lỗi font/OCR), phương án có dấu hiệu bị dính lời giải/đoạn dẫn, lời giải dính nội dung câu kế tiếp và lời giải Toán có biểu thức nhưng thiếu delimiter LaTeX. Các lỗi này bị chặn trước khi ghi vào PostgreSQL.
-- Dùng `/static/VACT_ZIP_AI_PROMPT_V2_VI.txt` để yêu cầu AI tạo gói ZIP. Prompt V2 buộc AI dựng lại lời giải Toán từ ảnh trang PDF, tách riêng nguồn PDF đề và PDF đáp án, tạo `IMAGE_AUDIT.csv`, contact sheet và kiểm tra OCR trước khi đóng gói.
-- Khi học sinh hỏi một câu trong đề đang mở (ví dụ “Giải câu 64”), backend tra đáp án chính thức và lời giải gốc từ database rồi gửi vào ngữ cảnh chat server-side, kể cả trước lần nộp đầu tiên. API đọc đề thông thường vẫn không trả đáp án/lời giải cho trình duyệt.
-- Trợ lý được chỉ dẫn xem đáp án chính thức làm mốc, ưu tiên lời giải nguồn; nếu hai nguồn mâu thuẫn thì phải nêu rõ, không tự ý đổi đáp án. Nếu lời giải nguồn trống thì AI tự giải nhưng phải nói rõ đó là lời giải tự dựng.
+**Giới hạn xác minh:** các bài kiểm thử AI dùng mock/SSE giả lập, chưa gọi API thật với key của deployment; chưa deploy trực tiếp lên Render/Supabase và chưa có kiểm thử trực quan browser/mobile trên production. Streaming phụ thuộc nhà cung cấp/model/key thực tế; Gemini vẫn non-streaming. Chức năng bôi chọn văn bản để lưu ghi chú AI nên được xác nhận lại trên desktop và điện thoại sau deploy.
 
 ---
 
-## V9 – Mobile layout & nguồn đề
+## 12. Lịch sử phiên bản
 
-V9 cải thiện bố cục điện thoại và bổ sung nguồn đề dạng thẻ do Admin tự tạo. Không có thẻ nguồn mặc định. Đề cũ được giữ nguyên và có thể gắn nguồn thủ công qua chức năng Sửa đề. Hướng dẫn chi tiết: `README_V9_MOBILE_SOURCE_TAGS.md`.
+### V6 — Kiểm soát chất lượng OCR/LaTeX và đáp án cho AI tutor
+- `validate_exam_questions` chặn ký tự Private Use Area, phương án dính lời giải/đoạn dẫn, lời giải dính câu kế tiếp, lời giải Toán thiếu delimiter.
+- AI tutor nhận đáp án chính thức và lời giải gốc từ database (server-side) ngay cả trước lần nộp đầu; API tải đề vẫn không trả đáp án.
+- Prompt ZIP V2 buộc dựng lại lời giải Toán từ ảnh, tách PDF đề/đáp án, tạo `IMAGE_AUDIT.csv` và contact sheet.
+
+### V7–V8 — Render công thức ổn định
+- V7: bundle MathJax local dưới `static/mathjax/`; KaTeX CDN vẫn ưu tiên, fallback MathJax khi CDN lỗi; Markdown fallback an toàn cho bold/italic; chuẩn hóa HTML entity; hỗ trợ `$...$`, `$$...$$`, `\(...\)`, `\[...\]`; chống vòng lặp MutationObserver.
+- V8: trích TeX thành placeholder trơ **trước** khi parse Markdown, sau đó render KaTeX `renderToString()` (hoặc MathJax `tex2chtmlPromise()` khi CDN lỗi); hết lỗi delimiter bị Markdown ăn mất.
+- Đây là bản frontend-only, không đổi database hay biến môi trường.
+- Lưu ý: không thể dựng lại công thức đã bị OCR làm hỏng từ nguồn; phải sửa trong gói đề.
+
+### V9 — Mobile layout và nguồn đề
+- Header nhiều hàng trên mobile, nav cuộn ngang, giảm padding, vùng chạm lớn hơn, input ≥16px tránh iOS zoom.
+- Bảng/công thức cuộn ngang thay vì tràn trang; phiếu trả lời đưa lên trước danh sách câu hỏi trên điện thoại.
+- Nguồn đề dạng thẻ do Admin tự tạo, không có nguồn mặc định; lọc theo nguồn/chưa gắn nguồn; xóa nguồn chỉ bỏ liên kết.
+- Endpoint: `GET /api/exam-sources`, `POST /api/admin/exam-sources`, `PATCH/DELETE /api/admin/exam-sources/{id}`; `POST /api/admin/exams` nhận thêm `source_id`.
+- Migration: tạo bảng `exam_sources`, thêm cột nullable `exams.source_id`.
+
+### V10 — Luyện theo phần và Coop
+- Tab **Luyện theo phần**, chế độ đếm lên, lưu lượt riêng, không ảnh hưởng bảng xếp hạng thi đủ đề.
+- Tab **Coop**: phòng mã 6 ký tự, 2–10 thành viên, đồng hồ máy chủ, phiếu trả lời chung, chat chung có AI, chấm và ghi lịch sử từng thành viên, chuyển quyền chủ phòng khi mất heartbeat.
+- Phiếu trả lời chia bốn nhóm ở cả phòng thi cá nhân và Coop.
+- Đồng bộ ban đầu bằng polling 3 giây; migration thêm `submissions.scope_name` (mặc định `full`) và các bảng `coop_rooms`, `coop_room_members`, `coop_room_answers`, `coop_room_messages`.
+
+### V11 — Coop WebSocket, AI streaming
+- Đồng bộ đáp án qua WebSocket `/ws/coop/{room_id}`; token và mật khẩu cổng gửi trong frame xác thực đầu tiên (không đặt trên URL); polling 5 giây chỉ là fallback; heartbeat 25 giây, TTL thành viên 180 giây.
+- Lưu đáp án dùng atomic upsert theo `(room_id, question_number)`, không khóa toàn bộ phòng; chỉ phát sự kiện sau khi commit.
+- Chat AI chạy `BackgroundTasks`, streaming `ai_delta` cho provider tương thích OpenAI; ngữ cảnh rút gọn (tối đa 6 tin nhắn gần nhất + dữ kiện câu hỏi); một phòng một câu hỏi AI tại một thời điểm; chặn kết thúc phòng khi AI đang bận.
+- Form tạo phòng lọc theo nhãn và chọn phạm vi toàn đề/một phần; thời gian tính theo tỷ lệ số câu.
+- Migration: thêm `coop_rooms.scope_name` (mặc định `full`). Hỗ trợ `REDIS_URL` khi muốn scale nhiều worker.
+
+### V12 — Sổ tay AI và xóa từng lịch sử
+- Bôi chọn văn bản trong câu hỏi/phương án (tối đa 800 ký tự) → nút nổi `Lưu ghi chú AI`; AI tạo `expression`, `meaning_vi`, `usage`, `example`.
+- Tab **Sổ tay AI** hiển thị dòng ngắn + `Xem thêm`; sửa thủ công và xóa từng mục; dữ liệu tách riêng bảng `ai_study_notes` và kiểm tra `user_id` ở backend.
+- Endpoint: `GET /api/ai-notes`, `POST /api/ai-notes/generate`, `PATCH /api/ai-notes/{id}`, `DELETE /api/ai-notes/{id}`.
+- Thêm nút `Xóa` từng lượt trong tab Lịch sử; `DELETE /api/submissions/{id}` trả 404 nếu không thuộc tài khoản hiện tại.
+- Bảng `ai_study_notes` tự tạo khi khởi động; dữ liệu V11 giữ nguyên.
+
+---
+
+## 13. Tài liệu liên quan
+
+- [`DESIGN.md`](DESIGN.md) — design system, màu sắc, typography, component.
+- [`docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md`](docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md) — quy trình chuẩn hóa PDF và prompt.
+- `VACT_ZIP_AI_PROMPT_VI.txt`, `static/VACT_ZIP_AI_PROMPT_V2_VI.txt`, `docs/VACT_ZIP_AI_PROMPT_V3_VI.txt` — prompt tạo gói ZIP.

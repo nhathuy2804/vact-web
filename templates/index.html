@@ -1975,9 +1975,29 @@
               <p class="text-xs text-[#1F7A5C] mt-1">Dùng khi đã chuẩn hóa đề bằng AI/công cụ khác. ZIP được kiểm tra và nạp vào trình biên tập; hệ thống không tự lưu đề cho đến khi bạn bấm “Lưu Đề Thi Vào Thư Viện”.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
-              <a href="/static/vact-exam-package-template.zip" download class="px-3 py-2 rounded-xl bg-white border border-[#BBE2CF] text-[#144E3B] text-xs font-semibold hover:bg-[#F7FCF9]">Tải ZIP mẫu + JSON mẫu</a>
-              <a href="/static/VACT_ZIP_AI_PROMPT_V2_VI.txt" download class="px-3 py-2 rounded-xl bg-white border border-[#D0C8B8] text-[#18181B] text-xs font-semibold hover:bg-[#F3EFE6]">Tải Master Prompt V2</a>
+              <a href="/static/vact-exam-package-builder-chinh-thuc.zip" download class="px-3 py-2 rounded-xl bg-white border border-[#BBE2CF] text-[#144E3B] text-xs font-semibold hover:bg-[#F7FCF9] inline-flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3"/></svg>
+                Tải Plugin tạo &amp; nhập đề
+              </a>
+              <button type="button" @click="showPluginGuide = !showPluginGuide" :aria-expanded="showPluginGuide"
+                class="px-3 py-2 rounded-xl bg-white border border-[#D0C8B8] text-[#18181B] text-xs font-semibold hover:bg-[#F3EFE6] inline-flex items-center gap-1.5 transition">
+                <span>Hướng dẫn</span>
+                <span class="w-4 h-4 rounded-full bg-[#EDF7F2] border border-[#BBE2CF] text-[#144E3B] text-[11px] font-bold inline-flex items-center justify-center leading-none">?</span>
+              </button>
             </div>
+          </div>
+          <div x-show="showPluginGuide" x-transition class="bg-white rounded-xl p-4 border border-[#BBE2CF] text-xs text-[#18181B] space-y-2.5 leading-relaxed">
+            <p class="font-bold text-[#144E3B]">Khi nào dùng Plugin này?</p>
+            <p class="text-[#3F3F46]">
+              Nếu bạn <strong>không có API AI</strong> (Gemini / OpenAI) hoặc công cụ nhập PDF tự động trên web bị lỗi, hãy tải file <strong>vact-exam-package-builder-chinh-thuc.zip</strong> về máy và giao cho các AI Agent xử lý trực tiếp từ file PDF đề &amp; lời giải thành gói ZIP chuẩn để nạp lên đây.
+            </p>
+            <p class="font-bold text-[#144E3B] pt-1">Cách dùng với các AI Agent:</p>
+            <ul class="list-disc pl-5 space-y-1.5 text-[#3F3F46]">
+              <li><strong>Bước 1 — Giải nén:</strong> Giải nén file tải về để lấy thư mục <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">vact-exam-package-builder</code> (đã có sẵn <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">SKILL.md</code>, <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">rules/AGENTS.md</code>, script Python cắt ảnh/kiểm tra ZIP và template JSON).</li>
+              <li><strong>Antigravity (IDE / App / CLI):</strong> Chạy <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">agy plugin install .\vact-exam-package-builder</code> hoặc chép thư mục vào <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">%USERPROFILE%\.gemini\config\plugins\</code> (hoặc <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">&lt;workspace&gt;\.agents\plugins\</code>), mở lại workspace chứa 2 file <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">DE_VACT.pdf</code> &amp; <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">GIAI_VACT.pdf</code> rồi gọi <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">/vact-exam-package</code>.</li>
+              <li><strong>Claude Code, Codex, Cursor &amp; các Agent khác:</strong> Đặt thư mục <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">vact-exam-package-builder</code> vào cùng thư mục chứa PDF (hoặc trỏ đường dẫn tới plugin) và nhắn agent: <em>“Đọc <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">vact-exam-package-builder/skills/vact-exam-package/SKILL.md</code> và <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">rules/AGENTS.md</code>, rồi xử lý các file PDF trong thư mục này thành file ZIP V-ACT hoàn chỉnh.”</em></li>
+              <li><strong>Bước cuối — Nạp lên web:</strong> Khi agent chạy xong và kiểm tra đạt (<code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">validate_vact_package.py</code> báo PASS), bạn chọn file <code class="px-1 py-0.5 rounded bg-[#F3EFE6] font-mono text-[11px]">.zip</code> kết quả ở nút chọn tệp bên dưới để nạp vào trình biên tập và lưu vào thư viện.</li>
+            </ul>
           </div>
           <div class="flex flex-wrap items-center gap-3">
             <input type="file" accept=".zip,application/zip,application/x-zip-compressed" @change="handlePackageUpload($event)" :disabled="isImportingPackage" class="text-xs text-[#18181B] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#1F7A5C] file:text-white hover:file:bg-[#176148]" />
@@ -2043,26 +2063,55 @@
             </div>
           </div>
 
-          <div class="p-4 rounded-xl bg-[#F3EFE6] border border-[#E5E0D5] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div class="space-y-1">
-              <label class="block text-xs font-bold uppercase tracking-wider text-[#18181B]">Chọn File PDF Đáp Án (hoặc Đề)</label>
-              <input type="file" accept="application/pdf" @change="handlePdfUpload($event)" :disabled="isParsingPdf"
-                class="text-xs text-[#52525B] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#18181B] file:text-[#FBF9F5] hover:file:bg-[#27272A]" />
-              <p x-show="pdfTotalPages > 0" class="text-xs text-[#52525B] font-medium"
-                x-text="'Đã nạp PDF: ' + pdfTotalPages + ' trang. Batch 2 trang chồng lấn 1 trang (1–2, 2–3, 3–4...) để giữ ngữ cảnh câu hỏi vắt qua trang.'"></p>
+          <div class="p-4 rounded-xl bg-[#F3EFE6] border border-[#E5E0D5] space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="block text-xs font-bold uppercase tracking-wider text-[#18181B]">Chế độ nạp PDF (theo chuẩn vact-exam-package)</label>
+              <div class="inline-flex flex-wrap rounded-xl bg-white p-1 border border-[#E5E0D5] gap-1">
+                <button type="button" @click="switchPdfSourceMode('combined')" :disabled="isParsingPdf"
+                  :class="pdfSourceMode === 'combined' ? 'bg-[#18181B] text-[#FBF9F5]' : 'text-[#52525B] hover:text-[#18181B]'"
+                  class="px-3 py-1 rounded-lg text-xs font-semibold transition">
+                  1 File Gộp (Đề + Giải)
+                </button>
+                <button type="button" @click="switchPdfSourceMode('question')" :disabled="isParsingPdf"
+                  :class="pdfSourceMode === 'question' ? 'bg-[#18181B] text-[#FBF9F5]' : 'text-[#52525B] hover:text-[#18181B]'"
+                  class="px-3 py-1 rounded-lg text-xs font-semibold transition">
+                  File Đề Thi (DE_VACT)
+                  <span x-show="pdfSlots.question.totalPages > 0" class="ml-1 text-[10px] text-[#6EE7B7]" x-text="'(' + pdfSlots.question.totalPages + 'tr)'"></span>
+                </button>
+                <button type="button" @click="switchPdfSourceMode('solution')" :disabled="isParsingPdf"
+                  :class="pdfSourceMode === 'solution' ? 'bg-[#18181B] text-[#FBF9F5]' : 'text-[#52525B] hover:text-[#18181B]'"
+                  class="px-3 py-1 rounded-lg text-xs font-semibold transition">
+                  File Lời Giải (GIAI_VACT)
+                  <span x-show="pdfSlots.solution.totalPages > 0" class="ml-1 text-[10px] text-[#6EE7B7]" x-text="'(' + pdfSlots.solution.totalPages + 'tr)'"></span>
+                </button>
+              </div>
             </div>
 
-            <div x-show="pdfTotalPages > 0" class="flex flex-wrap items-center gap-2">
-              <div class="flex items-center gap-1.5 text-xs text-[#52525B]">
-                <span>Từ trang:</span>
-                <input type="number" x-model.number="pdfStartPage" min="1" :max="pdfTotalPages" class="vact-input w-16 px-2 py-1.5 text-center font-mono font-bold" />
-                <span>đến:</span>
-                <input type="number" x-model.number="pdfEndPage" min="1" :max="pdfTotalPages" class="vact-input w-16 px-2 py-1.5 text-center font-mono font-bold" />
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div class="space-y-1">
+                <p class="text-[11px] text-[#52525B]" x-text="pdfSourceMode === 'question'
+                  ? 'Nguồn chuẩn cho đề bài, đoạn đọc hiểu, phương án A–D và hình vẽ câu hỏi (không tự bịa đáp án).'
+                  : (pdfSourceMode === 'solution'
+                    ? 'Nguồn chuẩn cho đáp án đúng, lời giải chi tiết và hình minh họa lời giải (không ghi đè hình đề gốc).'
+                    : 'Quét 1 file gộp cả đề và lời giải; AI tự tách riêng hình đề và hình lời giải.')"></p>
+                <input type="file" accept="application/pdf" @change="handlePdfUpload($event)" :disabled="isParsingPdf"
+                  class="text-xs text-[#52525B] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#18181B] file:text-[#FBF9F5] hover:file:bg-[#27272A]" />
+                <p x-show="pdfTotalPages > 0" class="text-xs text-[#52525B] font-medium"
+                  x-text="'Đang mở [' + (pdfSlots[pdfSourceMode]?.name || 'PDF') + ']: ' + pdfTotalPages + ' trang. Batch 2 trang chồng lấn 1 trang (1–2, 2–3…) giữ ngữ cảnh vắt trang.'"></p>
               </div>
-              <button @click="runAiPdfExtraction()" :disabled="isParsingPdf"
-                class="vact-btn-primary px-4 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-40">
-                <span x-text="isParsingPdf ? 'Đang quét & cắt ảnh...' : 'Bắt đầu Quét AI & Tự Cắt Ảnh'"></span>
-              </button>
+
+              <div x-show="pdfTotalPages > 0" class="flex flex-wrap items-center gap-2">
+                <div class="flex items-center gap-1.5 text-xs text-[#52525B]">
+                  <span>Từ trang:</span>
+                  <input type="number" x-model.number="pdfStartPage" min="1" :max="pdfTotalPages" class="vact-input w-16 px-2 py-1.5 text-center font-mono font-bold" />
+                  <span>đến:</span>
+                  <input type="number" x-model.number="pdfEndPage" min="1" :max="pdfTotalPages" class="vact-input w-16 px-2 py-1.5 text-center font-mono font-bold" />
+                </div>
+                <button @click="runAiPdfExtraction()" :disabled="isParsingPdf"
+                  class="vact-btn-primary px-4 py-2.5 rounded-xl text-xs font-semibold disabled:opacity-40">
+                  <span x-text="isParsingPdf ? 'Đang quét & cắt ảnh...' : (pdfSourceMode === 'question' ? 'Quét Đề Thi' : (pdfSourceMode === 'solution' ? 'Quét Lời Giải & Ghép' : 'Bắt đầu Quét AI & Tự Cắt Ảnh'))"></span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -2085,10 +2134,29 @@
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E5E0D5]">
-            <div class="text-sm font-bold text-[#18181B]">
-              Tổng số câu hiện có trong đề: <span class="font-mono tabular-nums text-[#C83228]" x-text="editorExam.questions.length"></span> câu
+            <div class="space-y-1">
+              <div class="text-sm font-bold text-[#18181B]">
+                Tổng số câu hiện có trong đề: <span class="font-mono tabular-nums text-[#C83228]" x-text="editorExam.questions.length"></span> câu
+                <span x-show="countNeedsReviewQuestions() > 0" class="ml-2 px-2 py-0.5 rounded-md bg-[#FBF6E9] border border-[#E5D9BC] text-[#8E6518] text-xs font-semibold">
+                  <span x-text="countNeedsReviewQuestions()"></span> câu NEEDS_REVIEW
+                </span>
+              </div>
+              <div x-show="editorExam.questions.length > 0" class="flex flex-wrap gap-2 text-[11px] text-[#52525B] font-mono">
+                <span x-text="'TV: ' + editorExam.questions.filter(q => q.section === 'Tiếng Việt').length + '/30'"></span>
+                <span>•</span>
+                <span x-text="'TA: ' + editorExam.questions.filter(q => q.section === 'Tiếng Anh').length + '/30'"></span>
+                <span>•</span>
+                <span x-text="'Toán: ' + editorExam.questions.filter(q => q.section === 'Toán học').length + '/30'"></span>
+                <span>•</span>
+                <span x-text="'KH: ' + editorExam.questions.filter(q => q.section === 'Tư duy khoa học').length + '/30'"></span>
+              </div>
             </div>
-            <div class="flex flex-wrap gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" x-show="editorExam.questions.length > 0" @click="showNeedsReviewOnly = !showNeedsReviewOnly"
+                :class="showNeedsReviewOnly ? 'bg-[#8E6518] text-white border-[#8E6518]' : 'bg-white text-[#52525B] border-[#D0C8B8]'"
+                class="px-3 py-2 rounded-xl border text-xs font-semibold transition">
+                <span x-text="showNeedsReviewOnly ? 'Đang lọc: Chỉ câu cần sửa' : 'Lọc câu NEEDS_REVIEW'"></span>
+              </button>
               <button @click="addBlankQuestion()" class="vact-btn-ghost px-3.5 py-2 rounded-xl text-xs font-semibold">
                 + Thêm 1 câu thủ công
               </button>
@@ -2102,7 +2170,14 @@
         <!-- Danh sách câu hỏi đã bóc để Admin kiểm duyệt / sửa nhanh -->
         <div class="space-y-4">
           <template x-for="(q, idx) in editorExam.questions" :key="idx">
-            <div class="vact-card rounded-2xl p-5 space-y-3">
+            <div x-show="!showNeedsReviewOnly || isQuestionNeedsReview(q)" class="vact-card rounded-2xl p-5 space-y-3"
+              :class="isQuestionNeedsReview(q) ? 'border-[#E5D9BC] ring-1 ring-[#E5D9BC]' : ''">
+              <div x-show="getQuestionIssues(q).length > 0" class="p-2.5 rounded-xl bg-[#FBF6E9] border border-[#E5D9BC] text-[11px] text-[#8E6518] space-y-0.5">
+                <div class="font-bold">NEEDS_REVIEW — Cần kiểm tra trước khi lưu:</div>
+                <template x-for="(issue, iIdx) in getQuestionIssues(q)" :key="iIdx">
+                  <div x-text="'• ' + issue"></div>
+                </template>
+              </div>
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="text-xs font-semibold text-[#52525B]">Câu số:</span>
@@ -3620,6 +3695,13 @@
 
         // Admin Importer & PDF.js
         editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, source_id: '', questions: [] },
+        pdfSourceMode: 'combined',
+        pdfSlots: {
+          combined: { name: '', totalPages: 0, startPage: 1, endPage: 1 },
+          question: { name: '', totalPages: 0, startPage: 1, endPage: 1 },
+          solution: { name: '', totalPages: 0, startPage: 1, endPage: 1 }
+        },
+        showNeedsReviewOnly: false,
         pdfTotalPages: 0,
         pdfStartPage: 1,
         pdfEndPage: 1,
@@ -3632,6 +3714,7 @@
         isImportingPackage: false,
         packageImportStatus: '',
         packageImportWarnings: [],
+        showPluginGuide: false,
 
         // Manual Crop Modal
         cropModalOpen: false,
@@ -6933,6 +7016,7 @@
           this.pdfFailedStartPage = null;
           this.pdfFailedEndPage = null;
           this.pdfRunEndPage = null;
+          this.showNeedsReviewOnly = false;
           this.packageImportStatus = '';
           this.packageImportWarnings = [];
           this.activeTab = 'admin';
@@ -7030,10 +7114,29 @@
           }
         },
 
+        switchPdfSourceMode(mode) {
+          if (this.isParsingPdf) return;
+          if (this.pdfSourceMode && this.pdfSlots[this.pdfSourceMode]) {
+            this.pdfSlots[this.pdfSourceMode].startPage = this.pdfStartPage;
+            this.pdfSlots[this.pdfSourceMode].endPage = this.pdfEndPage;
+          }
+          this.pdfSourceMode = mode;
+          const docs = window.__vactPdfDocs || {};
+          window.__vactPdfDocument = docs[mode] || null;
+          const slot = this.pdfSlots[mode] || { totalPages: 0, startPage: 1, endPage: 1 };
+          this.pdfTotalPages = slot.totalPages || 0;
+          this.pdfStartPage = slot.startPage || 1;
+          this.pdfEndPage = slot.endPage || Math.max(1, this.pdfTotalPages);
+          this.parseErrorText = '';
+          this.pdfFailedStartPage = null;
+          this.pdfFailedEndPage = null;
+        },
+
         async handlePdfUpload(event) {
           if (this.isParsingPdf) return alert('Đang quét PDF. Hãy đợi batch hiện tại kết thúc trước khi thay file.');
           const file = event.target.files[0];
           if (!file) return;
+          const mode = this.pdfSourceMode || 'combined';
           this.parseStatusText = '';
           this.parseErrorText = '';
           this.pdfFailedStartPage = null;
@@ -7062,8 +7165,9 @@
 
             // PDFDocumentProxy uses JavaScript private fields. Alpine wraps its reactive
             // state in Proxy objects, so never place a PDF.js instance inside `this`.
-            // Keep it on window and only store primitive UI values in Alpine state.
-            const previousPdf = window.__vactPdfDocument;
+            window.__vactPdfDocs = window.__vactPdfDocs || { combined: null, question: null, solution: null };
+            const previousPdf = window.__vactPdfDocs[mode];
+            window.__vactPdfDocs[mode] = null;
             window.__vactPdfDocument = null;
             if (previousPdf && typeof previousPdf.destroy === 'function') {
               try { await previousPdf.destroy(); } catch (_) { /* previous worker may already be closed */ }
@@ -7072,24 +7176,33 @@
             const arrayBuffer = await file.arrayBuffer();
             pdfLoadingTask = pdfjs.getDocument({ data: new Uint8Array(arrayBuffer) });
             const loadedPdf = await pdfLoadingTask.promise;
+            window.__vactPdfDocs[mode] = loadedPdf;
             window.__vactPdfDocument = loadedPdf;
             this.pdfTotalPages = loadedPdf.numPages;
             this.pdfStartPage = 1;
             this.pdfEndPage = this.pdfTotalPages;
+            this.pdfSlots[mode] = {
+              name: file.name,
+              totalPages: loadedPdf.numPages,
+              startPage: 1,
+              endPage: loadedPdf.numPages
+            };
             if (this.pdfTotalPages > 300) alert('PDF có hơn 300 trang. Nên chọn từng khoảng trang nhỏ để tránh quá tải trình duyệt.');
           } catch (e) {
-            if (window.__vactPdfDocument && typeof window.__vactPdfDocument.destroy === 'function') {
-              try { await window.__vactPdfDocument.destroy(); } catch (_) { /* ignore cleanup errors */ }
+            if (window.__vactPdfDocs?.[mode] && typeof window.__vactPdfDocs[mode].destroy === 'function') {
+              try { await window.__vactPdfDocs[mode].destroy(); } catch (_) { /* ignore cleanup errors */ }
             } else if (pdfLoadingTask && typeof pdfLoadingTask.destroy === 'function') {
               try { await pdfLoadingTask.destroy(); } catch (_) { /* ignore cleanup errors */ }
             }
+            if (window.__vactPdfDocs) window.__vactPdfDocs[mode] = null;
             window.__vactPdfDocument = null;
             this.pdfTotalPages = 0;
+            this.pdfSlots[mode] = { name: '', totalPages: 0, startPage: 1, endPage: 1 };
             alert('Không thể đọc PDF: ' + e.message);
           }
         },
 
-        async renderPdfPageToCanvas(pageNum, scale = 1.6) {
+        async renderPdfPageToCanvas(pageNum, scale = 2.0) {
           const pdfDoc = window.__vactPdfDocument;
           if (!pdfDoc) throw new Error('Không có tài liệu PDF đang mở. Vui lòng tải lại file.');
           const page = await pdfDoc.getPage(pageNum);
@@ -7099,9 +7212,23 @@
           canvas.height = viewport.height;
           await page.render({ canvas, viewport }).promise;
 
+          // Downscale image sent to Vision API if wider than 1400px while keeping high-res canvas for cropping
+          let aiImageB64;
+          const maxAiWidth = 1400;
+          if (canvas.width > maxAiWidth) {
+            const ratio = maxAiWidth / canvas.width;
+            const aiCanvas = document.createElement('canvas');
+            aiCanvas.width = maxAiWidth;
+            aiCanvas.height = Math.round(canvas.height * ratio);
+            aiCanvas.getContext('2d').drawImage(canvas, 0, 0, aiCanvas.width, aiCanvas.height);
+            aiImageB64 = aiCanvas.toDataURL('image/jpeg', 0.82);
+          } else {
+            aiImageB64 = canvas.toDataURL('image/jpeg', 0.82);
+          }
+
           const textContent = await page.getTextContent();
           const pageText = textContent.items.map(it => it.str).join(' ');
-          return { canvas, pageText };
+          return { canvas, aiImageB64, pageText };
         },
 
         cropCanvasBoundingBoxToWebp(sourceCanvas, box) {
@@ -7133,7 +7260,38 @@
           return out.toDataURL('image/webp', 0.82);
         },
 
-        mergeExtractedPdfQuestion(existing, incoming) {
+        getQuestionIssues(q) {
+          const issues = [];
+          const n = Number(q?.number);
+          const expectedSection = n >= 1 && n <= 30 ? 'Tiếng Việt'
+            : (n >= 31 && n <= 60 ? 'Tiếng Anh'
+              : (n >= 61 && n <= 90 ? 'Toán học'
+                : (n >= 91 && n <= 120 ? 'Tư duy khoa học' : '')));
+          if (!Number.isInteger(n) || !expectedSection) issues.push('Số câu không hợp lệ (1–120)');
+          else if (q.section !== expectedSection) issues.push(`Phân môn nên là "${expectedSection}"`);
+          if (!String(q?.stem || '').trim()) issues.push('Thiếu nội dung câu hỏi');
+          const missingOpts = ['A', 'B', 'C', 'D'].filter(k => !String(q?.options?.[k] ?? '').trim());
+          if (missingOpts.length) issues.push(`Thiếu phương án ${missingOpts.join(', ')}`);
+          if (!['A', 'B', 'C', 'D'].includes(String(q?.correct_answer || '').toUpperCase())) issues.push('Chưa có đáp án đúng');
+          if (q?.answer_conflict) issues.push('AI đọc đáp án không thống nhất giữa các batch');
+          // Merge any server-reported structural/LaTeX/underline issues (skipping stale missing-field warnings already resolved)
+          const serverIssues = Array.isArray(q?.quality_issues) ? q.quality_issues : [];
+          for (const si of serverIssues) {
+            if (si.startsWith('Thiếu nội dung') || si.startsWith('Thiếu phương án') || si.startsWith('Chưa có đáp án')) continue;
+            if (!issues.includes(si)) issues.push(si);
+          }
+          return issues;
+        },
+
+        isQuestionNeedsReview(q) {
+          return this.getQuestionIssues(q).length > 0;
+        },
+
+        countNeedsReviewQuestions() {
+          return (this.editorExam?.questions || []).filter(q => this.isQuestionNeedsReview(q)).length;
+        },
+
+        mergeExtractedPdfQuestion(existing, incoming, sourceMode = 'combined') {
           const textLength = (value) => String(value || '').trim().length;
           const completeness = (q) => {
             const opts = q.options || {};
@@ -7152,24 +7310,65 @@
           const preferred = completeness(incoming) > completeness(existing) ? incoming : existing;
           const secondary = preferred === incoming ? existing : incoming;
           const merged = { ...secondary, ...preferred };
-          merged.passage = textLength(preferred.passage) >= textLength(secondary.passage) ? preferred.passage : secondary.passage;
-          merged.stem = textLength(preferred.stem) >= textLength(secondary.stem) ? preferred.stem : secondary.stem;
-          merged.explanation = textLength(preferred.explanation) >= textLength(secondary.explanation) ? preferred.explanation : secondary.explanation;
-          merged.options = {};
-          for (const key of ['A', 'B', 'C', 'D']) {
-            merged.options[key] = textLength(preferred.options?.[key]) >= textLength(secondary.options?.[key])
-              ? (preferred.options?.[key] || '') : (secondary.options?.[key] || '');
+
+          if (sourceMode === 'question') {
+            // Question PDF is authoritative for passage, stem, options, and question image
+            merged.passage = textLength(incoming.passage) >= textLength(existing.passage) || !existing.passage ? (incoming.passage || existing.passage || '') : existing.passage;
+            merged.stem = textLength(incoming.stem) >= textLength(existing.stem) ? incoming.stem : existing.stem;
+            merged.options = {};
+            for (const key of ['A', 'B', 'C', 'D']) {
+              merged.options[key] = textLength(incoming.options?.[key]) >= textLength(existing.options?.[key])
+                ? (incoming.options?.[key] || '') : (existing.options?.[key] || '');
+            }
+            merged.correct_answer = ['A', 'B', 'C', 'D'].includes(String(existing.correct_answer || '').toUpperCase())
+              ? existing.correct_answer : (incoming.correct_answer || '');
+            merged.explanation = textLength(existing.explanation) >= textLength(incoming.explanation) ? existing.explanation : incoming.explanation;
+            merged.image_data = incoming.image_data || existing.image_data || null;
+            merged.explanation_image_data = existing.explanation_image_data || null;
+          } else if (sourceMode === 'solution') {
+            // Solution PDF is authoritative for correct_answer, explanation, and explanation_image_data; never overwrite question image_data
+            merged.passage = textLength(existing.passage) ? existing.passage : (incoming.passage || '');
+            merged.stem = textLength(existing.stem) ? existing.stem : (incoming.stem || '');
+            merged.options = {};
+            for (const key of ['A', 'B', 'C', 'D']) {
+              merged.options[key] = textLength(existing.options?.[key]) ? existing.options[key] : (incoming.options?.[key] || '');
+            }
+            const existingAnswer = String(existing.correct_answer || '').toUpperCase();
+            const incomingAnswer = String(incoming.correct_answer || '').toUpperCase();
+            const hasAnswerConflict = ['A', 'B', 'C', 'D'].includes(existingAnswer)
+              && ['A', 'B', 'C', 'D'].includes(incomingAnswer)
+              && existingAnswer !== incomingAnswer;
+            merged.answer_conflict = Boolean(existing.answer_conflict || incoming.answer_conflict || hasAnswerConflict);
+            merged.correct_answer = ['A', 'B', 'C', 'D'].includes(incomingAnswer) ? incomingAnswer : existingAnswer;
+            merged.explanation = textLength(incoming.explanation) >= textLength(existing.explanation) ? incoming.explanation : existing.explanation;
+            merged.image_data = existing.image_data || null;
+            merged.explanation_image_data = incoming.explanation_image_data || existing.explanation_image_data || null;
+          } else {
+            merged.passage = textLength(preferred.passage) >= textLength(secondary.passage) ? preferred.passage : secondary.passage;
+            merged.stem = textLength(preferred.stem) >= textLength(secondary.stem) ? preferred.stem : secondary.stem;
+            merged.explanation = textLength(preferred.explanation) >= textLength(secondary.explanation) ? preferred.explanation : secondary.explanation;
+            merged.options = {};
+            for (const key of ['A', 'B', 'C', 'D']) {
+              merged.options[key] = textLength(preferred.options?.[key]) >= textLength(secondary.options?.[key])
+                ? (preferred.options?.[key] || '') : (secondary.options?.[key] || '');
+            }
+            const existingAnswer = String(existing.correct_answer || '').toUpperCase();
+            const incomingAnswer = String(incoming.correct_answer || '').toUpperCase();
+            const hasAnswerConflict = ['A', 'B', 'C', 'D'].includes(existingAnswer)
+              && ['A', 'B', 'C', 'D'].includes(incomingAnswer)
+              && existingAnswer !== incomingAnswer;
+            merged.answer_conflict = Boolean(existing.answer_conflict || incoming.answer_conflict || hasAnswerConflict);
+            merged.correct_answer = ['A', 'B', 'C', 'D'].includes(String(preferred.correct_answer || '').toUpperCase())
+              ? preferred.correct_answer : (secondary.correct_answer || '');
+            merged.image_data = incoming.image_data || existing.image_data || null;
+            merged.explanation_image_data = incoming.explanation_image_data || existing.explanation_image_data || null;
           }
-          const existingAnswer = String(existing.correct_answer || '').toUpperCase();
-          const incomingAnswer = String(incoming.correct_answer || '').toUpperCase();
-          const hasAnswerConflict = ['A', 'B', 'C', 'D'].includes(existingAnswer)
-            && ['A', 'B', 'C', 'D'].includes(incomingAnswer)
-            && existingAnswer !== incomingAnswer;
-          merged.answer_conflict = Boolean(existing.answer_conflict || incoming.answer_conflict || hasAnswerConflict);
-          merged.correct_answer = ['A', 'B', 'C', 'D'].includes(String(preferred.correct_answer || '').toUpperCase())
-            ? preferred.correct_answer : (secondary.correct_answer || '');
-          merged.image_data = incoming.image_data || existing.image_data || null;
-          merged.explanation_image_data = incoming.explanation_image_data || existing.explanation_image_data || null;
+          // Merge quality issues from the richer/incoming source
+          const combinedIssues = new Set([
+            ...(Array.isArray(existing.quality_issues) ? existing.quality_issues : []),
+            ...(Array.isArray(incoming.quality_issues) ? incoming.quality_issues : [])
+          ]);
+          merged.quality_issues = Array.from(combinedIssues);
           return merged;
         },
 
@@ -7177,6 +7376,7 @@
           if (!window.__vactPdfDocument) return alert('Vui lòng chọn file PDF trước.');
           if (this.isParsingPdf) return;
           this.isParsingPdf = true;
+          const sourceMode = this.pdfSourceMode || 'combined';
           const selectedStart = Number.isInteger(startOverride) ? startOverride : this.pdfStartPage;
           const selectedEnd = Number.isInteger(endOverride) ? endOverride : this.pdfEndPage;
           const start = Math.max(1, Math.min(this.pdfTotalPages, Number(selectedStart) || 1));
@@ -7206,10 +7406,10 @@
 
               for (let cur = p; cur <= pEnd; cur++) {
                 pageNums.push(cur);
-                this.parseStatusText = `Đang đọc & dựng ảnh trang ${cur}/${end}…`;
-                const { canvas, pageText } = await this.renderPdfPageToCanvas(cur, 1.5);
+                this.parseStatusText = `Đang đọc & dựng ảnh trang ${cur}/${end} [${sourceMode}]…`;
+                const { canvas, aiImageB64, pageText } = await this.renderPdfPageToCanvas(cur, 2.0);
                 canvases.push(canvas);
-                imagesB64.push(canvas.toDataURL('image/jpeg', 0.78));
+                imagesB64.push(aiImageB64);
                 combinedText += `\n--- TRANG ${cur} ---\n` + pageText;
               }
 
@@ -7217,7 +7417,12 @@
               const resp = await fetch('/api/admin/parse-pdf-chunk', {
                 method: 'POST',
                 headers: this.headers(),
-                body: JSON.stringify({ raw_text: combinedText, page_images_b64: imagesB64, page_numbers: pageNums })
+                body: JSON.stringify({
+                  raw_text: combinedText,
+                  page_images_b64: imagesB64,
+                  page_numbers: pageNums,
+                  source_mode: sourceMode
+                })
               });
 
               const responseText = await resp.text();
@@ -7230,10 +7435,15 @@
               }
 
               for (const q of data.questions) {
-                let croppedWebp = null;
-                if (q.has_figure && Array.isArray(q.figure_box) && q.figure_box.length === 4) {
+                let croppedQuestionWebp = null;
+                if (sourceMode !== 'solution' && q.has_figure && Array.isArray(q.figure_box) && q.figure_box.length === 4) {
                   const pageIdx = Math.min(Math.max(0, Number(q.figure_page_index) || 0), canvases.length - 1);
-                  croppedWebp = this.cropCanvasBoundingBoxToWebp(canvases[pageIdx], q.figure_box);
+                  croppedQuestionWebp = this.cropCanvasBoundingBoxToWebp(canvases[pageIdx], q.figure_box);
+                }
+                let croppedExplanationWebp = null;
+                if (sourceMode !== 'question' && q.has_explanation_figure && Array.isArray(q.explanation_figure_box) && q.explanation_figure_box.length === 4) {
+                  const expPageIdx = Math.min(Math.max(0, Number(q.explanation_figure_page_index) || 0), canvases.length - 1);
+                  croppedExplanationWebp = this.cropCanvasBoundingBoxToWebp(canvases[expPageIdx], q.explanation_figure_box);
                 }
                 const normalizedQ = {
                   number: Number(q.number ?? 0),
@@ -7244,30 +7454,27 @@
                   correct_answer: String(q.correct_answer || '').trim().toUpperCase(),
                   explanation: q.explanation || '',
                   answer_conflict: false,
-                  image_data: croppedWebp
+                  image_data: croppedQuestionWebp,
+                  explanation_image_data: croppedExplanationWebp,
+                  quality_issues: Array.isArray(q.quality_issues) ? q.quality_issues : []
                 };
                 const existingIdx = this.editorExam.questions.findIndex(x => x.number === normalizedQ.number);
                 if (existingIdx >= 0) {
-                  // The page overlap intentionally returns duplicate question numbers.
-                  // Keep the richer cross-page extraction and preserve any figure already cropped.
-                  this.editorExam.questions[existingIdx] = this.mergeExtractedPdfQuestion(this.editorExam.questions[existingIdx], normalizedQ);
+                  this.editorExam.questions[existingIdx] = this.mergeExtractedPdfQuestion(
+                    this.editorExam.questions[existingIdx], normalizedQ, sourceMode
+                  );
                 } else {
                   this.editorExam.questions.push(normalizedQ);
                 }
               }
 
               this.editorExam.questions.sort((a, b) => a.number - b.number);
-              const needsReview = this.editorExam.questions.filter(q => {
-                const n = Number(q.number);
-                const expectedSection = n >= 1 && n <= 30 ? 'Tiếng Việt' : (n <= 60 && n >= 31 ? 'Tiếng Anh' : (n <= 90 && n >= 61 ? 'Toán học' : (n <= 120 && n >= 91 ? 'Tư duy khoa học' : '')));
-                const optionsMissing = ['A', 'B', 'C', 'D'].some(k => !String(q.options?.[k] ?? '').trim());
-                return !Number.isInteger(n) || !expectedSection || q.section !== expectedSection || !['A', 'B', 'C', 'D'].includes(q.correct_answer) || !String(q.stem || '').trim() || optionsMissing || Boolean(q.answer_conflict);
-              }).length;
+              const needsReview = this.countNeedsReviewQuestions();
               this.pdfFailedStartPage = null;
               this.pdfFailedEndPage = null;
-              this.parseStatusText = `Đã bóc xong trang ${pageNums.join(', ')} qua [${data.provider || 'AI Vision'}] — cửa sổ chồng lấn 1 trang, tổng ${this.editorExam.questions.length} câu đã hợp nhất. ${needsReview ? `CẦN KIỂM TRA ${needsReview} câu thiếu thông tin hoặc có đáp án không thống nhất giữa các batch; hãy đối chiếu PDF.` : 'Hãy rà lại nội dung, đáp án và hình trước khi lưu.'}`;
+              this.parseStatusText = `Đã bóc xong trang ${pageNums.join(', ')} [${sourceMode}] qua [${data.provider || 'AI Vision'}] — tổng ${this.editorExam.questions.length} câu đã hợp nhất. ${needsReview ? `CẦN KIỂM TRA ${needsReview} câu NEEDS_REVIEW; hãy bật bộ lọc để rà lại.` : 'Tất cả câu đều đạt chuẩn kiểm tra!'}`;
             }
-            this.parseStatusText = `Hoàn tất quét trang ${start}–${end}. Tổng cộng ${this.editorExam.questions.length} câu trong trình biên tập.`;
+            this.parseStatusText = `Hoàn tất quét trang ${start}–${end} [${sourceMode}]. Tổng cộng ${this.editorExam.questions.length} câu trong trình biên tập.`;
           } catch (err) {
             this.pdfFailedStartPage = activeBatchStart;
             this.pdfFailedEndPage = activeBatchEnd;
@@ -7288,6 +7495,12 @@
 
         // Công cụ cắt ảnh trực quan (Lưới an toàn 2 giây)
         async openManualCropper(q, targetField = 'image_data') {
+          const docs = window.__vactPdfDocs || {};
+          if (targetField === 'image_data' && docs.question && this.pdfSourceMode !== 'question') {
+            this.switchPdfSourceMode('question');
+          } else if (targetField === 'explanation_image_data' && docs.solution && this.pdfSourceMode !== 'solution') {
+            this.switchPdfSourceMode('solution');
+          }
           this.cropTargetQuestion = q;
           this.cropTargetField = targetField;
           this.cropModalOpen = true;

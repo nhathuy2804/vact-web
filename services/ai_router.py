@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from services.latex_guard import sanitize_latex, validate_latex
+from services.pdf_normalizer import normalize_and_audit_pdf_questions
 
 # Re-export and import dependencies from app
 from app import (
@@ -501,15 +502,47 @@ class AIRouter:
         )
 
     @classmethod
-    async def parse_pdf_chunk(cls, db: Session, raw_text: str, page_images_b64: List[str], page_numbers: List[int]) -> dict:
+    async def parse_pdf_chunk(
+        cls,
+        db: Session,
+        raw_text: str,
+        page_images_b64: List[str],
+        page_numbers: List[int],
+        source_mode: str = "combined",
+    ) -> dict:
         """
-        Tác vụ 1: Quét cụm trang PDF Đáp Án (kết hợp Ảnh trang PDF + Text Layer) để bóc câu hỏi,
-        công thức LaTeX, đáp án đúng, lời giải VÀ tọa độ hình vẽ [ymin, xmin, ymax, xmax] (0-1000).
+        Tác vụ 1: Quét cụm trang PDF (kết hợp Ảnh trang PDF + Text Layer) theo chuẩn vact-exam-package
+        để bóc câu hỏi, công thức LaTeX, đáp án đúng, lời giải VÀ tách riêng tọa độ hình câu hỏi / hình lời giải.
         """
         keys = cls.get_keys(db)
-        prompt = f"""Bạn là hệ thống số hóa đề thi Đánh giá năng lực ĐHQG TP.HCM (V-ACT) chuyên nghiệp.
+        mode_instruction = {
+            "question": (
+                "VAI TRÒ FILE HIỆN TẠI: ĐÂY LÀ FILE ĐỀ THI GỐC (Question PDF).\n"
+                "- Nguồn chuẩn cho `passage`, `stem`, `options`, và hình vẽ câu hỏi (`figure_box`).\n"
+                "- KHÔNG tự suy đoán hay bịa `correct_answer` hoặc `explanation` nếu trang đề không in đáp án/lời giải (hãy để chuỗi rỗng `\"\"`).\n"
+                "- Không cắt nhầm bảng đáp án/lời giải nếu có; chỉ cắt hình vẽ thuộc đề bài vào `figure_box`."
+            ),
+            "solution": (
+                "VAI TRÒ FILE HIỆN TẠI: ĐÂY LÀ FILE ĐÁP ÁN / LỜI GIẢI (Solution PDF).\n"
+                "- Nguồn chuẩn cho `correct_answer`, `explanation`, và hình vẽ minh họa lời giải (`explanation_figure_box`).\n"
+                "- TUYỆT ĐỐI KHÔNG gắn hình vẽ chỉ có trong file lời giải vào `figure_box` (luôn đặt `has_figure: false`, `figure_box: null` ở chế độ này).\n"
+                "- Mọi hình vẽ hình học, đồ thị, bảng biến thiên, sơ đồ trong phần lời giải phải đặt vào `has_explanation_figure: true` và `explanation_figure_box`.\n"
+                "- Nếu trang lời giải chỉ có số câu + đáp án + lời giải (không in lại đề/4 phương án), cứ để `stem`/`options` rỗng nếu không có; hệ thống sẽ tự ghép với file Đề thi."
+            ),
+        }.get(
+            source_mode,
+            (
+                "VAI TRÒ FILE HIỆN TẠI: FILE GỘP ĐỀ + LỜI GIẢI (Combined PDF).\n"
+                "- Tách rạch ròi hình vẽ thuộc đề bài (`figure_box`) và hình vẽ/đồ thị chỉ xuất hiện trong phần `Lời giải` (`explanation_figure_box`).\n"
+                "- Tuyệt đối không đưa hình minh họa của phần lời giải vào `figure_box` của câu hỏi."
+            ),
+        )
+
+        prompt = f"""Bạn là hệ thống số hóa đề thi Đánh giá năng lực ĐHQG TP.HCM (V-ACT) theo chuẩn vact-exam-package.
 Tôi gửi cho bạn {len(page_images_b64)} hình ảnh của các trang PDF (tương ứng trang {page_numbers}) cùng với văn bản thô trích xuất được.
 Lưu ý: Trên trang có thể có watermark 'LUYỆN THI ĐÁNH GIÁ NĂNG LỰC - TEAM EMPIRE' đè lên chữ. Hãy đối chiếu ảnh với văn bản thô; không tự suy đoán ký tự, đáp án hoặc dữ kiện bị che khuất.
+
+{mode_instruction}
 
 NHIỆM VỤ:
 Hãy trích xuất TẤT CẢ các câu hỏi trắc nghiệm xuất hiện trong các trang này và trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (không bọc ngoài bằng lời chào):
@@ -518,46 +551,52 @@ QUAN TRỌNG VỀ CÂU HỎI VẮT QUA HAI TRANG:
 - Các batch được gửi theo cửa sổ 2 trang CHỒNG LẤN một trang (ví dụ: 1–2, 2–3, 3–4), vì vậy một trang có thể xuất hiện ở hai batch liên tiếp.
 - Hãy đọc hai trang như một vùng nội dung liên tục. Nếu câu hỏi bắt đầu ở trang đầu và phần thân, dữ kiện, bảng hoặc phương án tiếp tục ở trang sau, phải ghép chúng thành MỘT câu hỏi hoàn chỉnh.
 - Không coi phần chữ ở đầu trang sau là một câu hỏi mới nếu đó là phần tiếp nối rõ ràng của câu trước.
-- Nếu một câu chỉ xuất hiện một phần trong batch nhưng phần còn lại có thể ở trang liền kề ngoài batch, chỉ trích xuất những phần chắc chắn; không tự điền nội dung thiếu. Batch chồng lấn kế tiếp sẽ cung cấp ngữ cảnh bổ sung.
-- Nếu một câu hỏi xuất hiện lại trong trang chồng lấn, vẫn trả về cùng số câu và nội dung tốt nhất có thể đọc được; hệ thống sẽ hợp nhất bản trùng theo mức độ đầy đủ, không tạo thêm câu.
+- Nếu một câu chỉ xuất hiện một phần trong batch nhưng phần còn lại có thể ở trang liền kề ngoài batch, chỉ trích xuất những phần chắc chắn; không tự điền nội dung thiếu.
+- Nếu một câu hỏi xuất hiện lại trong trang chồng lấn, vẫn trả về cùng số câu và nội dung tốt nhất có thể đọc được; hệ thống sẽ hợp nhất bản trùng theo mức độ đầy đủ.
 
 {{
   "questions": [
     {{
       "number": 68,
       "section": "Tiếng Việt | Tiếng Anh | Toán học | Tư duy khoa học",
-      "passage": "Đoạn văn / thông tin chung nếu câu hỏi này thuộc chùm câu hỏi 'Dựa vào thông tin dưới đây...'. Giữ nguyên phân đoạn bằng \\n\\n và xuống dòng \\n; giữ chữ IN ĐẬM bằng **chữ đậm** và chữ GẠCH CHÂN bằng <u>chữ gạch chân</u> (đặc biệt các từ in đậm để quy chiếu trong bài đọc hiểu). Nếu có bảng số liệu trong đoạn thông tin, hãy biểu diễn bảng bằng Markdown Table chuẩn. Nếu câu đơn lẻ thì để chuỗi rỗng ''",
-      "stem": "Nội dung câu hỏi (bỏ chữ '[EMPIRE TEAM]' ở đầu câu). Giữ nguyên định dạng IN ĐẬM bằng **...** và GẠCH CHÂN bằng <u>...</u> (VD câu tìm lỗi sai Tiếng Anh: '<u>which</u> ... <u>is</u> ... <u>require</u> ... <u>rather than</u>'). MỌI công thức toán/lý/hóa phải viết ở định dạng LaTeX kẹp giữa dấu $...$ hoặc $$...$$.",
+      "passage": "Đoạn văn / thông tin chung nếu câu hỏi này thuộc chùm câu hỏi 'Dựa vào thông tin dưới đây...'. Giữ nguyên phân đoạn bằng \\n\\n giữa các đoạn văn và \\n giữa các dòng thơ/hội thoại/bảng; KHÔNG gộp thành 1 dòng dài. Giữ chữ IN ĐẬM bằng **chữ đậm** và chữ GẠCH CHÂN bằng <u>chữ gạch chân</u>. Nếu có bảng số liệu, biểu diễn bằng Markdown Table chuẩn. Nếu câu đơn lẻ thì để ''",
+      "stem": "Nội dung câu hỏi nguyên văn (bỏ '[EMPIRE TEAM]' và 'Câu X:' ở đầu câu, không để sót dấu ** lẻ). Giữ nguyên **in đậm** và <u>gạch chân</u>. MỌI công thức toán/lý/hóa viết bằng LaTeX trong $...$ hoặc $$...$$.",
       "options": {{
-        "A": "Nội dung đáp án A (có LaTeX nếu là công thức; giữ **...** hoặc <u>...</u> nếu có)",
+        "A": "Nội dung đáp án A (KHÔNG dính 'Lời giải:', 'Đáp án:', hay đoạn dẫn câu sau)",
         "B": "Nội dung đáp án B",
         "C": "Nội dung đáp án C",
         "D": "Nội dung đáp án D"
       }},
-      "correct_answer": "A hoặc B hoặc C hoặc D (Quan sát kỹ chữ cái được tô màu đỏ/vàng, gạch chân, hoặc dòng 'Đáp án: X', 'Chọn X' ở cuối lời giải)",
-      "explanation": "Toàn bộ lời giải chi tiết (nếu có trong trang). Công thức viết dạng LaTeX $...$. Có thể dùng **...** hoặc <u>...</u> để giữ nhấn mạnh.",
-      "has_figure": true,
+      "correct_answer": "A hoặc B hoặc C hoặc D (hoặc '' nếu file đề không có đáp án; nếu đề lỗi không có đáp án đúng thì đặt 'A' và thêm '**(Đề sai: không có đáp án đúng, mặc định chọn A)**' vào cuối stem)",
+      "explanation": "Toàn bộ lời giải chi tiết (nếu có trong trang, không dính đoạn dẫn câu tiếp theo). Công thức viết dạng LaTeX $...$.",
+      "has_figure": false,
       "figure_page_index": 0,
-      "figure_box": [ymin, xmin, ymax, xmax]
+      "figure_box": null,
+      "has_explanation_figure": false,
+      "explanation_figure_page_index": 0,
+      "explanation_figure_box": null
     }}
   ]
 }}
 
-QUY TẮC ĐỊNH DẠNG IN ĐẬM & GẠCH CHÂN (BẮT BUỘC GIỮ ĐÚNG ĐỀ GỐC):
-- Nếu trong ảnh trang đề có từ/cụm từ **in đậm** (ví dụ từ quy chiếu như `**There**`, `**it**`, từ nhấn mạnh `**không**`, tiêu đề đoạn...), hãy bọc chính xác bằng `**từ đó**`.
-- Nếu trong ảnh trang đề có từ/cụm từ **gạch chân** (đặc biệt câu Tiếng Anh tìm lỗi sai có A, B, C, D gạch chân dưới câu/cụm từ, hoặc câu Tiếng Việt/Khoa học có phần gạch chân), hãy bọc chính xác phần được gạch chân bằng `<u>cụm từ</u>` (KHÔNG dùng `__cụm từ__` vì dễ nhầm với in đậm hoặc công thức toán).
-- Với câu tìm lỗi sai Tiếng Anh có chữ cái A, B, C, D ghi nhỏ ngay dưới các cụm gạch chân trong câu gốc: giữ nguyên thẻ `<u>...</u>` trong `stem` (và nếu phương án A/B/C/D trong `options` lặp lại từ/cụm từ đó thì ghi đúng nội dung phương án, không tự thêm chữ A/B/C/D vào nội dung phương án).
+QUY TẮC ĐỊNH DẠNG IN ĐẬM, GẠCH CHÂN & LATEX HYGIENE:
+- **In đậm**: bọc bằng `**từ đó**` (ví dụ từ quy chiếu `**There**`, `**it**`, từ nhấn mạnh `**không**`).
+- **Gạch chân**: bọc bằng `<u>cụm từ</u>` (đặc biệt câu Tiếng Anh tìm lỗi sai; TUYỆT ĐỐI KHÔNG dùng `__cụm từ__`). Trong câu tìm lỗi sai Tiếng Anh, giữ `<u>...</u>` trong `stem`, còn `options` A–D chỉ ghi cụm từ tương ứng (không tự thêm tiền tố `A.`, `B.`).
+- **Toán học (Câu 61–90) LaTeX Hygiene (BẮT BUỘC)**:
+  + Dựng lại toàn bộ công thức từ ẢNH trang PDF, không copy ký tự lỗi font OCR.
+  + KHÔNG ĐƯỢC để từ khóa toán học (`sin`, `cos`, `tan`, `cot`, `log`, `ln`, `lim`, `sqrt`, `frac`) trần ngoài dấu `$...$`, kể cả trong cụm tiếng Việt (ví dụ: viết `định lý $\\sin$` thay vì `định lý sin`).
+  + KHÔNG ĐƯỢC để toán tử trần (`=`, `×`, `÷`, `≤`, `≥`, `⇒`, `⇔`) ngoài dấu `$...$` trong `stem`, `options`, `explanation` của phần Toán học (ví dụ: viết `Tổng số cách là: $3 \\times 4 = 12$` thay vì `Tổng số cách = 3 × 4 = 12`).
 
-QUY TẮC QUAN TRỌNG VỀ PHÂN LOẠI PHẦN THI (section):
-- Câu 1 đến 30: "Tiếng Việt"
-- Câu 31 đến 60: "Tiếng Anh"
-- Câu 61 đến 90: "Toán học"
-- Câu 91 đến 120: "Tư duy khoa học"
+QUY TẮC PHÂN LOẠI PHẦN THI (section):
+- Câu 1–30: "Tiếng Việt"
+- Câu 31–60: "Tiếng Anh"
+- Câu 61–90: "Toán học"
+- Câu 91–120: "Tư duy khoa học"
 
-QUY TẮC TỰ ĐỘNG CẮT HÌNH VẼ (figure_box):
-- Chỉ đặt "has_figure": true khi câu hỏi hoặc lời giải có HÌNH VẼ HÌNH HỌC, ĐỒ THỊ HÀM SỐ, BẢNG BIẾN THIÊN VẼ TAY, BIỂU ĐỒ TRÒN/CỘT, HÌNH ỐNG ĐONG THÍ NGHIỆM, SƠ ĐỒ TIẾN HÓA (KHÔNG tính logo vương miện EMPIRE TEAM ở góc).
-- Nếu có hình vẽ, "figure_page_index" là chỉ số bức ảnh trong cụm trang gửi lên (bắt đầu từ 0, 1, 2...), và "figure_box" là tọa độ [ymin, xmin, ymax, xmax] theo thang chuẩn hóa từ 0 đến 1000 bao trọn hình vẽ đó (lấy dư lề trắng xung quanh khoảng 15 đơn vị để không mất chữ ký hiệu đỉnh A, B, C, O, x, y).
-- Nếu câu hỏi chỉ có công thức toán hoặc bảng số liệu chữ (đã chuyển sang Markdown Table), đặt "has_figure": false và "figure_box": null.
+QUY TẮC TỰ ĐỘNG CẮT HÌNH VẼ (tọa độ [ymin, xmin, ymax, xmax] thang 0–1000, lấy dư lề ~15 đơn vị):
+- `figure_box`: CHỈ dùng cho hình vẽ thuộc ĐỀ BÀI (hình học, đồ thị, biểu đồ, ống đong, sơ đồ thí nghiệm...; bỏ qua logo EMPIRE TEAM).
+- `explanation_figure_box`: CHỈ dùng cho hình vẽ, đồ thị, bảng biến thiên, hình dựng phụ xuất hiện trong LỜI GIẢI.
+- Nếu câu hỏi chỉ có công thức hoặc bảng số liệu chữ (đã chuyển sang Markdown Table), đặt `has_figure: false`, `figure_box: null`.
 
 VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
 {raw_text[:18000]}
@@ -657,9 +696,13 @@ VĂN BẢN THÔ HỖ TRỢ ĐỐI CHIẾU:
                             raise ValueError("AI trả về mảng questions rỗng; sẽ thử lại hàng chờ Vision.")
                         if any(not isinstance(question, dict) for question in questions):
                             raise ValueError("Mảng questions có phần tử không phải object; sẽ thử lại hàng chờ Vision.")
+                        normalized_questions = normalize_and_audit_pdf_questions(
+                            questions, source_mode=source_mode
+                        )
                         return {
-                            "questions": questions,
+                            "questions": normalized_questions,
                             "provider": provider_label,
+                            "source_mode": source_mode,
                             "round": round_number,
                             "elapsed_seconds": round(time.monotonic() - started_at, 1)
                         }

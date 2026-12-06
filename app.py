@@ -20,7 +20,7 @@ import logging
 
 load_dotenv()
 logger = logging.getLogger("uvicorn.error")
-from typing import List, Optional, Dict, Any, Tuple
+from typing import List, Optional, Dict, Any, Tuple, Literal
 
 import httpx
 from fastapi import FastAPI, Depends, HTTPException, Header, Request, WebSocket, WebSocketDisconnect, BackgroundTasks
@@ -1471,6 +1471,7 @@ class ParseChunkRequest(BaseModel):
     raw_text: str = ""
     page_images_b64: List[str] = Field(default_factory=list)
     page_numbers: List[int] = Field(default_factory=list)
+    source_mode: Literal["combined", "question", "solution"] = "combined"
 
 
 class ExamSourceCreateRequest(BaseModel):
@@ -4153,7 +4154,9 @@ async def api_admin_parse_pdf_chunk(
         raise HTTPException(status_code=413, detail="Ảnh PDF quá lớn. Hãy giảm độ phân giải hoặc chia nhỏ file.")
     if any(not image.startswith("data:image/") for image in req.page_images_b64):
         raise HTTPException(status_code=400, detail="Dữ liệu ảnh PDF không hợp lệ.")
-    return await AIRouter.parse_pdf_chunk(db, req.raw_text, req.page_images_b64, req.page_numbers)
+    return await AIRouter.parse_pdf_chunk(
+        db, req.raw_text, req.page_images_b64, req.page_numbers, source_mode=req.source_mode
+    )
 
 
 @app.post("/api/admin/exams/import-package/preview")
