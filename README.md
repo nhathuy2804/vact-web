@@ -1,6 +1,36 @@
 # V-ACT Private Practice
 
-Website luyện đề V-ACT riêng tư: **FastAPI + HTML/Alpine.js + Supabase PostgreSQL**, có thể chạy local bằng SQLite. Hệ thống phục vụ nhóm học sinh ôn thi Đánh giá năng lực ĐHQG TP.HCM với đề 120 câu / 150 phút, chia bốn phần theo chuẩn 2026.
+Website luyện đề V-ACT riêng tư (Đánh giá năng lực ĐHQG TP.HCM — 120 câu / 150 phút): **FastAPI + HTML/Alpine.js**, hỗ trợ chạy **1-Click trên Windows kèm đồng bộ Google Drive** hoặc deploy cloud (**Supabase PostgreSQL + Render**).
+
+---
+
+## 📥 Dành cho người dùng phổ thông (Tải về & Chạy ngay trên Windows)
+
+Bạn **không cần cài đặt Python, Rclone hay bất kỳ công cụ lập trình nào**. Chỉ cần tải đúng **1 file duy nhất** dưới đây:
+
+> 👉 **[TẢI XUỐNG VACT_Launcher.bat (Windows 10/11)](https://github.com/nhathuy2804/vact-web/releases/latest/download/VACT_Launcher.bat)**
+
+### Hướng dẫn từng bước
+
+1. **Mở file vừa tải (`VACT_Launcher.bat`)**
+   - Bấm đúp để mở giao diện điều khiển (**không cần gõ lệnh terminal**).
+   - *(Lưu ý: Nếu Windows hiện cảnh báo SmartScreen `"Windows protected your PC"`, hãy bấm **More info** → **Run anyway**.)*
+
+2. **Thiết lập lần đầu (chỉ cần làm 1 lần duy nhất)**
+   Trong cửa sổ **V-ACT Portable Launcher**, bấm lần lượt 3 nút từ trên xuống:
+   - **Bước 1 — `1. Tải Python, Web & Rclone`:** Hệ thống tự động tải mã nguồn web, bộ Python chạy sẵn và công cụ đồng bộ về thư mục `VACT-Portable`, đồng thời tạo biểu tượng **`V-ACT Web`** ngoài màn hình Desktop để lần sau mở nhanh.
+   - **Bước 2 — `2. Đăng nhập Google Drive`:** Trình duyệt web sẽ tự động bật lên để bạn đăng nhập tài khoản Google của mình và bấm **Cho phép (Allow)**.
+     - *Bảo mật:* Ứng dụng chỉ xin quyền `drive.file` — chỉ đọc/ghi duy nhất dữ liệu do chính ứng dụng tạo trong thư mục `VACT-Data/vact.db` trên Drive của bạn, hoàn toàn không xem được các file cá nhân khác.
+   - **Bước 3 — `3. Đặt mật khẩu Web (.env)`:** Nhập mật khẩu cổng vào Web và mật khẩu tài khoản Quản trị (`admin`), mỗi mật khẩu tối thiểu **5 ký tự**.
+
+3. **Sử dụng hằng ngày**
+   - Mở **`V-ACT Web`** trên Desktop → bấm **`Bật Web & Kéo dữ liệu Drive`**.
+   - Dữ liệu làm bài mới nhất (`vact.db`) tự động được tải từ Google Drive về máy, trình duyệt tự mở trang web. Bạn cũng có thể copy link **LAN** hiện trên màn hình để mở trên điện thoại/máy tính bảng chung mạng Wi-Fi.
+   - **Khi dùng xong:** Bấm **`Tắt Web & Lưu lên Drive`** (hoặc bấm dấu `X` đóng cửa sổ Launcher) để hệ thống tắt server an toàn và tự động lưu dữ liệu mới nhất lên Google Drive.
+
+---
+
+> 💡 **Các phần bên dưới dành cho người dùng nâng cao / lập trình viên** muốn tìm hiểu tính năng chi tiết, cơ chế đồng bộ, chạy local thủ công hoặc deploy lên Render.
 
 - Giao diện và design system: xem [`DESIGN.md`](DESIGN.md).
 - Quy trình chuẩn hóa đề từ PDF: xem [`docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md`](docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md).
@@ -68,9 +98,18 @@ vact-web/
     └── crop_pdf_regions.py
 ```
 
+### Cơ chế bản Portable & Đồng bộ Google Drive (`VACT_Launcher.bat`)
+
+- **Không cần cài Python:** `VACT_Launcher.bat` (chạy giao diện WinForms qua PowerShell tích hợp sẵn trên Windows) tự tải gói repo (`main.zip`), tách phần web vào `VACT-Portable/vact-web/` và dùng trực tiếp bộ **Python Embeddable** (`python/python-3.14.10-embed-amd64/`) đã cài sẵn toàn bộ `requirements.txt`.
+- **Không cần cài Rclone thủ công:** Launcher tự tải `rclone.exe` từ `rclone.org` vào `VACT-Portable/rclone/`.
+- **Xác thực OAuth an toàn (`scope=drive.file`):** Khi người dùng bấm đăng nhập Google Drive, Launcher gọi `rclone config create gdrive drive scope=drive.file config_is_local=true`, tự mở trình duyệt để lấy OAuth token và lưu cục bộ tại `rclone/rclone.conf`. Quyền `drive.file` chỉ cho phép ứng dụng truy cập file do chính nó tạo (`gdrive:VACT-Data/vact.db`), không thấy dữ liệu cá nhân khác.
+- **Đồng bộ 2 chiều SQLite (`vact.db`):**
+  1. **Khi bấm Bật Web:** `rclone copy "gdrive:VACT-Data/vact.db" ...` (Pull bản mới nhất về máy) → khởi chạy `python.exe -m uvicorn app:app --host 0.0.0.0 --port 8000` (ẩn terminal) → hiển thị URL nội bộ (`127.0.0.1:8000`) và IPv4 LAN cho các thiết bị khác trong mạng Wi-Fi.
+  2. **Khi bấm Tắt Web (hoặc đóng cửa sổ):** Dừng tiến trình `uvicorn` an toàn → `rclone copy "...\vact.db" "gdrive:VACT-Data/"` (Push bản cập nhật lên Google Drive).
+
 ---
 
-## 3. Chạy local trên Windows
+## 3. Chạy local trên Windows (Thủ công)
 
 Yêu cầu Python 3.12.x. Mở PowerShell tại thư mục dự án:
 
