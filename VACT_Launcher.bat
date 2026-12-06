@@ -9,8 +9,19 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.Windows.Forms.Application]::EnableVisualStyles()
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$RepoZipUrl   = "https://github.com/nhathuy2804/vact-web/archive/refs/heads/main.zip"
-$RcloneZipUrl = "https://downloads.rclone.org/rclone-current-windows-amd64.zip"
+$RepoZipUrl = "https://github.com/nhathuy2804/vact-web/archive/refs/heads/main.zip"
+$RcloneFallbackUrl = "https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0-windows-amd64.zip"
+
+function Get-RcloneDownloadUrl {
+    try {
+        $wcApi = New-Object System.Net.WebClient
+        $wcApi.Headers.Add("User-Agent", "VACT-Launcher/1.0")
+        $json = $wcApi.DownloadString("https://api.github.com/repos/rclone/rclone/releases/latest") | ConvertFrom-Json
+        $asset = $json.assets | Where-Object { $_.name -like "*windows-amd64.zip" } | Select-Object -First 1
+        if ($asset -and $asset.browser_download_url) { return $asset.browser_download_url }
+    } catch {}
+    return $RcloneFallbackUrl
+}
 
 $SelfPath = $env:VACT_SELF
 $SelfDir  = Split-Path -Parent $SelfPath
@@ -438,7 +449,8 @@ $btnInstall.Add_Click({
             Refresh-UI
             return
         }
-        $lblStatus.Text = "Đang tải Rclone từ rclone.org..."
+        $lblStatus.Text = "Đang tải Rclone từ GitHub..."
+        $rcUrl = Get-RcloneDownloadUrl
         $wc2 = New-Object System.Net.WebClient
         $wc2.Headers.Add("User-Agent", "VACT-Launcher/1.0")
         $wc2.Add_DownloadProgressChanged({
@@ -452,8 +464,9 @@ $btnInstall.Add_Click({
             if ($e2.Error) {
                 $script:IsBusy = $false
                 $progress.Value = 0
-                $lblStatus.Text = "Lỗi tải Rclone: $($e2.Error.Message)"
-                [System.Windows.Forms.MessageBox]::Show($e2.Error.Message, "Lỗi tải Rclone", "OK", "Error") | Out-Null
+                $errMsg = if ($e2.Error.InnerException) { $e2.Error.InnerException.Message } else { $e2.Error.Message }
+                $lblStatus.Text = "Lỗi tải Rclone: $errMsg"
+                [System.Windows.Forms.MessageBox]::Show($errMsg, "Lỗi tải Rclone", "OK", "Error") | Out-Null
                 Refresh-UI
                 return
             }
@@ -473,7 +486,7 @@ $btnInstall.Add_Click({
                 Refresh-UI
             }
         })
-        $wc2.DownloadFileAsync([Uri]$RcloneZipUrl, $tmpRc)
+        $wc2.DownloadFileAsync([Uri]$rcUrl, $tmpRc)
     })
     $wc.DownloadFileAsync([Uri]$RepoZipUrl, $tmpRepo)
 })
