@@ -43,13 +43,51 @@ $PyRoot     = Join-Path $AppRoot "python"
 $RcloneDir  = Join-Path $AppRoot "rclone"
 $RcloneExe  = Join-Path $RcloneDir "rclone.exe"
 $RcloneConf = Join-Path $RcloneDir "rclone.conf"
+$OAuthClientFile = Join-Path $RcloneDir "oauth_client.json"
 $EnvFile    = Join-Path $WebDir ".env"
 $DbFile     = Join-Path $WebDir "vact.db"
 $LogFile    = Join-Path $AppRoot "vact_server.log"
 
 $script:ServerProc = $null
 $script:OAuthProc  = $null
+$script:OAuthMode  = $null
 $script:IsBusy     = $false
+$StorageModeFile   = Join-Path $AppRoot "storage_mode.txt"
+$CloudFolderName   = "VACT-Data"   # Thu muc chua vact.db tren moi remote Cloud
+$script:StorageMode = "dropbox"   # local | dropbox | onedrive | gdrive
+
+function Get-StorageProfiles {
+    return @(
+        [pscustomobject]@{ Key='local';    Label='Lưu local (không đồng bộ Cloud)'; RemoteType='';         RemoteName='';          NeedsClientId=$false; Complex=$false; Default=$false }
+        [pscustomobject]@{ Key='dropbox';  Label='Cloud: Dropbox (mặc định, dễ dàng, có thể đăng nhập bằng Google)'; RemoteType='dropbox'; RemoteName='vactcloud'; NeedsClientId=$false; Complex=$false; Default=$true }
+        [pscustomobject]@{ Key='onedrive'; Label='Cloud: OneDrive (Microsoft)';     RemoteType='onedrive'; RemoteName='vactcloud'; NeedsClientId=$false; Complex=$false; Default=$false }
+        # Google Drive dung ten remote 'gdrive' de tuong thich voi ban launcher cu.
+        [pscustomobject]@{ Key='gdrive';   Label='Cloud: Google Drive (phức tạp, KHÔNG khuyến khích - cần tự tạo Client ID)'; RemoteType='drive'; RemoteName='gdrive'; NeedsClientId=$true; Complex=$true; Default=$false }
+    )
+}
+
+function Get-StorageProfile([string]$Key) {
+    $p = Get-StorageProfiles | Where-Object { $_.Key -eq $Key } | Select-Object -First 1
+    if ($p) { return $p }
+    return (Get-StorageProfiles | Where-Object { $_.Default } | Select-Object -First 1)
+}
+
+function Load-StorageMode {
+    if (Test-Path $StorageModeFile) {
+        $v = (Get-Content -LiteralPath $StorageModeFile -Raw -Encoding UTF8 -ErrorAction SilentlyContinue).Trim()
+        if ($v -in @('local','dropbox','onedrive','gdrive')) { return $v }
+    }
+    return 'dropbox'
+}
+
+function Save-StorageMode([string]$Mode) {
+    try {
+        New-Item -ItemType Directory -Path $AppRoot -Force | Out-Null
+        [System.IO.File]::WriteAllText($StorageModeFile, $Mode, (New-Object System.Text.UTF8Encoding($false)))
+    } catch {}
+}
+
+$script:StorageMode = Load-StorageMode
 
 function Get-PythonExe {
     $preferred = Join-Path $PyRoot "python-3.14.10-embed-amd64\python.exe"
@@ -59,10 +97,50 @@ function Get-PythonExe {
     return $null
 }
 
+function Get-RcloneRemoteName([string]$Mode) {
+    if (-not $Mode) { $Mode = $script:StorageMode }
+    $p = Get-StorageProfile $Mode
+    if ($p.RemoteName) { return [string]$p.RemoteName }
+    return 'vactcloud'
+}
+
+function Get-StorageLabel([string]$Mode) {
+    if (-not $Mode) { $Mode = $script:StorageMode }
+    switch ($Mode) {
+        'local'    { return 'Local (không Cloud)' }
+        'dropbox'  { return 'Dropbox' }
+        'onedrive' { return 'OneDrive' }
+        'gdrive'   { return 'Google Drive' }
+        default    { return $Mode }
+    }
+}
+
+function Get-CloudRemotePath([string]$FileName) {
+    # Luu vact.db trong thu muc VACT-Data cua remote (rclone tu tao thu muc khi tai len).
+    $remote = Get-RcloneRemoteName $script:StorageMode
+    return ("{0}:{1}/{2}" -f $remote, $CloudFolderName, $FileName)
+}
+
+function Get-ConfigRemoteType([string]$Remote) {
+    # Tra ve 'type' cua remote trong rclone.conf (vd: dropbox, onedrive, drive) hoac "" neu chua co.
+    if (-not (Test-Path $RcloneConf)) { return "" }
+    $txt = Get-Content -LiteralPath $RcloneConf -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+    if (-not $txt) { return "" }
+    $pattern = '(?ms)^\[' + [regex]::Escape($Remote) + '\]\s*\r?\n(.*?)(?=^\[|\z)'
+    $match = [regex]::Match($txt, $pattern)
+    if (-not $match.Success) { return "" }
+    $tm = [regex]::Match($match.Groups[1].Value, '(?m)^\s*type\s*=\s*(\S+)')
+    if ($tm.Success) { return $tm.Groups[1].Value.Trim().ToLowerInvariant() }
+    return ""
+}
+
 function Test-DriveReady {
+    if ($script:StorageMode -eq 'local') { return $false }
     if (-not (Test-Path $RcloneExe) -or -not (Test-Path $RcloneConf)) { return $false }
-    $txt = Get-Content -LiteralPath $RcloneConf -Raw -ErrorAction SilentlyContinue
-    return ($txt -match '\[gdrive\]')
+    $profile = Get-StorageProfile $script:StorageMode
+    $type = Get-ConfigRemoteType ([string]$profile.RemoteName)
+    # Remote phai dung loai (dropbox/onedrive/drive), tranh nham khi doi nha cung cap.
+    return ($type -eq ([string]$profile.RemoteType).ToLowerInvariant())
 }
 
 function Get-LanUrls {
@@ -83,186 +161,376 @@ function Get-LanUrls {
     return ($urls -join "  |  ")
 }
 
+# --- UI helpers (bo goc, the trang, nut phang co hieu ung hover) ---
+function New-RoundedPath([System.Drawing.RectangleF]$Rect, [float]$Radius) {
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = $Radius * 2
+    $path.AddArc($Rect.X, $Rect.Y, $d, $d, 180, 90)
+    $path.AddArc($Rect.Right - $d, $Rect.Y, $d, $d, 270, 90)
+    $path.AddArc($Rect.Right - $d, $Rect.Bottom - $d, $d, $d, 0, 90)
+    $path.AddArc($Rect.X, $Rect.Bottom - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
+    return $path
+}
+
+function Set-RoundedRegion($Control, [int]$Radius) {
+    if ($Control.Width -le 0 -or $Control.Height -le 0) { return }
+    $rect = New-Object System.Drawing.RectangleF(0, 0, [float]$Control.Width, [float]$Control.Height)
+    $path = New-RoundedPath $rect ([float]$Radius)
+    $Control.Region = New-Object System.Drawing.Region($path)
+    $path.Dispose()
+}
+
+function New-Card([int]$X, [int]$Y, [int]$W, [int]$H) {
+    $card = New-Object System.Windows.Forms.Panel
+    $card.Location = New-Object System.Drawing.Point($X, $Y)
+    $card.Size = New-Object System.Drawing.Size($W, $H)
+    $card.BackColor = [System.Drawing.Color]::White
+    $card.Add_Paint({
+        param($s, $e)
+        $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $rect = New-Object System.Drawing.RectangleF(0.5, 0.5, [float]($s.Width - 1), [float]($s.Height - 1))
+        $path = New-RoundedPath $rect ([float]10)
+        $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(226, 232, 240), 1)
+        $e.Graphics.DrawPath($pen, $path)
+        $pen.Dispose()
+        $path.Dispose()
+    })
+    Set-RoundedRegion $card 10
+    return $card
+}
+
+function Add-CardTitle($Card, [string]$Text) {
+    $lbl = New-Object System.Windows.Forms.Label
+    $lbl.Text = $Text
+    $lbl.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+    $lbl.ForeColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+    $lbl.Location = New-Object System.Drawing.Point(18, 12)
+    $lbl.Size = New-Object System.Drawing.Size(($Card.Width - 36), 20)
+    $Card.Controls.Add($lbl)
+    return $lbl
+}
+
+function Set-FlatButton($Button, $Back, $Fore, $Hover, $Pressed, [int]$Radius = 8) {
+    $Button.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $Button.FlatAppearance.BorderSize = 0
+    $Button.BackColor = $Back
+    $Button.ForeColor = $Fore
+    $Button.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $Button.Tag = @{ Normal = $Back; Hover = $Hover; Pressed = $Pressed }
+    $Button.Add_MouseEnter({ param($s, $e) if ($s.Enabled) { $s.BackColor = [System.Drawing.Color]$s.Tag.Hover } })
+    $Button.Add_MouseLeave({ param($s, $e) $s.BackColor = [System.Drawing.Color]$s.Tag.Normal })
+    $Button.Add_MouseDown({ param($s, $e) if ($s.Enabled) { $s.BackColor = [System.Drawing.Color]$s.Tag.Pressed } })
+    $Button.Add_MouseUp({ param($s, $e) if ($s.Enabled) { $s.BackColor = [System.Drawing.Color]$s.Tag.Normal } })
+    Set-RoundedRegion $Button $Radius
+}
+
 # --- UI Setup ---
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "V-ACT Portable Launcher"
-$form.Size = New-Object System.Drawing.Size(540, 560)
+$form.ClientSize = New-Object System.Drawing.Size(540, 672)
 $form.StartPosition = "CenterScreen"
-$form.FormBorderStyle = "FixedDialog"
+$form.FormBorderStyle = "FixedSingle"
 $form.MaximizeBox = $false
-$form.BackColor = [System.Drawing.Color]::FromArgb(248, 250, 252)
-$form.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+$form.BackColor = [System.Drawing.Color]::FromArgb(244, 246, 251)
+$form.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 
-$lblTitle = New-Object System.Windows.Forms.Label
-$lblTitle.Text = "V-ACT Web Portable & Google Drive Sync"
-$lblTitle.Font = New-Object System.Drawing.Font("Segoe UI", 13, [System.Drawing.FontStyle]::Bold)
-$lblTitle.ForeColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
-$lblTitle.Location = New-Object System.Drawing.Point(20, 16)
-$lblTitle.Size = New-Object System.Drawing.Size(490, 28)
-$form.Controls.Add($lblTitle)
+# Header gradient
+$header = New-Object System.Windows.Forms.Panel
+$header.Location = New-Object System.Drawing.Point(20, 18)
+$header.Size = New-Object System.Drawing.Size(500, 100)
+$header.BackColor = [System.Drawing.Color]::FromArgb(79, 70, 229)
+$header.Add_Paint({
+    param($s, $e)
+    $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $e.Graphics.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+    $rect = New-Object System.Drawing.Rectangle(0, 0, $s.Width, $s.Height)
+    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, [System.Drawing.Color]::FromArgb(79, 70, 229), [System.Drawing.Color]::FromArgb(147, 51, 234), 0)
+    $e.Graphics.FillRectangle($brush, $rect)
+    $brush.Dispose()
 
-$lblSub = New-Object System.Windows.Forms.Label
-$lblSub.Text = "Thư mục cài đặt: $AppRoot"
-$lblSub.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
-$lblSub.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
-$lblSub.Location = New-Object System.Drawing.Point(20, 46)
-$lblSub.Size = New-Object System.Drawing.Size(490, 20)
-$form.Controls.Add($lblSub)
+    $glow = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(30, 255, 255, 255))
+    $e.Graphics.FillEllipse($glow, ($s.Width - 130), -70, 190, 190)
+    $e.Graphics.FillEllipse($glow, ($s.Width - 78), 42, 130, 130)
+    $glow.Dispose()
 
-# Status Group
-$grpStatus = New-Object System.Windows.Forms.GroupBox
-$grpStatus.Text = "Trạng thái hệ thống"
-$grpStatus.Location = New-Object System.Drawing.Point(20, 74)
-$grpStatus.Size = New-Object System.Drawing.Size(485, 105)
+    $titleFont = New-Object System.Drawing.Font("Segoe UI", 20, [System.Drawing.FontStyle]::Bold)
+    $subFont   = New-Object System.Drawing.Font("Segoe UI", 9)
+    $pathFont  = New-Object System.Drawing.Font("Segoe UI", 8)
+    $badgeFont = New-Object System.Drawing.Font("Segoe UI", 7.5, [System.Drawing.FontStyle]::Bold)
+    $white     = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $soft      = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(224, 231, 255))
+    $faint     = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(219, 234, 254))
+    $truncate  = New-Object System.Drawing.StringFormat
+    $truncate.Trimming = [System.Drawing.StringTrimming]::EllipsisCharacter
+    $center    = New-Object System.Drawing.StringFormat
+    $center.Alignment = [System.Drawing.StringAlignment]::Center
+    $center.LineAlignment = [System.Drawing.StringAlignment]::Center
+
+    $e.Graphics.DrawString("V-ACT Web", $titleFont, $white, 24, 8)
+    $e.Graphics.DrawString("Máy chủ web & đồng bộ dữ liệu Cloud", $subFont, $soft, 26, 50)
+    $pathRect = New-Object System.Drawing.RectangleF(26, 71, 330, 18)
+    $e.Graphics.DrawString("Thư mục: $AppRoot", $pathFont, $faint, $pathRect, $truncate)
+
+    # Badge "PORTABLE"
+    $badgeRect = New-Object System.Drawing.RectangleF(($s.Width - 104), 16, 82, 22)
+    $badgePath = New-RoundedPath $badgeRect ([float]11)
+    $badgeFill = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(38, 255, 255, 255))
+    $e.Graphics.FillPath($badgeFill, $badgePath)
+    $e.Graphics.DrawString("PORTABLE", $badgeFont, $white, $badgeRect, $center)
+
+    $badgeFill.Dispose(); $badgePath.Dispose(); $center.Dispose(); $truncate.Dispose()
+    $faint.Dispose(); $soft.Dispose(); $white.Dispose(); $badgeFont.Dispose()
+    $pathFont.Dispose(); $subFont.Dispose(); $titleFont.Dispose()
+})
+Set-RoundedRegion $header 14
+$form.Controls.Add($header)
+
+# Status Card
+$grpStatus = New-Card 20 128 500 124
 $form.Controls.Add($grpStatus)
+$null = Add-CardTitle $grpStatus "Trạng thái hệ thống"
 
-$lblEnvStat = New-Object System.Windows.Forms.Label
-$lblEnvStat.Location = New-Object System.Drawing.Point(14, 24)
-$lblEnvStat.Size = New-Object System.Drawing.Size(455, 22)
-$grpStatus.Controls.Add($lblEnvStat)
+function New-StatusRow($Card, [int]$Top, [string]$Name) {
+    $dot = New-Object System.Windows.Forms.Label
+    $dot.Text = "●"
+    $dot.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+    $dot.ForeColor = [System.Drawing.Color]::FromArgb(148, 163, 184)
+    $dot.Location = New-Object System.Drawing.Point(16, ($Top - 2))
+    $dot.Size = New-Object System.Drawing.Size(18, 20)
+    $Card.Controls.Add($dot)
 
-$lblDriveStat = New-Object System.Windows.Forms.Label
-$lblDriveStat.Location = New-Object System.Drawing.Point(14, 48)
-$lblDriveStat.Size = New-Object System.Drawing.Size(455, 22)
-$grpStatus.Controls.Add($lblDriveStat)
+    $lblName = New-Object System.Windows.Forms.Label
+    $lblName.Text = $Name
+    $lblName.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+    $lblName.Location = New-Object System.Drawing.Point(36, $Top)
+    $lblName.Size = New-Object System.Drawing.Size(112, 20)
+    $Card.Controls.Add($lblName)
 
-$lblPassStat = New-Object System.Windows.Forms.Label
-$lblPassStat.Location = New-Object System.Drawing.Point(14, 72)
-$lblPassStat.Size = New-Object System.Drawing.Size(455, 22)
-$grpStatus.Controls.Add($lblPassStat)
+    $lblValue = New-Object System.Windows.Forms.Label
+    $lblValue.Text = "Đang kiểm tra..."
+    $lblValue.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+    $lblValue.ForeColor = [System.Drawing.Color]::FromArgb(71, 85, 105)
+    $lblValue.Location = New-Object System.Drawing.Point(150, $Top)
+    $lblValue.Size = New-Object System.Drawing.Size(330, 20)
+    $Card.Controls.Add($lblValue)
 
-# Setup Buttons
-$grpSetup = New-Object System.Windows.Forms.GroupBox
-$grpSetup.Text = "Thiết lập lần đầu"
-$grpSetup.Location = New-Object System.Drawing.Point(20, 188)
-$grpSetup.Size = New-Object System.Drawing.Size(485, 128)
+    return [pscustomobject]@{ Dot = $dot; Value = $lblValue }
+}
+
+$rowEnv   = New-StatusRow $grpStatus 40 "Môi trường"
+$rowDrive = New-StatusRow $grpStatus 66 "Nơi lưu dữ liệu"
+$rowPass  = New-StatusRow $grpStatus 92 "Mật khẩu Web"
+$lblEnvStat   = $rowEnv.Value
+$lblDriveStat = $rowDrive.Value
+$lblPassStat  = $rowPass.Value
+
+# Setup Card
+$grpSetup = New-Card 20 262 500 168
 $form.Controls.Add($grpSetup)
+$null = Add-CardTitle $grpSetup "Thiết lập lần đầu"
 
 $btnInstall = New-Object System.Windows.Forms.Button
 $btnInstall.Text = "1. Tải Python, Web & Rclone"
-$btnInstall.Location = New-Object System.Drawing.Point(14, 26)
-$btnInstall.Size = New-Object System.Drawing.Size(222, 38)
-$btnInstall.FlatStyle = "Flat"
-$btnInstall.BackColor = [System.Drawing.Color]::White
+$btnInstall.Location = New-Object System.Drawing.Point(18, 38)
+$btnInstall.Size = New-Object System.Drawing.Size(224, 36)
+$btnInstall.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+Set-FlatButton $btnInstall ([System.Drawing.Color]::FromArgb(238, 242, 255)) ([System.Drawing.Color]::FromArgb(55, 48, 163)) ([System.Drawing.Color]::FromArgb(224, 231, 255)) ([System.Drawing.Color]::FromArgb(199, 210, 254))
 $grpSetup.Controls.Add($btnInstall)
 
+$lblStore = New-Object System.Windows.Forms.Label
+$lblStore.Text = "Nơi lưu dữ liệu"
+$lblStore.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+$lblStore.Location = New-Object System.Drawing.Point(18, 82)
+$lblStore.Size = New-Object System.Drawing.Size(116, 20)
+$grpSetup.Controls.Add($lblStore)
+
+$cmbStore = New-Object System.Windows.Forms.ComboBox
+$cmbStore.DropDownStyle = "DropDownList"
+$cmbStore.FlatStyle = "Flat"
+$cmbStore.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$cmbStore.Location = New-Object System.Drawing.Point(138, 79)
+$cmbStore.Size = New-Object System.Drawing.Size(344, 28)
+[void]$cmbStore.Items.Add("Lưu local (không đồng bộ Cloud)")
+[void]$cmbStore.Items.Add("Dropbox — mặc định, khuyến nghị")
+[void]$cmbStore.Items.Add("OneDrive (Microsoft)")
+[void]$cmbStore.Items.Add("Google Drive (phức tạp, không khuyến khích)")
+switch ($script:StorageMode) {
+    'local'    { $cmbStore.SelectedIndex = 0 }
+    'dropbox'  { $cmbStore.SelectedIndex = 1 }
+    'onedrive' { $cmbStore.SelectedIndex = 2 }
+    'gdrive'   { $cmbStore.SelectedIndex = 3 }
+    default    { $cmbStore.SelectedIndex = 1 }
+}
+$grpSetup.Controls.Add($cmbStore)
+
 $btnDrive = New-Object System.Windows.Forms.Button
-$btnDrive.Text = "2. Đăng nhập Google Drive"
-$btnDrive.Location = New-Object System.Drawing.Point(248, 26)
-$btnDrive.Size = New-Object System.Drawing.Size(222, 38)
-$btnDrive.FlatStyle = "Flat"
-$btnDrive.BackColor = [System.Drawing.Color]::White
+$btnDrive.Text = "2. Đăng nhập Cloud"
+$btnDrive.Location = New-Object System.Drawing.Point(258, 38)
+$btnDrive.Size = New-Object System.Drawing.Size(224, 36)
+$btnDrive.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+Set-FlatButton $btnDrive ([System.Drawing.Color]::FromArgb(238, 242, 255)) ([System.Drawing.Color]::FromArgb(55, 48, 163)) ([System.Drawing.Color]::FromArgb(224, 231, 255)) ([System.Drawing.Color]::FromArgb(199, 210, 254))
 $grpSetup.Controls.Add($btnDrive)
 
 $btnPass = New-Object System.Windows.Forms.Button
 $btnPass.Text = "3. Đặt mật khẩu Web (.env)"
-$btnPass.Location = New-Object System.Drawing.Point(14, 74)
-$btnPass.Size = New-Object System.Drawing.Size(456, 38)
-$btnPass.FlatStyle = "Flat"
-$btnPass.BackColor = [System.Drawing.Color]::White
+$btnPass.Location = New-Object System.Drawing.Point(18, 120)
+$btnPass.Size = New-Object System.Drawing.Size(464, 32)
+$btnPass.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+Set-FlatButton $btnPass ([System.Drawing.Color]::FromArgb(241, 245, 249)) ([System.Drawing.Color]::FromArgb(51, 65, 85)) ([System.Drawing.Color]::FromArgb(226, 232, 240)) ([System.Drawing.Color]::FromArgb(203, 213, 225))
 $grpSetup.Controls.Add($btnPass)
 
-# Control Group
-$grpRun = New-Object System.Windows.Forms.GroupBox
-$grpRun.Text = "Điều khiển Web & Đồng bộ Drive"
-$grpRun.Location = New-Object System.Drawing.Point(20, 326)
-$grpRun.Size = New-Object System.Drawing.Size(485, 132)
+# Run Card
+$grpRun = New-Card 20 440 500 152
 $form.Controls.Add($grpRun)
+$lblRunTitle = Add-CardTitle $grpRun "Điều khiển Web & đồng bộ dữ liệu"
 
 $btnStart = New-Object System.Windows.Forms.Button
-$btnStart.Text = "Bật Web & Kéo dữ liệu Drive"
-$btnStart.Location = New-Object System.Drawing.Point(14, 26)
-$btnStart.Size = New-Object System.Drawing.Size(222, 42)
-$btnStart.FlatStyle = "Flat"
-$btnStart.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
-$btnStart.ForeColor = [System.Drawing.Color]::White
-$btnStart.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+$btnStart.Text = "Bật Web"
+$btnStart.Location = New-Object System.Drawing.Point(18, 38)
+$btnStart.Size = New-Object System.Drawing.Size(226, 44)
+$btnStart.Font = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
+Set-FlatButton $btnStart ([System.Drawing.Color]::FromArgb(79, 70, 229)) ([System.Drawing.Color]::White) ([System.Drawing.Color]::FromArgb(67, 56, 202)) ([System.Drawing.Color]::FromArgb(55, 48, 163))
 $grpRun.Controls.Add($btnStart)
 
 $btnStop = New-Object System.Windows.Forms.Button
-$btnStop.Text = "Tắt Web & Lưu lên Drive"
-$btnStop.Location = New-Object System.Drawing.Point(248, 26)
-$btnStop.Size = New-Object System.Drawing.Size(145, 42)
-$btnStop.FlatStyle = "Flat"
-$btnStop.BackColor = [System.Drawing.Color]::FromArgb(220, 38, 38)
-$btnStop.ForeColor = [System.Drawing.Color]::White
+$btnStop.Text = "Tắt Web"
+$btnStop.Location = New-Object System.Drawing.Point(252, 38)
+$btnStop.Size = New-Object System.Drawing.Size(150, 44)
 $btnStop.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+Set-FlatButton $btnStop ([System.Drawing.Color]::FromArgb(239, 68, 68)) ([System.Drawing.Color]::White) ([System.Drawing.Color]::FromArgb(220, 38, 38)) ([System.Drawing.Color]::FromArgb(185, 28, 28))
 $btnStop.Enabled = $false
 $grpRun.Controls.Add($btnStop)
 
 $btnOpenBrowser = New-Object System.Windows.Forms.Button
 $btnOpenBrowser.Text = "Mở Web"
-$btnOpenBrowser.Location = New-Object System.Drawing.Point(400, 26)
-$btnOpenBrowser.Size = New-Object System.Drawing.Size(70, 42)
-$btnOpenBrowser.FlatStyle = "Flat"
-$btnOpenBrowser.BackColor = [System.Drawing.Color]::White
+$btnOpenBrowser.Location = New-Object System.Drawing.Point(410, 38)
+$btnOpenBrowser.Size = New-Object System.Drawing.Size(72, 44)
+$btnOpenBrowser.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+Set-FlatButton $btnOpenBrowser ([System.Drawing.Color]::FromArgb(241, 245, 249)) ([System.Drawing.Color]::FromArgb(51, 65, 85)) ([System.Drawing.Color]::FromArgb(226, 232, 240)) ([System.Drawing.Color]::FromArgb(203, 213, 225))
 $btnOpenBrowser.Enabled = $false
 $grpRun.Controls.Add($btnOpenBrowser)
 
 $txtUrls = New-Object System.Windows.Forms.TextBox
 $txtUrls.ReadOnly = $true
 $txtUrls.Text = "Địa chỉ LAN sẽ hiện ở đây khi bật server..."
-$txtUrls.Location = New-Object System.Drawing.Point(14, 82)
-$txtUrls.Size = New-Object System.Drawing.Size(456, 26)
-$txtUrls.BackColor = [System.Drawing.Color]::FromArgb(241, 245, 249)
+$txtUrls.Location = New-Object System.Drawing.Point(18, 92)
+$txtUrls.Size = New-Object System.Drawing.Size(300, 28)
+$txtUrls.BorderStyle = "FixedSingle"
+$txtUrls.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+$txtUrls.BackColor = [System.Drawing.Color]::FromArgb(248, 250, 252)
+$txtUrls.ForeColor = [System.Drawing.Color]::FromArgb(71, 85, 105)
 $grpRun.Controls.Add($txtUrls)
 
-# Progress & Log Footer
+$btnUpload = New-Object System.Windows.Forms.Button
+$btnUpload.Text = "Đẩy vact.db lên Cloud"
+$btnUpload.Location = New-Object System.Drawing.Point(326, 92)
+$btnUpload.Size = New-Object System.Drawing.Size(156, 28)
+$btnUpload.Font = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Bold)
+Set-FlatButton $btnUpload ([System.Drawing.Color]::FromArgb(241, 245, 249)) ([System.Drawing.Color]::FromArgb(51, 65, 85)) ([System.Drawing.Color]::FromArgb(226, 232, 240)) ([System.Drawing.Color]::FromArgb(203, 213, 225)) 6
+$btnUpload.Enabled = $false
+$grpRun.Controls.Add($btnUpload)
+
+$lblUrlHint = New-Object System.Windows.Forms.Label
+$lblUrlHint.Text = "Địa chỉ LAN dùng để mở Web từ điện thoại hoặc máy khác trong cùng mạng."
+$lblUrlHint.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+$lblUrlHint.Font = New-Object System.Drawing.Font("Segoe UI", 8)
+$lblUrlHint.Location = New-Object System.Drawing.Point(20, 124)
+$lblUrlHint.Size = New-Object System.Drawing.Size(462, 18)
+$grpRun.Controls.Add($lblUrlHint)
+
+# Footer: divider, progress & status
+$divider = New-Object System.Windows.Forms.Panel
+$divider.Location = New-Object System.Drawing.Point(20, 602)
+$divider.Size = New-Object System.Drawing.Size(500, 1)
+$divider.BackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
+$form.Controls.Add($divider)
+
 $progress = New-Object System.Windows.Forms.ProgressBar
-$progress.Location = New-Object System.Drawing.Point(20, 468)
-$progress.Size = New-Object System.Drawing.Size(485, 14)
+$progress.Location = New-Object System.Drawing.Point(20, 612)
+$progress.Size = New-Object System.Drawing.Size(500, 8)
 $progress.Style = "Continuous"
 $form.Controls.Add($progress)
 
 $lblStatus = New-Object System.Windows.Forms.Label
 $lblStatus.Text = "Sẵn sàng."
-$lblStatus.ForeColor = [System.Drawing.Color]::FromArgb(51, 65, 85)
-$lblStatus.Location = New-Object System.Drawing.Point(20, 488)
-$lblStatus.Size = New-Object System.Drawing.Size(485, 24)
+$lblStatus.ForeColor = [System.Drawing.Color]::FromArgb(71, 85, 105)
+$lblStatus.Location = New-Object System.Drawing.Point(20, 628)
+$lblStatus.Size = New-Object System.Drawing.Size(500, 36)
 $form.Controls.Add($lblStatus)
 
 function Refresh-UI {
-    $envOk   = ($null -ne (Get-PythonExe)) -and (Test-Path (Join-Path $WebDir "app.py")) -and (Test-Path $RcloneExe)
+    $mode    = $script:StorageMode
+    $modeLbl = Get-StorageLabel $mode
+    $envOk   = ($null -ne (Get-PythonExe)) -and (Test-Path (Join-Path $WebDir "app.py")) -and (($mode -eq 'local') -or (Test-Path $RcloneExe))
     $driveOk = Test-DriveReady
     $passOk  = Test-Path $EnvFile
     $running = ($null -ne $script:ServerProc) -and (-not $script:ServerProc.HasExited)
+    $green   = [System.Drawing.Color]::FromArgb(22, 163, 74)
+    $amber   = [System.Drawing.Color]::FromArgb(217, 119, 6)
 
     if ($envOk) {
-        $lblEnvStat.Text = "● Môi trường (Python, Web, Rclone): Đã sẵn sàng"
-        $lblEnvStat.ForeColor = [System.Drawing.Color]::FromArgb(22, 163, 74)
+        if ($mode -eq 'local') {
+            $lblEnvStat.Text = "Đã sẵn sàng (Python & Web)"
+        } else {
+            $lblEnvStat.Text = "Đã sẵn sàng (Python, Web, Rclone)"
+        }
+        $lblEnvStat.ForeColor = $green
+        $rowEnv.Dot.ForeColor = $green
         $btnInstall.Text = "1. Cập nhật / Tải lại từ Repo"
     } else {
-        $lblEnvStat.Text = "○ Môi trường (Python, Web, Rclone): Chưa cài đặt"
-        $lblEnvStat.ForeColor = [System.Drawing.Color]::FromArgb(217, 119, 6)
+        if ($mode -eq 'local') {
+            $lblEnvStat.Text = "Chưa cài đặt (Python & Web)"
+        } else {
+            $lblEnvStat.Text = "Chưa cài đặt (Python, Web, Rclone)"
+        }
+        $lblEnvStat.ForeColor = $amber
+        $rowEnv.Dot.ForeColor = $amber
         $btnInstall.Text = "1. Tải Python, Web & Rclone"
     }
 
-    if ($driveOk) {
-        $lblDriveStat.Text = "● Google Drive: Đã kết nối (scope: drive.file)"
-        $lblDriveStat.ForeColor = [System.Drawing.Color]::FromArgb(22, 163, 74)
-        $btnDrive.Text = "2. Đổi tài khoản Google Drive"
+    if ($mode -eq 'local') {
+        $lblDriveStat.Text = "Local (không đồng bộ Cloud)"
+        $lblDriveStat.ForeColor = $green
+        $rowDrive.Dot.ForeColor = $green
+        $btnDrive.Text = "2. Đăng nhập Cloud (không cần)"
+    } elseif ($driveOk) {
+        $lblDriveStat.Text = "Đã kết nối $modeLbl"
+        $lblDriveStat.ForeColor = $green
+        $rowDrive.Dot.ForeColor = $green
+        $btnDrive.Text = "2. Đổi tài khoản / Đăng nhập lại"
     } else {
-        $lblDriveStat.Text = "○ Google Drive: Chưa đăng nhập"
-        $lblDriveStat.ForeColor = [System.Drawing.Color]::FromArgb(217, 119, 6)
-        $btnDrive.Text = "2. Đăng nhập Google Drive"
+        $lblDriveStat.Text = "Chưa đăng nhập $modeLbl"
+        $lblDriveStat.ForeColor = $amber
+        $rowDrive.Dot.ForeColor = $amber
+        $btnDrive.Text = "2. Đăng nhập $modeLbl"
     }
 
     if ($passOk) {
-        $lblPassStat.Text = "● Cấu hình mật khẩu (.env): Đã thiết lập"
-        $lblPassStat.ForeColor = [System.Drawing.Color]::FromArgb(22, 163, 74)
+        $lblPassStat.Text = "Đã thiết lập (.env)"
+        $lblPassStat.ForeColor = $green
+        $rowPass.Dot.ForeColor = $green
         $btnPass.Text = "3. Đổi mật khẩu Web (.env)"
     } else {
-        $lblPassStat.Text = "○ Cấu hình mật khẩu (.env): Chưa thiết lập"
-        $lblPassStat.ForeColor = [System.Drawing.Color]::FromArgb(217, 119, 6)
+        $lblPassStat.Text = "Chưa thiết lập (.env)"
+        $lblPassStat.ForeColor = $amber
+        $rowPass.Dot.ForeColor = $amber
         $btnPass.Text = "3. Đặt mật khẩu Web (.env)"
     }
 
+    $btnStart.Text  = if ($mode -eq 'local') { "Bật Web (Local)" } else { "Bật Web & Kéo dữ liệu" }
+    $btnStop.Text   = if ($mode -eq 'local') { "Tắt Web" } else { "Tắt Web & Lưu lên Cloud" }
+    $btnUpload.Text = "Đẩy vact.db lên Cloud"
+    $lblRunTitle.Text = if ($mode -eq 'local') { "Điều khiển Web (Local)" } else { "Điều khiển Web & đồng bộ Cloud ($modeLbl)" }
+
     $btnInstall.Enabled     = (-not $script:IsBusy) -and (-not $running)
-    $btnDrive.Enabled       = (-not $script:IsBusy) -and (-not $running) -and (Test-Path $RcloneExe)
+    $cmbStore.Enabled       = (-not $script:IsBusy) -and (-not $running)
+    $btnDrive.Enabled       = (-not $script:IsBusy) -and (-not $running) -and (Test-Path $RcloneExe) -and ($mode -ne 'local')
     $btnPass.Enabled        = (-not $script:IsBusy) -and (-not $running) -and (Test-Path $WebDir)
     $btnStart.Enabled       = (-not $script:IsBusy) -and (-not $running) -and $envOk -and $passOk
     $btnStop.Enabled        = (-not $script:IsBusy) -and $running
     $btnOpenBrowser.Enabled = $running
+    $btnUpload.Enabled      = (-not $script:IsBusy) -and (-not $running) -and (Test-Path $RcloneExe) -and ($mode -ne 'local')
 }
 
 function Set-EnvFile([string]$SitePass, [string]$AdminPass) {
@@ -305,44 +573,62 @@ function Set-EnvFile([string]$SitePass, [string]$AdminPass) {
 function Show-PasswordDialog {
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = "Thiết lập mật khẩu (.env)"
-    $dlg.Size = New-Object System.Drawing.Size(380, 230)
+    $dlg.ClientSize = New-Object System.Drawing.Size(392, 264)
     $dlg.StartPosition = "CenterParent"
     $dlg.FormBorderStyle = "FixedDialog"
     $dlg.MaximizeBox = $false
     $dlg.MinimizeBox = $false
     $dlg.Font = $form.Font
+    $dlg.BackColor = [System.Drawing.Color]::FromArgb(244, 246, 251)
+
+    $lblHead = New-Object System.Windows.Forms.Label
+    $lblHead.Text = "Đặt mật khẩu truy cập Web"
+    $lblHead.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+    $lblHead.ForeColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+    $lblHead.Location = New-Object System.Drawing.Point(20, 16)
+    $lblHead.Size = New-Object System.Drawing.Size(352, 26)
+    $dlg.Controls.Add($lblHead)
+
+    $lblHeadSub = New-Object System.Windows.Forms.Label
+    $lblHeadSub.Text = "Thông tin được lưu vào file .env, dùng để đăng nhập web trên máy này."
+    $lblHeadSub.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+    $lblHeadSub.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+    $lblHeadSub.Location = New-Object System.Drawing.Point(20, 44)
+    $lblHeadSub.Size = New-Object System.Drawing.Size(352, 20)
+    $dlg.Controls.Add($lblHeadSub)
 
     $l1 = New-Object System.Windows.Forms.Label
-    $l1.Text = "Mật khẩu cổng Web (tối thiểu 5 ký tự):"
-    $l1.Location = New-Object System.Drawing.Point(16, 16)
-    $l1.Size = New-Object System.Drawing.Size(330, 20)
+    $l1.Text = "Mật khẩu cổng Web (tối thiểu 5 ký tự)"
+    $l1.Location = New-Object System.Drawing.Point(20, 76)
+    $l1.Size = New-Object System.Drawing.Size(352, 20)
     $dlg.Controls.Add($l1)
 
     $t1 = New-Object System.Windows.Forms.TextBox
     $t1.UseSystemPasswordChar = $true
-    $t1.Location = New-Object System.Drawing.Point(16, 38)
-    $t1.Size = New-Object System.Drawing.Size(330, 26)
+    $t1.Location = New-Object System.Drawing.Point(20, 98)
+    $t1.Size = New-Object System.Drawing.Size(352, 28)
+    $t1.BorderStyle = "FixedSingle"
     $dlg.Controls.Add($t1)
 
     $l2 = New-Object System.Windows.Forms.Label
-    $l2.Text = "Mật khẩu Admin (tối thiểu 5 ký tự):"
-    $l2.Location = New-Object System.Drawing.Point(16, 76)
-    $l2.Size = New-Object System.Drawing.Size(330, 20)
+    $l2.Text = "Mật khẩu Admin (tối thiểu 5 ký tự)"
+    $l2.Location = New-Object System.Drawing.Point(20, 136)
+    $l2.Size = New-Object System.Drawing.Size(352, 20)
     $dlg.Controls.Add($l2)
 
     $t2 = New-Object System.Windows.Forms.TextBox
     $t2.UseSystemPasswordChar = $true
-    $t2.Location = New-Object System.Drawing.Point(16, 98)
-    $t2.Size = New-Object System.Drawing.Size(330, 26)
+    $t2.Location = New-Object System.Drawing.Point(20, 158)
+    $t2.Size = New-Object System.Drawing.Size(352, 28)
+    $t2.BorderStyle = "FixedSingle"
     $dlg.Controls.Add($t2)
 
     $btnOk = New-Object System.Windows.Forms.Button
     $btnOk.Text = "Lưu cấu hình"
-    $btnOk.Location = New-Object System.Drawing.Point(16, 140)
-    $btnOk.Size = New-Object System.Drawing.Size(330, 36)
-    $btnOk.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
-    $btnOk.ForeColor = [System.Drawing.Color]::White
-    $btnOk.FlatStyle = "Flat"
+    $btnOk.Location = New-Object System.Drawing.Point(20, 204)
+    $btnOk.Size = New-Object System.Drawing.Size(170, 40)
+    $btnOk.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    Set-FlatButton $btnOk ([System.Drawing.Color]::FromArgb(79, 70, 229)) ([System.Drawing.Color]::White) ([System.Drawing.Color]::FromArgb(67, 56, 202)) ([System.Drawing.Color]::FromArgb(55, 48, 163))
     $btnOk.Add_Click({
         if ($t1.Text.Length -lt 5 -or $t2.Text.Length -lt 5) {
             [System.Windows.Forms.MessageBox]::Show("Cả 2 mật khẩu phải có ít nhất 5 ký tự!", "Thiếu thông tin", "OK", "Warning") | Out-Null
@@ -353,6 +639,18 @@ function Show-PasswordDialog {
         $dlg.Close()
     })
     $dlg.Controls.Add($btnOk)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = "Hủy"
+    $btnCancel.Location = New-Object System.Drawing.Point(202, 204)
+    $btnCancel.Size = New-Object System.Drawing.Size(170, 40)
+    $btnCancel.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    Set-FlatButton $btnCancel ([System.Drawing.Color]::FromArgb(241, 245, 249)) ([System.Drawing.Color]::FromArgb(51, 65, 85)) ([System.Drawing.Color]::FromArgb(226, 232, 240)) ([System.Drawing.Color]::FromArgb(203, 213, 225))
+    $dlg.Controls.Add($btnCancel)
+
+    $dlg.AcceptButton = $btnOk
+    $dlg.CancelButton = $btnCancel
     return $dlg.ShowDialog($form)
 }
 
@@ -409,7 +707,7 @@ function Install-FromZip([string]$RepoZip, [string]$RcloneZip) {
             $lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "V-ACT Web.lnk"))
             $lnk.TargetPath = $selfInRoot
             $lnk.WorkingDirectory = $AppRoot
-            $lnk.Description = "V-ACT Web Portable & Google Drive Sync"
+            $lnk.Description = "V-ACT Web Portable & Cloud Sync"
             $lnk.Save()
         } catch {}
     } finally {
@@ -493,7 +791,174 @@ $btnInstall.Add_Click({
     $wc.DownloadFileAsync([Uri]$RepoZipUrl, $script:tmpRepo)
 })
 
-# --- Button 2: Google Drive Browser Login ---
+# --- Button 2: Dang nhap Cloud (Dropbox / OneDrive / Google Drive) ---
+function Get-SavedOAuthClient {
+    if (Test-Path $OAuthClientFile) {
+        try {
+            $j = Get-Content -LiteralPath $OAuthClientFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            return [pscustomobject]@{
+                ClientId     = ([string]$j.client_id).Trim()
+                ClientSecret = ([string]$j.client_secret).Trim()
+            }
+        } catch {}
+    }
+    return $null
+}
+
+function Get-RcloneDriveClient {
+    # Doc client_id/client_secret da co san trong rclone.conf (neu co) cho remote Google Drive.
+    if (-not (Test-Path $RcloneConf)) { return $null }
+    $target = Get-RcloneRemoteName 'gdrive'
+    $inDrive = $false
+    $id = ""
+    $secret = ""
+    foreach ($line in (Get-Content -LiteralPath $RcloneConf -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        if ($line -match '^\s*\[(.+?)\]\s*$') {
+            $inDrive = ($Matches[1].Trim() -eq $target)
+            continue
+        }
+        if (-not $inDrive) { continue }
+        if ($line -match '^\s*client_id\s*=\s*(.*)$') { $id = $Matches[1].Trim() }
+        elseif ($line -match '^\s*client_secret\s*=\s*(.*)$') { $secret = $Matches[1].Trim() }
+    }
+    if ($id) { return [pscustomobject]@{ ClientId = $id; ClientSecret = $secret } }
+    return $null
+}
+
+function Save-OAuthClient($Client) {
+    try {
+        $obj = [ordered]@{ client_id = $Client.ClientId; client_secret = $Client.ClientSecret }
+        ($obj | ConvertTo-Json -Compress) | Set-Content -LiteralPath $OAuthClientFile -Encoding UTF8 -Force
+    } catch {}
+}
+
+function Clear-SavedOAuthClient {
+    Remove-Item -LiteralPath $OAuthClientFile -Force -ErrorAction SilentlyContinue
+}
+
+function Show-DriveClientDialog {
+    $saved = Get-SavedOAuthClient
+    if (-not $saved -or -not $saved.ClientId) { $saved = Get-RcloneDriveClient }
+    if (-not $saved) { $saved = [pscustomobject]@{ ClientId = ""; ClientSecret = "" } }
+    $script:DlgClientResult = $null
+
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "Đăng nhập Google Drive - Client ID riêng"
+    $dlg.ClientSize = New-Object System.Drawing.Size(580, 282)
+    $dlg.StartPosition = "CenterParent"
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.Font = $form.Font
+    $dlg.BackColor = [System.Drawing.Color]::FromArgb(244, 246, 251)
+
+    $lblHead = New-Object System.Windows.Forms.Label
+    $lblHead.Text = "Đăng nhập Google Drive bằng Client ID riêng"
+    $lblHead.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+    $lblHead.ForeColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+    $lblHead.Location = New-Object System.Drawing.Point(16, 14)
+    $lblHead.Size = New-Object System.Drawing.Size(548, 26)
+    $dlg.Controls.Add($lblHead)
+
+    $lblInfo = New-Object System.Windows.Forms.Label
+    $lblInfo.Text = "Client ID dùng chung của rclone sắp bị gỡ. Hãy tạo Client ID riêng rồi dán vào đây.`r`nĐể trống cả 2 ô nếu vẫn muốn dùng Client ID mặc định của rclone (có thể sắp hết hạn)."
+    $lblInfo.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+    $lblInfo.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+    $lblInfo.Location = New-Object System.Drawing.Point(16, 44)
+    $lblInfo.Size = New-Object System.Drawing.Size(548, 40)
+    $dlg.Controls.Add($lblInfo)
+
+    $lblId = New-Object System.Windows.Forms.Label
+    $lblId.Text = "Client ID:"
+    $lblId.Location = New-Object System.Drawing.Point(16, 94)
+    $lblId.Size = New-Object System.Drawing.Size(120, 20)
+    $dlg.Controls.Add($lblId)
+
+    $tId = New-Object System.Windows.Forms.TextBox
+    $tId.Text = $saved.ClientId
+    $tId.Location = New-Object System.Drawing.Point(140, 91)
+    $tId.Size = New-Object System.Drawing.Size(424, 26)
+    $dlg.Controls.Add($tId)
+
+    $lblSecret = New-Object System.Windows.Forms.Label
+    $lblSecret.Text = "Client Secret:"
+    $lblSecret.Location = New-Object System.Drawing.Point(16, 132)
+    $lblSecret.Size = New-Object System.Drawing.Size(120, 20)
+    $dlg.Controls.Add($lblSecret)
+
+    $tSecret = New-Object System.Windows.Forms.TextBox
+    $tSecret.Text = $saved.ClientSecret
+    $tSecret.Location = New-Object System.Drawing.Point(140, 129)
+    $tSecret.Size = New-Object System.Drawing.Size(424, 26)
+    $dlg.Controls.Add($tSecret)
+
+    $lblHint = New-Object System.Windows.Forms.Label
+    $lblHint.Text = "Client ID thường có dạng: 1234567890-abcxyz.apps.googleusercontent.com`r`nTạo tại Google Cloud Console > APIs & Services > Credentials > OAuth client ID (loại Desktop app)."
+    $lblHint.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
+    $lblHint.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+    $lblHint.Location = New-Object System.Drawing.Point(16, 164)
+    $lblHint.Size = New-Object System.Drawing.Size(548, 44)
+    $dlg.Controls.Add($lblHint)
+
+    $btnGuide = New-Object System.Windows.Forms.Button
+    $btnGuide.Text = "Mở hướng dẫn tạo Client ID"
+    $btnGuide.Location = New-Object System.Drawing.Point(16, 214)
+    $btnGuide.Size = New-Object System.Drawing.Size(220, 34)
+    $btnGuide.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+    Set-FlatButton $btnGuide ([System.Drawing.Color]::FromArgb(241, 245, 249)) ([System.Drawing.Color]::FromArgb(51, 65, 85)) ([System.Drawing.Color]::FromArgb(226, 232, 240)) ([System.Drawing.Color]::FromArgb(203, 213, 225))
+    $btnGuide.Add_Click({ Start-Process "https://rclone.org/drive/#making-your-own-client-id" })
+    $dlg.Controls.Add($btnGuide)
+
+    $btnOk = New-Object System.Windows.Forms.Button
+    $btnOk.Text = "Lưu & Đăng nhập"
+    $btnOk.Location = New-Object System.Drawing.Point(250, 214)
+    $btnOk.Size = New-Object System.Drawing.Size(150, 34)
+    $btnOk.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+    Set-FlatButton $btnOk ([System.Drawing.Color]::FromArgb(79, 70, 229)) ([System.Drawing.Color]::White) ([System.Drawing.Color]::FromArgb(67, 56, 202)) ([System.Drawing.Color]::FromArgb(55, 48, 163))
+    $btnOk.Add_Click({
+        $id = $tId.Text.Trim()
+        $secret = $tSecret.Text.Trim()
+        if ($id -or $secret) {
+            if (-not $id -or -not $secret) {
+                [System.Windows.Forms.MessageBox]::Show("Cần nhập đủ cả Client ID và Client Secret (hoặc để trống cả hai).", "Thiếu thông tin", "OK", "Warning") | Out-Null
+                return
+            }
+            if ($id -notmatch '^[A-Za-z0-9._\-]+$' -or $secret -notmatch '^[A-Za-z0-9._\-]+$') {
+                [System.Windows.Forms.MessageBox]::Show("Client ID / Secret chỉ được chứa chữ, số, dấu chấm, gạch ngang và gạch dưới.", "Sai định dạng", "OK", "Warning") | Out-Null
+                return
+            }
+        }
+        $script:DlgClientResult = [pscustomobject]@{ ClientId = $id; ClientSecret = $secret }
+        $dlg.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        $dlg.Close()
+    })
+    $dlg.Controls.Add($btnOk)
+
+    $btnCancel = New-Object System.Windows.Forms.Button
+    $btnCancel.Text = "Hủy"
+    $btnCancel.Location = New-Object System.Drawing.Point(410, 214)
+    $btnCancel.Size = New-Object System.Drawing.Size(141, 34)
+    $btnCancel.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+    Set-FlatButton $btnCancel ([System.Drawing.Color]::FromArgb(241, 245, 249)) ([System.Drawing.Color]::FromArgb(51, 65, 85)) ([System.Drawing.Color]::FromArgb(226, 232, 240)) ([System.Drawing.Color]::FromArgb(203, 213, 225))
+    $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $dlg.Controls.Add($btnCancel)
+
+    $dlg.AcceptButton = $btnOk
+    $dlg.CancelButton = $btnCancel
+    $null = $dlg.ShowDialog($form)
+    $dlg.Dispose()
+    return $script:DlgClientResult
+}
+
+function Test-CloudConnection {
+    $mode = $script:StorageMode
+    $remote = Get-RcloneRemoteName $mode
+    $res = Run-RcloneCapture ("lsd `"{0}:`" --max-depth 1" -f $remote)
+    $detail = ([string]$res.StdErr).Trim()
+    if (-not $detail) { $detail = ([string]$res.StdOut).Trim() }
+    return [pscustomobject]@{ Ok = ($res.ExitCode -eq 0); ExitCode = $res.ExitCode; Detail = $detail }
+}
+
 $oauthTimer = New-Object System.Windows.Forms.Timer
 $oauthTimer.Interval = 500
 $oauthTimer.Add_Tick({
@@ -501,32 +966,119 @@ $oauthTimer.Add_Tick({
     if ($script:OAuthProc.HasExited) {
         $oauthTimer.Stop()
         $code = $script:OAuthProc.ExitCode
+        $mode = $script:OAuthMode
+        $outTxt = ""
+        $errTxt = ""
+        try { $outTxt = $script:OAuthProc.StandardOutput.ReadToEnd() } catch {}
+        try { $errTxt = $script:OAuthProc.StandardError.ReadToEnd() } catch {}
         $script:OAuthProc = $null
         $script:IsBusy = $false
         $progress.Style = "Continuous"
         $progress.Value = 0
+        $label = Get-StorageLabel $mode
+        $detail = ([string]$errTxt).Trim()
+        if (-not $detail) { $detail = ([string]$outTxt).Trim() }
+        if ($detail.Length -gt 500) { $detail = $detail.Substring($detail.Length - 500) }
+
         if ($code -eq 0 -and (Test-DriveReady)) {
-            $lblStatus.Text = "Đăng nhập Google Drive thành công! (scope: drive.file)"
+            if ($mode -eq 'onedrive') {
+                $test = Test-CloudConnection
+                if ($test.Ok) {
+                    $lblStatus.Text = "Đăng nhập OneDrive thành công!"
+                } elseif ($test.Detail -match 'drive_id and drive_type') {
+                    $lblStatus.Text = "OneDrive đã đăng nhập nhưng chưa chọn drive."
+                    $open = [System.Windows.Forms.MessageBox]::Show(
+                        "OneDrive đã đăng nhập nhưng rclone chưa lấy được drive_id/drive_type (một số bản rclone cần chọn drive thủ công).`r`n`r`nMở cửa sổ 'rclone config' để hoàn tất?`r`nChọn remote tên: vactcloud, type: onedrive.",
+                        "Hoàn tất OneDrive", "YesNo", "Warning")
+                    if ($open -eq [System.Windows.Forms.DialogResult]::Yes) {
+                        Start-Process -FilePath $RcloneExe -ArgumentList @("--config", "`"$RcloneConf`"", "config") -WorkingDirectory $RcloneDir
+                    }
+                } else {
+                    $lblStatus.Text = "Đăng nhập OneDrive xong nhưng kiểm tra kết nối lỗi."
+                }
+            } else {
+                $lblStatus.Text = "Đăng nhập $label thành công!"
+            }
         } else {
-            $lblStatus.Text = "Đăng nhập Google Drive chưa hoàn tất hoặc bị hủy."
+            $lblStatus.Text = "Đăng nhập $label chưa hoàn tất hoặc bị hủy."
+            $msg = "Đăng nhập $label chưa thành công (mã $code).`r`n`r`nBạn có thể bấm lại '2. Đăng nhập $label' để thử lại."
+            if ($detail) { $msg += "`r`n`r`nChi tiết từ rclone:`r`n$detail" }
+            [System.Windows.Forms.MessageBox]::Show($msg, "Đăng nhập $label", "OK", "Warning") | Out-Null
         }
         Refresh-UI
     }
 })
 
+$cmbStore.Add_SelectedIndexChanged({
+    $mode = switch ($cmbStore.SelectedIndex) {
+        0 { 'local' }
+        1 { 'dropbox' }
+        2 { 'onedrive' }
+        3 { 'gdrive' }
+        default { 'dropbox' }
+    }
+    if ($mode -eq $script:StorageMode) { return }
+    $script:StorageMode = $mode
+    Save-StorageMode $mode
+    $lblStatus.Text = "Đã chọn nơi lưu: $(Get-StorageLabel $mode)"
+    Refresh-UI
+})
+
 $btnDrive.Add_Click({
     if (-not (Test-Path $RcloneExe)) { return }
+    $mode = $script:StorageMode
+    if ($mode -eq 'local') {
+        [System.Windows.Forms.MessageBox]::Show("Bạn đang chọn 'Lưu local'. Hãy chọn Dropbox / OneDrive / Google Drive ở ô 'Nơi lưu dữ liệu' trước.", "Chưa chọn Cloud", "OK", "Information") | Out-Null
+        return
+    }
+
+    $remote  = Get-RcloneRemoteName $mode
+    $profile = Get-StorageProfile $mode
+    $clientArgs = ""
+    if ($mode -eq 'gdrive') {
+        $client = Show-DriveClientDialog
+        if ($null -eq $client) { return }
+        if ($client.ClientId) {
+            Save-OAuthClient $client
+        } else {
+            Clear-SavedOAuthClient
+        }
+        if ($client.ClientId) {
+            $clientArgs = " client_id=`"$($client.ClientId)`" client_secret=`"$($client.ClientSecret)`""
+        }
+    }
+
+    # Neu remote dang ton tai nhung khac loai (vd dang la Dropbox, gio chon OneDrive)
+    # thi xoa truoc de rclone tao moi, tranh bi hoi/ghi de nham.
+    $existingType = Get-ConfigRemoteType $remote
+    if ($existingType -and ($existingType -ne ([string]$profile.RemoteType).ToLowerInvariant())) {
+        $null = Run-RcloneCapture ("config delete {0}" -f $remote)
+    }
+
+    $script:OAuthMode = $mode
     $script:IsBusy = $true
     Refresh-UI
     $progress.Style = "Marquee"
-    $lblStatus.Text = "Đang mở trình duyệt... Vui lòng chọn tài khoản Google và bấm Cho phép."
+
+    if ($mode -eq 'gdrive') {
+        $lblStatus.Text = "Đang mở trình duyệt... Vui lòng chọn tài khoản Google và bấm Cho phép."
+        $arguments = "--config `"$RcloneConf`" config create $remote drive scope=drive.file config_is_local=true$clientArgs"
+    } elseif ($mode -eq 'onedrive') {
+        $lblStatus.Text = "Đang mở trình duyệt... Vui lòng chọn tài khoản Microsoft và bấm Cho phép."
+        $arguments = "--config `"$RcloneConf`" config create $remote onedrive config_is_local=true"
+    } else {
+        $lblStatus.Text = "Đang mở trình duyệt... Vui lòng đăng nhập Dropbox và bấm Cho phép."
+        $arguments = "--config `"$RcloneConf`" config create $remote dropbox config_is_local=true"
+    }
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $RcloneExe
-    $psi.Arguments = "--config `"$RcloneConf`" config create gdrive drive scope=drive.file config_is_local=true"
+    $psi.Arguments = $arguments
     $psi.WorkingDirectory = $RcloneDir
     $psi.CreateNoWindow = $true
     $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
     $script:OAuthProc = [System.Diagnostics.Process]::Start($psi)
     $oauthTimer.Start()
 })
@@ -552,6 +1104,286 @@ function Run-RcloneSync([string]$ArgsStr) {
     return $p.ExitCode
 }
 
+function Run-RcloneCapture([string]$ArgsStr) {
+    # Nhu Run-RcloneSync nhung bat ca stdout/stderr de bao loi chi tiet.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $RcloneExe
+    $psi.Arguments = "--config `"$RcloneConf`" $ArgsStr"
+    $psi.WorkingDirectory = $WebDir
+    $psi.CreateNoWindow = $true
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    try {
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $stdout = $p.StandardOutput.ReadToEnd()
+        $stderr = $p.StandardError.ReadToEnd()
+        $p.WaitForExit()
+        return [pscustomobject]@{ ExitCode = $p.ExitCode; StdOut = $stdout; StdErr = $stderr }
+    } catch {
+        return [pscustomobject]@{ ExitCode = -1; StdOut = ""; StdErr = $_.Exception.Message }
+    }
+}
+
+function Push-DbToDrive {
+    if (-not (Test-Path $RcloneExe)) {
+        [System.Windows.Forms.MessageBox]::Show("Chưa có rclone. Hãy bấm '1. Tải Python, Web & Rclone' trước.", "Thiếu Rclone", "OK", "Warning") | Out-Null
+        return
+    }
+    if ($script:StorageMode -eq 'local') {
+        [System.Windows.Forms.MessageBox]::Show("Bạn đang chọn 'Lưu local' nên không có Cloud để tải lên. Hãy chọn Dropbox / OneDrive / Google Drive ở ô 'Nơi lưu dữ liệu'.", "Đang ở chế độ Local", "OK", "Information") | Out-Null
+        return
+    }
+    if (-not (Test-DriveReady)) {
+        $labelMissing = Get-StorageLabel $script:StorageMode
+        [System.Windows.Forms.MessageBox]::Show("$labelMissing chưa được đăng nhập. Hãy bấm '2. Đăng nhập $labelMissing' trước.", "Chưa đăng nhập Cloud", "OK", "Warning") | Out-Null
+        return
+    }
+
+    $label = Get-StorageLabel $script:StorageMode
+    $remoteDb = Get-CloudRemotePath 'vact.db'
+
+    $ofd = New-Object System.Windows.Forms.OpenFileDialog
+    $ofd.Title = "Chọn file vact.db để tải lên $label"
+    $ofd.Filter = "Cơ sở dữ liệu SQLite (*.db)|*.db|Tất cả file (*.*)|*.*"
+    if (Test-Path $WebDir) {
+        $ofd.InitialDirectory = $WebDir
+    } else {
+        $ofd.InitialDirectory = [Environment]::GetFolderPath("MyDocuments")
+    }
+    if ($ofd.ShowDialog($form) -ne [System.Windows.Forms.DialogResult]::OK) { return }
+    $src = $ofd.FileName
+
+    if (-not (Test-Path -LiteralPath $src)) {
+        [System.Windows.Forms.MessageBox]::Show("Không tìm thấy file đã chọn.", "Lỗi", "OK", "Error") | Out-Null
+        return
+    }
+
+    $confirm = [System.Windows.Forms.MessageBox]::Show(
+        "Tải file này lên $label?`r`n`r`nNguồn: $src`r`nĐích:  $remoteDb`r`n`r`nThư mục $CloudFolderName sẽ được tạo nếu chưa có. File vact.db hiện có trong thư mục (nếu có) sẽ bị ghi đè.",
+        "Xác nhận tải lên Cloud", "YesNo", "Question")
+    if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+
+    $script:IsBusy = $true
+    Refresh-UI
+    $progress.Style = "Marquee"
+    $lblStatus.Text = "Đang tải vact.db lên $label..."
+    [System.Windows.Forms.Application]::DoEvents()
+
+    $res = Run-RcloneCapture "copyto `"$src`" `"$remoteDb`""
+
+    $progress.Style = "Continuous"
+    $progress.Value = 0
+    $script:IsBusy = $false
+
+    if ($res.ExitCode -eq 0) {
+        $check = Test-RemoteFilePresent $remoteDb
+        if ($check.Exists) {
+            $lblStatus.Text = "Đã tải vact.db lên $label thành công."
+            [System.Windows.Forms.MessageBox]::Show("Đã tải vact.db lên $label.`r`nBây giờ bấm 'Bật Web & Kéo dữ liệu' để web dùng dữ liệu này.", "Tải lên thành công", "OK", "Information") | Out-Null
+        } else {
+            $detail = [string]$check.Detail
+            if ($detail.Length -gt 600) { $detail = $detail.Substring(0, 600) + "..." }
+            $lblStatus.Text = "Đã tải lên nhưng chưa xác minh được file trên Cloud."
+            [System.Windows.Forms.MessageBox]::Show("rclone báo tải lên thành công nhưng chưa xác minh được file trên Cloud.`r`n`r`nChi tiết: $detail", "Cần kiểm tra", "OK", "Warning") | Out-Null
+        }
+    } else {
+        $detail = ([string]$res.StdErr).Trim()
+        if (-not $detail) { $detail = ([string]$res.StdOut).Trim() }
+        if ($detail.Length -gt 600) { $detail = $detail.Substring(0, 600) + "..." }
+        $lblStatus.Text = "Tải vact.db lên $label gặp lỗi (mã $($res.ExitCode))."
+        [System.Windows.Forms.MessageBox]::Show("Không tải được vact.db lên $label (mã $($res.ExitCode)).`r`n`r`nChi tiết: $detail", "Lỗi tải lên Cloud", "OK", "Error") | Out-Null
+    }
+    Refresh-UI
+}
+
+function Test-RemoteFilePresent([string]$RemotePath) {
+    # Kiem tra 1 file cu the tren Cloud.
+    # ExitCode 3/4 cua rclone = khong tim thay thu muc/file -> lan dau chua co du lieu.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $RcloneExe
+    $psi.Arguments = "--config `"$RcloneConf`" lsjson --stat `"$RemotePath`""
+    $psi.WorkingDirectory = $WebDir
+    $psi.CreateNoWindow = $true
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    try {
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $stdout = $p.StandardOutput.ReadToEnd()
+        $stderr = $p.StandardError.ReadToEnd()
+        $p.WaitForExit()
+    } catch {
+        return [pscustomobject]@{ Exists = $false; IsError = $true; ExitCode = -1; Detail = $_.Exception.Message; Path = $RemotePath }
+    }
+
+    $exists = $false
+    if ($p.ExitCode -eq 0) {
+        try {
+            $info = $stdout | ConvertFrom-Json
+            if ($info -and ($info.IsDir -ne $true)) { $exists = $true }
+        } catch {}
+    }
+
+    $detail = $stderr.Trim()
+    if (-not $detail) { $detail = $stdout.Trim() }
+    # Ngoai ma 3/4, mot so ban rclone bao "not found" bang ma khac -> van coi la chua co du lieu.
+    $isError = (-not $exists) -and ($p.ExitCode -ne 3) -and ($p.ExitCode -ne 4) -and ($detail -notmatch 'not found|does not exist|doesn''t exist')
+
+    return [pscustomobject]@{
+        Exists   = $exists
+        IsError  = $isError
+        ExitCode = $p.ExitCode
+        Detail   = $detail
+        Path     = $RemotePath
+    }
+}
+
+function Test-DriveDataPresent {
+    # Uu tien vact.db trong thu muc VACT-Data; neu chua co thi kiem tra vi tri goc
+    # (ban launcher cu tung luu o goc remote) de van keo duoc du lieu cu.
+    $primary = Get-CloudRemotePath 'vact.db'
+    $res = Test-RemoteFilePresent $primary
+    if ($res.Exists) { return $res }
+    if (-not $res.IsError) {
+        $remote = Get-RcloneRemoteName $script:StorageMode
+        $legacy = "${remote}:vact.db"
+        if ($legacy -ne $primary) {
+            $legacyRes = Test-RemoteFilePresent $legacy
+            if ($legacyRes.Exists) {
+                $legacyRes.Detail = "Tim thay vact.db o vi tri cu: $legacy"
+                return $legacyRes
+            }
+        }
+    }
+    return $res
+}
+
+function Show-DriveDataDialog {
+    param([bool]$IsError, [string]$Detail)
+
+    $label = Get-StorageLabel $script:StorageMode
+    $remoteDb = Get-CloudRemotePath 'vact.db'
+
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = if ($IsError) { "Không kiểm tra được dữ liệu $label" } else { "Chưa có dữ liệu trên $label" }
+    $dlg.ClientSize = New-Object System.Drawing.Size(540, 280)
+    $dlg.StartPosition = "CenterParent"
+    $dlg.FormBorderStyle = "FixedDialog"
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.Font = $form.Font
+    $dlg.BackColor = [System.Drawing.Color]::FromArgb(244, 246, 251)
+
+    $lblHead = New-Object System.Windows.Forms.Label
+    $lblHead.Text = if ($IsError) { "Không kiểm tra được dữ liệu Cloud" } else { "Chưa có dữ liệu trên Cloud" }
+    $lblHead.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+    $lblHead.ForeColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
+    $lblHead.Location = New-Object System.Drawing.Point(16, 14)
+    $lblHead.Size = New-Object System.Drawing.Size(500, 26)
+    $dlg.Controls.Add($lblHead)
+
+    $lblMsg = New-Object System.Windows.Forms.Label
+    if ($IsError) {
+        $lblMsg.Text = "Không thể kiểm tra file vact.db trên $label.`r`n`r`nBạn có thể chạy tiếp (web sẽ dùng hoặc tạo database local) hoặc dừng lại để kiểm tra kết nối / tài khoản $label."
+    } else {
+        $lblMsg.Text = "Chưa tìm thấy $remoteDb.`r`n`r`nChạy tiếp: web khởi động và tự tạo database mới nếu chưa có.`r`nDừng lại: để kiểm tra Cloud. Nếu bạn đã có file vact.db trên máy, hãy dừng lại rồi bấm 'Đẩy vact.db lên Cloud'."
+    }
+    $lblMsg.Location = New-Object System.Drawing.Point(16, 44)
+    $lblMsg.Size = New-Object System.Drawing.Size(500, 84)
+    $dlg.Controls.Add($lblMsg)
+
+    if ($Detail) {
+        $lblDetail = New-Object System.Windows.Forms.Label
+        $lblDetail.Text = "Chi tiết: $Detail"
+        $lblDetail.ForeColor = [System.Drawing.Color]::FromArgb(185, 28, 28)
+        $lblDetail.Location = New-Object System.Drawing.Point(16, 130)
+        $lblDetail.Size = New-Object System.Drawing.Size(500, 58)
+        $dlg.Controls.Add($lblDetail)
+    }
+
+    $btnContinue = New-Object System.Windows.Forms.Button
+    $btnContinue.Text = "Chạy tiếp (dùng/tạo DB trên máy)"
+    $btnContinue.Location = New-Object System.Drawing.Point(16, 210)
+    $btnContinue.Size = New-Object System.Drawing.Size(250, 40)
+    $btnContinue.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    Set-FlatButton $btnContinue ([System.Drawing.Color]::FromArgb(79, 70, 229)) ([System.Drawing.Color]::White) ([System.Drawing.Color]::FromArgb(67, 56, 202)) ([System.Drawing.Color]::FromArgb(55, 48, 163))
+    $btnContinue.DialogResult = [System.Windows.Forms.DialogResult]::Yes
+    $dlg.Controls.Add($btnContinue)
+
+    $btnStop = New-Object System.Windows.Forms.Button
+    $btnStop.Text = "Dừng lại để kiểm tra"
+    $btnStop.Location = New-Object System.Drawing.Point(274, 210)
+    $btnStop.Size = New-Object System.Drawing.Size(250, 40)
+    $btnStop.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    Set-FlatButton $btnStop ([System.Drawing.Color]::FromArgb(241, 245, 249)) ([System.Drawing.Color]::FromArgb(51, 65, 85)) ([System.Drawing.Color]::FromArgb(226, 232, 240)) ([System.Drawing.Color]::FromArgb(203, 213, 225))
+    $btnStop.DialogResult = [System.Windows.Forms.DialogResult]::No
+    $dlg.Controls.Add($btnStop)
+
+    $dlg.AcceptButton = $btnStop
+    $dlg.CancelButton = $btnStop
+    $result = $dlg.ShowDialog($form)
+    $dlg.Dispose()
+    return ($result -eq [System.Windows.Forms.DialogResult]::Yes)
+}
+
+function Invoke-SqliteCheckpoint([string]$Path) {
+    # Gop du lieu con trong vact.db-wal vao vact.db truoc khi tai len Cloud.
+    # Chi goi khi server da tat de khong co transaction dang mo.
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    $py = Get-PythonExe
+    if (-not $py) { return $false }
+    $code = "import sqlite3,sys;c=sqlite3.connect(sys.argv[1],timeout=10);c.execute('PRAGMA wal_checkpoint(TRUNCATE)');c.close()"
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $py
+    $psi.Arguments = "-c `"$code`" `"$Path`""
+    $psi.WorkingDirectory = $WebDir
+    $psi.CreateNoWindow = $true
+    $psi.UseShellExecute = $false
+    try {
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.WaitForExit()
+        return ($p.ExitCode -eq 0)
+    } catch {
+        return $false
+    }
+}
+
+function Remove-SqliteWalFiles([string]$Path) {
+    # Sau khi da checkpoint, file -wal/-shm con lai la cua phien cu va co the lam hong DB moi.
+    foreach ($suffix in @('-wal', '-shm')) {
+        $f = "$Path$suffix"
+        if (Test-Path -LiteralPath $f) {
+            Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Get-LogTail([int]$MaxChars = 2200) {
+    if (-not (Test-Path -LiteralPath $LogFile)) { return "" }
+    try {
+        $txt = [string](Get-Content -LiteralPath $LogFile -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)
+        $txt = $txt.Trim()
+        if (-not $txt) { return "" }
+        if ($txt.Length -gt $MaxChars) { $txt = "..." + $txt.Substring($txt.Length - $MaxChars) }
+        return $txt
+    } catch {
+        return ""
+    }
+}
+
+function Show-ServerFailure([int]$Code) {
+    $tail = Get-LogTail 2200
+    $msg = "Máy chủ Web thoát ngay sau khi khởi động (mã $Code).`r`n`r`n"
+    if ($tail) {
+        $msg += "Chi tiết cuối file log:`r`n$tail`r`n`r`n"
+    } else {
+        $msg += "Không đọc được nội dung log.`r`n`r`n"
+    }
+    $msg += "File log đầy đủ: $LogFile"
+    [System.Windows.Forms.MessageBox]::Show($msg, "Máy chủ Web không khởi động được", "OK", "Error") | Out-Null
+}
+
 $btnStart.Add_Click({
     $py = Get-PythonExe
     if (-not $py) { return }
@@ -559,73 +1391,163 @@ $btnStart.Add_Click({
     Refresh-UI
     $progress.Style = "Marquee"
 
-    if (Test-DriveReady) {
-        $lblStatus.Text = "Đang kéo vact.db mới nhất từ Google Drive..."
-        [System.Windows.Forms.Application]::DoEvents()
-        Run-RcloneSync "copy `"gdrive:VACT-Data/vact.db`" `"$WebDir`"" | Out-Null
+    $mode = $script:StorageMode
+    $label = Get-StorageLabel $mode
+
+    if (($mode -ne 'local') -and (-not (Test-DriveReady))) {
+        $go = [System.Windows.Forms.MessageBox]::Show(
+            "Chưa đăng nhập $label.`r`n`r`nTiếp tục chỉ lưu dữ liệu trên máy này (không đồng bộ Cloud)?",
+            "Chưa đăng nhập Cloud", "YesNo", "Warning")
+        if ($go -ne [System.Windows.Forms.DialogResult]::Yes) {
+            $progress.Style = "Continuous"
+            $progress.Value = 0
+            $script:IsBusy = $false
+            $lblStatus.Text = "Đã hủy khởi động. Hãy đăng nhập $label trước."
+            Refresh-UI
+            return
+        }
     }
 
-    $lblStatus.Text = "Đang khởi động Web Server..."
+    if (Test-DriveReady) {
+        $remoteDb = Get-CloudRemotePath 'vact.db'
+        $lblStatus.Text = "Đang kiểm tra dữ liệu trên $label..."
+        [System.Windows.Forms.Application]::DoEvents()
+        $driveData = Test-DriveDataPresent
+        if (-not $driveData.Exists) {
+            if (-not (Show-DriveDataDialog $driveData.IsError $driveData.Detail)) {
+                $progress.Style = "Continuous"
+                $progress.Value = 0
+                $script:IsBusy = $false
+                $lblStatus.Text = "Đã dừng khởi động để kiểm tra $label."
+                Refresh-UI
+                return
+            }
+            $lblStatus.Text = "Bỏ qua dữ liệu Cloud. Web sẽ tự tạo database mới nếu chưa có..."
+            [System.Windows.Forms.Application]::DoEvents()
+        } else {
+            # Gop WAL cua phien truoc vao DB local, roi tai ban tren Cloud ra file tam
+            # de chi thay the vact.db khi tai xong (tranh DB hong neu mang loi giua chung).
+            if (Test-Path $DbFile) { $null = Invoke-SqliteCheckpoint $DbFile }
+            $pullSource = [string]$driveData.Path
+            if (-not $pullSource) { $pullSource = $remoteDb }
+            if ($pullSource -ne $remoteDb) {
+                $lblStatus.Text = "Đang kéo vact.db từ vị trí cũ ($pullSource)..."
+            } else {
+                $lblStatus.Text = "Đang kéo vact.db mới nhất từ $label..."
+            }
+            [System.Windows.Forms.Application]::DoEvents()
+            $tmpDb = "$DbFile.pull"
+            if (Test-Path -LiteralPath $tmpDb) { Remove-Item -LiteralPath $tmpDb -Force -ErrorAction SilentlyContinue }
+            $pullCode = Run-RcloneSync "copyto `"$pullSource`" `"$tmpDb`""
+            $pullOk = $false
+            if (($pullCode -eq 0) -and (Test-Path -LiteralPath $tmpDb) -and ((Get-Item -LiteralPath $tmpDb).Length -gt 0)) {
+                Remove-SqliteWalFiles $DbFile
+                try {
+                    # Giu 1 ban sao DB cu de co the khoi phuc neu keo nham du lieu.
+                    if (Test-Path -LiteralPath $DbFile) {
+                        Copy-Item -LiteralPath $DbFile -Destination "$DbFile.prev" -Force -ErrorAction SilentlyContinue
+                    }
+                    Move-Item -LiteralPath $tmpDb -Destination $DbFile -Force
+                    $pullOk = $true
+                } catch {
+                    $pullCode = -1
+                }
+            }
+            if (-not $pullOk) {
+                if (Test-Path -LiteralPath $tmpDb) { Remove-Item -LiteralPath $tmpDb -Force -ErrorAction SilentlyContinue }
+                $lblStatus.Text = "Kéo dữ liệu $label gặp lỗi (mã $pullCode), vẫn tiếp tục khởi động với dữ liệu trên máy..."
+                [System.Windows.Forms.Application]::DoEvents()
+            }
+        }
+    }
+
+    $lblStatus.Text = "Đang khởi động máy chủ Web..."
     [System.Windows.Forms.Application]::DoEvents()
 
+    # Ghi stdout/stderr ra file log de biet ly do khi server thoat (ma 1, traceback...).
+    $runCode = "import os,sys;sys.path.insert(0,os.getcwd());log=open(sys.argv[1],'w',encoding='utf-8',errors='replace',buffering=1);sys.stdout=log;sys.stderr=log;import uvicorn;uvicorn.run('app:app',host='0.0.0.0',port=8000)"
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $py
-    $psi.Arguments = "-m uvicorn app:app --host 0.0.0.0 --port 8000"
+    $psi.Arguments = "-c `"$runCode`" `"$LogFile`""
     $psi.WorkingDirectory = $WebDir
     $psi.CreateNoWindow = $true
     $psi.UseShellExecute = $false
     $script:ServerProc = [System.Diagnostics.Process]::Start($psi)
 
-    Start-Sleep -Milliseconds 1500
+    Start-Sleep -Milliseconds 2500
     $progress.Style = "Continuous"
     $progress.Value = 100
     $script:IsBusy = $false
 
     if ($script:ServerProc.HasExited) {
-        $lblStatus.Text = "Server thoát bất thường (mã $($script:ServerProc.ExitCode))."
+        $code = $script:ServerProc.ExitCode
+        $lblStatus.Text = "Máy chủ Web thoát bất thường (mã $code).`r`nXem log: $LogFile"
         $script:ServerProc = $null
         Refresh-UI
+        Show-ServerFailure $code
         return
     }
 
     $txtUrls.Text = Get-LanUrls
-    $lblStatus.Text = "Web Server đang chạy! Bấm 'Tắt Web & Lưu lên Drive' khi dùng xong."
+    if ($script:StorageMode -eq 'local') {
+        $lblStatus.Text = "Máy chủ Web đang chạy (Local)! Bấm 'Tắt Web' khi dùng xong."
+    } else {
+        $lblStatus.Text = "Máy chủ Web đang chạy! Bấm 'Tắt Web & Lưu lên Cloud' khi dùng xong."
+    }
     Start-Process "http://127.0.0.1:8000"
     Refresh-UI
 })
 
 function Stop-ServerAndPush {
     if ($null -ne $script:ServerProc -and (-not $script:ServerProc.HasExited)) {
-        $lblStatus.Text = "Đang dừng Web Server..."
+        $lblStatus.Text = "Đang dừng máy chủ Web..."
         [System.Windows.Forms.Application]::DoEvents()
         try {
             Start-Process -FilePath "taskkill.exe" -ArgumentList "/PID $($script:ServerProc.Id) /T /F" -WindowStyle Hidden -Wait | Out-Null
+            $null = $script:ServerProc.WaitForExit(3000)
         } catch {}
         $script:ServerProc = $null
     }
-    if ((Test-DriveReady) -and (Test-Path $DbFile)) {
+
+    $hasCloud = Test-DriveReady
+    if ($hasCloud -and (Test-Path $DbFile)) {
+        $label = Get-StorageLabel $script:StorageMode
+        $remoteDb = Get-CloudRemotePath 'vact.db'
         $progress.Style = "Marquee"
-        $lblStatus.Text = "Đang đẩy vact.db lên Google Drive..."
+        $lblStatus.Text = "Đang gộp dữ liệu (SQLite WAL) trước khi tải lên $label..."
         [System.Windows.Forms.Application]::DoEvents()
-        $rc = Run-RcloneSync "copy `"$DbFile`" `"gdrive:VACT-Data/`""
+
+        $checkpointOk = Invoke-SqliteCheckpoint $DbFile
+        $walPath = "$DbFile-wal"
+        $walLeft = (Test-Path -LiteralPath $walPath) -and ((Get-Item -LiteralPath $walPath).Length -gt 0)
+
+        $lblStatus.Text = "Đang đẩy vact.db lên $label..."
+        [System.Windows.Forms.Application]::DoEvents()
+        $rc = Run-RcloneSync "copyto `"$DbFile`" `"$remoteDb`""
         $progress.Style = "Continuous"
         $progress.Value = 0
-        if ($rc -eq 0) {
-            $lblStatus.Text = "Đã tắt Server và đồng bộ vact.db lên Google Drive!"
+
+        if ($rc -ne 0) {
+            $lblStatus.Text = "Đã tắt máy chủ nhưng đồng bộ $label gặp lỗi (mã $rc). Dữ liệu vẫn còn trên máy."
+        } elseif ($walLeft) {
+            $lblStatus.Text = "Đã đẩy vact.db lên $label, nhưng WAL còn dữ liệu chưa gộp - nên kiểm tra lại."
+        } elseif (-not $checkpointOk) {
+            $lblStatus.Text = "Đã đẩy vact.db lên $label, nhưng không gộp được WAL - hãy kiểm tra lại dữ liệu."
         } else {
-            $lblStatus.Text = "Đã tắt Server nhưng đồng bộ Drive gặp lỗi (mã $rc)."
+            $lblStatus.Text = "Đã tắt máy chủ và đồng bộ vact.db lên $label!"
         }
     } else {
         $progress.Style = "Continuous"
         $progress.Value = 0
-        $lblStatus.Text = "Đã tắt Web Server."
+        $lblStatus.Text = "Đã tắt máy chủ Web."
     }
-    $txtUrls.Text = "Server đã dừng."
+    $txtUrls.Text = "Máy chủ đã dừng."
     Refresh-UI
 }
 
 $btnStop.Add_Click({ Stop-ServerAndPush })
 $btnOpenBrowser.Add_Click({ Start-Process "http://127.0.0.1:8000" })
+$btnUpload.Add_Click({ Push-DbToDrive })
 
 $form.Add_FormClosing({
     if ($null -ne $script:ServerProc -and (-not $script:ServerProc.HasExited)) {
