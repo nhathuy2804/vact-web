@@ -425,8 +425,10 @@ $btnInstall.Add_Click({
     $progress.Value = 0
     $lblStatus.Text = "Đang tải mã nguồn & Python Embeddable từ GitHub..."
 
-    $tmpRepo = Join-Path ([System.IO.Path]::GetTempPath()) "vact_repo.zip"
-    $tmpRc   = Join-Path ([System.IO.Path]::GetTempPath()) "vact_rclone.zip"
+    # Dung scope script de cac event handler long nhau (DownloadFileCompleted)
+    # van doc duoc duong dan tam; bien local cua Add_Click khong duoc truyen vao.
+    $script:tmpRepo = Join-Path ([System.IO.Path]::GetTempPath()) "vact_repo.zip"
+    $script:tmpRc   = Join-Path ([System.IO.Path]::GetTempPath()) "vact_rclone.zip"
 
     $wc = New-Object System.Net.WebClient
     $wc.Headers.Add("User-Agent", "VACT-Launcher/1.0")
@@ -474,21 +476,21 @@ $btnInstall.Add_Click({
                 $lblStatus.Text = "Đang giải nén và cài đặt (vui lòng đợi)..."
                 $progress.Value = 95
                 [System.Windows.Forms.Application]::DoEvents()
-                Install-FromZip $tmpRepo $tmpRc
+                Install-FromZip $script:tmpRepo $script:tmpRc
                 $progress.Value = 100
                 $lblStatus.Text = "Cài đặt hoàn tất! Đã tạo shortcut 'V-ACT Web' ngoài Desktop."
             } catch {
                 $lblStatus.Text = "Lỗi giải nén: $($_.Exception.Message)"
                 [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, "Lỗi cài đặt", "OK", "Error") | Out-Null
             } finally {
-                Remove-Item $tmpRepo, $tmpRc -Force -ErrorAction SilentlyContinue
+                Remove-Item $script:tmpRepo, $script:tmpRc -Force -ErrorAction SilentlyContinue
                 $script:IsBusy = $false
                 Refresh-UI
             }
         })
-        $wc2.DownloadFileAsync([Uri]$rcUrl, $tmpRc)
+        $wc2.DownloadFileAsync([Uri]$rcUrl, $script:tmpRc)
     })
-    $wc.DownloadFileAsync([Uri]$RepoZipUrl, $tmpRepo)
+    $wc.DownloadFileAsync([Uri]$RepoZipUrl, $script:tmpRepo)
 })
 
 # --- Button 2: Google Drive Browser Login ---
