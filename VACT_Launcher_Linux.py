@@ -1,0 +1,539 @@
+import base64
+import json
+import os
+import re
+import secrets
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+
+
+CLOUD_FOLDER_NAME = "VACT-Data"
+DEFAULT_STORAGE_MODE = "dropbox"
+STORAGE_MODES = ("local", "dropbox", "onedrive", "gdrive")
+
+MANAGED_ENV_KEYS = (
+    "SECRET_KEY",
+    "SITE_PASSWORD",
+    "ADMIN_PASSWORD",
+    "DATABASE_URL",
+)
+DATABASE_URL_VALUE = "sqlite:///./vact.db"
+ADMIN_USERNAME_KEY = "ADMIN_USERNAME"
+ADMIN_USERNAME_VALUE = "admin"
+MIN_PASSWORD_LENGTH = 5
+REDACTED = "[REDACTED]"
+
+COPY_EXCLUDES = frozenset(
+    {
+        "venv",
+        ".venv",
+        ".env",
+        "vact.db",
+        "vact.db.prev",
+        "vact.db.pull",
+        "vact.db-wal",
+        "vact.db-shm",
+        "__pycache__",
+        ".git",
+        "python",
+        "rclone",
+        "VACT_Launcher.bat",
+        "Chay_VACT.bat",
+        "VACT_Launcher_Linux.sh",
+        "VACT_Launcher_Linux.py",
+        "VACT-Portable",
+        "graphify-out",
+        "rclone.conf",
+        "oauth_client.json",
+        "storage_mode.txt",
+        "vact_server.log",
+    }
+)
+
+
+@dataclass(frozen=True)
+class StorageProfile:
+    key: str
+    label: str
+    remote_type: str
+    remote_name: str
+    needs_client_id: bool
+    complex: bool
+    default: bool
+
+
+@dataclass(frozen=True)
+class Paths:
+    app_root: Path
+    web_dir: Path | None = None
+    python_root: Path | None = None
+    embedded_python_dir: Path | None = None
+    portable_uv: Path | None = None
+    venv_dir: Path | None = None
+    python_exe: Path | None = None
+    rclone_dir: Path | None = None
+    rclone_exe: Path | None = None
+    rclone_conf: Path | None = None
+    oauth_client_file: Path | None = None
+    env_file: Path | None = None
+    db_file: Path | None = None
+    log_file: Path | None = None
+    storage_mode_file: Path | None = None
+
+    def __post_init__(self):
+        app_root = Path(self.app_root)
+        web_dir = app_root / "vact-web" if self.web_dir is None else Path(self.web_dir)
+        python_root = app_root / "python" if self.python_root is None else Path(self.python_root)
+        embedded_python_dir = (
+            python_root / "standalone" if self.embedded_python_dir is None else Path(self.embedded_python_dir)
+        )
+        portable_uv = python_root / "uv" if self.portable_uv is None else Path(self.portable_uv)
+        venv_dir = app_root / "venv" if self.venv_dir is None else Path(self.venv_dir)
+        python_exe = venv_dir / "bin" / "python" if self.python_exe is None else Path(self.python_exe)
+        rclone_dir = app_root / "rclone" if self.rclone_dir is None else Path(self.rclone_dir)
+        rclone_exe = rclone_dir / "rclone" if self.rclone_exe is None else Path(self.rclone_exe)
+        rclone_conf = rclone_dir / "rclone.conf" if self.rclone_conf is None else Path(self.rclone_conf)
+        oauth_client_file = (
+            rclone_dir / "oauth_client.json" if self.oauth_client_file is None else Path(self.oauth_client_file)
+        )
+        env_file = web_dir / ".env" if self.env_file is None else Path(self.env_file)
+        db_file = web_dir / "vact.db" if self.db_file is None else Path(self.db_file)
+        log_file = app_root / "vact_server.log" if self.log_file is None else Path(self.log_file)
+        storage_mode_file = (
+            app_root / "storage_mode.txt" if self.storage_mode_file is None else Path(self.storage_mode_file)
+        )
+
+        object.__setattr__(self, "app_root", app_root)
+        object.__setattr__(self, "web_dir", web_dir)
+        object.__setattr__(self, "python_root", python_root)
+        object.__setattr__(self, "embedded_python_dir", embedded_python_dir)
+        object.__setattr__(self, "portable_uv", portable_uv)
+        object.__setattr__(self, "venv_dir", venv_dir)
+        object.__setattr__(self, "python_exe", python_exe)
+        object.__setattr__(self, "rclone_dir", rclone_dir)
+        object.__setattr__(self, "rclone_exe", rclone_exe)
+        object.__setattr__(self, "rclone_conf", rclone_conf)
+        object.__setattr__(self, "oauth_client_file", oauth_client_file)
+        object.__setattr__(self, "env_file", env_file)
+        object.__setattr__(self, "db_file", db_file)
+        object.__setattr__(self, "log_file", log_file)
+        object.__setattr__(self, "storage_mode_file", storage_mode_file)
+
+
+class OperationCancelled(Exception):
+    pass
+
+
+_PROFILES = (
+    StorageProfile(
+        key="local",
+        label="Lưu local (không đồng bộ Cloud)",
+        remote_type="",
+        remote_name="",
+        needs_client_id=False,
+        complex=False,
+        default=False,
+    ),
+    StorageProfile(
+        key="dropbox",
+        label="Cloud: Dropbox (mặc định, dễ dàng, có thể đăng nhập bằng Google)",
+        remote_type="dropbox",
+        remote_name="vactcloud",
+        needs_client_id=False,
+        complex=False,
+        default=True,
+    ),
+    StorageProfile(
+        key="onedrive",
+        label="Cloud: OneDrive (Microsoft)",
+        remote_type="onedrive",
+        remote_name="vactcloud",
+        needs_client_id=False,
+        complex=False,
+        default=False,
+    ),
+    StorageProfile(
+        key="gdrive",
+        label="Cloud: Google Drive (phức tạp, KHÔNG khuyến khích - cần tự tạo Client ID)",
+        remote_type="drive",
+        remote_name="gdrive",
+        needs_client_id=True,
+        complex=True,
+        default=False,
+    ),
+)
+
+_SHORT_LABELS = {
+    "local": "Local (không Cloud)",
+    "dropbox": "Dropbox",
+    "onedrive": "OneDrive",
+    "gdrive": "Google Drive",
+}
+
+
+def storage_profiles() -> tuple[StorageProfile, ...]:
+    return _PROFILES
+
+
+def get_storage_profile(mode: str) -> StorageProfile:
+    for profile in _PROFILES:
+        if profile.key == mode:
+            return profile
+    return next(profile for profile in _PROFILES if profile.default)
+
+
+def get_storage_label(mode: str) -> str:
+    profile = get_storage_profile(mode)
+    return _SHORT_LABELS.get(profile.key, profile.label)
+
+
+def get_rclone_remote_name(mode: str) -> str:
+    remote_name = get_storage_profile(mode).remote_name
+    return remote_name or "vactcloud"
+
+
+def cloud_remote_path(filename: str, mode: str) -> str:
+    remote = get_rclone_remote_name(mode)
+    return f"{remote}:{CLOUD_FOLDER_NAME}/{filename}"
+
+
+def load_storage_mode(mode_file: Path) -> str:
+    try:
+        mode = Path(mode_file).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError, ValueError):
+        return DEFAULT_STORAGE_MODE
+    return mode if mode in STORAGE_MODES else DEFAULT_STORAGE_MODE
+
+
+def save_storage_mode(mode_file: Path, mode: str) -> None:
+    selected = mode if mode in STORAGE_MODES else DEFAULT_STORAGE_MODE
+    mode_file = Path(mode_file)
+    mode_file.parent.mkdir(parents=True, exist_ok=True)
+    mode_file.write_text(selected, encoding="utf-8")
+
+
+def resolve_app_root(script_dir: Path) -> Path:
+    script_dir = Path(script_dir)
+    web_dir = script_dir / "vact-web"
+    if (web_dir / "app.py").is_file() or web_dir.is_dir():
+        return script_dir
+    return script_dir / "VACT-Portable"
+
+
+def _default_paths() -> Paths:
+    script_dir = Path(__file__).resolve().parent
+    return Paths(app_root=resolve_app_root(script_dir))
+
+
+def get_python_exe(paths: Paths | None = None) -> Path | None:
+    if paths is None:
+        paths = _default_paths()
+    python_exe = paths.python_exe or (Paths(app_root=paths.app_root).python_exe)
+    if python_exe.is_file() and os.access(python_exe, os.X_OK):
+        return python_exe
+    return None
+
+
+def _generate_secret_key() -> str:
+    random_36_bytes = secrets.token_bytes(36)
+    encoded = base64.b64encode(random_36_bytes).decode("ascii")
+    return encoded.replace("+", "x").replace("/", "x").replace("=", "x")
+
+
+def _password_is_valid(password: str) -> bool:
+    return isinstance(password, str) and len(password) >= MIN_PASSWORD_LENGTH
+
+
+def _line_starts_key(line: str, key: str) -> bool:
+    return re.match(rf"^\s*{re.escape(key)}\s*=", line) is not None
+
+
+def set_env_file(env_file: Path, example_file: Path, site_password: str, admin_password: str) -> None:
+    if not _password_is_valid(site_password) or not _password_is_valid(admin_password):
+        raise ValueError("Cả 2 mật khẩu phải có ít nhất 5 ký tự!")
+
+    env_file = Path(env_file)
+    example_file = Path(example_file)
+
+    source_file = None
+    try:
+        if env_file.exists():
+            source_file = env_file
+        elif example_file.exists():
+            source_file = example_file
+    except OSError:
+        raise ValueError("Không thể kiểm tra file .env; không ghi thay đổi.") from None
+
+    source_lines = []
+    if source_file is not None:
+        try:
+            source_text = source_file.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError, ValueError):
+            raise ValueError("Không thể đọc file .env; không ghi thay đổi.") from None
+        source_lines = source_text.splitlines()
+
+    replacements = {
+        "SECRET_KEY": _generate_secret_key(),
+        "SITE_PASSWORD": site_password,
+        "ADMIN_PASSWORD": admin_password,
+        "DATABASE_URL": DATABASE_URL_VALUE,
+    }
+
+    output_lines = []
+    seen_managed_keys = set()
+    admin_username_present = False
+
+    for line in source_lines:
+        if _line_starts_key(line, ADMIN_USERNAME_KEY):
+            admin_username_present = True
+
+        managed_key = next((key for key in MANAGED_ENV_KEYS if _line_starts_key(line, key)), None)
+        if managed_key is None:
+            output_lines.append(line)
+            continue
+        if managed_key in seen_managed_keys:
+            continue
+        output_lines.append(f"{managed_key}={replacements[managed_key]}")
+        seen_managed_keys.add(managed_key)
+
+    for key in MANAGED_ENV_KEYS:
+        if key not in seen_managed_keys:
+            output_lines.append(f"{key}={replacements[key]}")
+    if not admin_username_present:
+        output_lines.append(f"{ADMIN_USERNAME_KEY}={ADMIN_USERNAME_VALUE}")
+
+    output_text = "\n".join(output_lines) + "\n"
+    temporary_name = None
+    try:
+        env_file.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=f".{env_file.name}.",
+            suffix=".tmp",
+            dir=str(env_file.parent),
+        )
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as temporary_file:
+            temporary_file.write(output_text)
+        os.replace(temporary_name, env_file)
+        temporary_name = None
+    except (OSError, ValueError):
+        raise ValueError("Không thể ghi file .env; không ghi thay đổi.") from None
+    finally:
+        if temporary_name is not None:
+            try:
+                os.unlink(temporary_name)
+            except OSError:
+                pass
+
+
+_SENSITIVE_KEY_NAMES = frozenset(
+    {
+        "password",
+        "passwd",
+        "pass",
+        "pwd",
+        "secret",
+        "secret_key",
+        "site_password",
+        "admin_password",
+        "token",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "token_type",
+        "token_uri",
+        "auth_uri",
+        "client_id",
+        "client_secret",
+        "private_key",
+        "private_key_id",
+        "api_key",
+        "apikey",
+        "key",
+        "authorization",
+        "proxy_authorization",
+        "auth",
+        "credential",
+        "credentials",
+        "service_account_credentials",
+        "service_account_file",
+        "shared_key",
+        "sas_url",
+        "session",
+        "session_id",
+        "session_secret",
+        "cookie",
+        "cookies",
+        "device_id",
+    }
+)
+
+_SENSITIVE_QUERY_NAMES = _SENSITIVE_KEY_NAMES.union(
+    {"code", "sig", "signature", "oauth_token", "jwt", "state"}
+)
+
+
+def _is_sensitive_key(key: str, sensitive_names: frozenset[str] = _SENSITIVE_KEY_NAMES) -> bool:
+    normalized = key.strip().strip('"').strip("'").lower().replace("-", "_").replace(".", "_")
+    if normalized in sensitive_names:
+        return True
+    return any(normalized.endswith("_" + sensitive_name) for sensitive_name in sensitive_names)
+
+
+def _replace_value_with_redaction(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return '"' + REDACTED + '"'
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return "'" + REDACTED + "'"
+    return REDACTED
+
+
+def _scrub_key_value(match: re.Match[str]) -> str:
+    key = match.group("key")
+    if not _is_sensitive_key(key):
+        return match.group(0)
+
+    value = match.group("value")
+    if key.lower() == "authorization" and value.lower() in {"bearer", "basic"}:
+        rest = match.string[match.end() :]
+        if rest[:1].isspace() and rest.lstrip(" \t").startswith(REDACTED):
+            return match.group(0)
+
+    return match.group("prefix") + _replace_value_with_redaction(value)
+
+
+def _scrub_json_double(match: re.Match[str]) -> str:
+    if not _is_sensitive_key(match.group("key")):
+        return match.group(0)
+    return match.group("prefix") + '"' + REDACTED + '"'
+
+
+def _scrub_json_single(match: re.Match[str]) -> str:
+    if not _is_sensitive_key(match.group("key")):
+        return match.group(0)
+    return match.group("prefix") + "'" + REDACTED + "'"
+
+
+def _scrub_escaped_json_double(match: re.Match[str]) -> str:
+    if not _is_sensitive_key(match.group("key")):
+        return match.group(0)
+    return match.group("prefix") + match.group("open") + REDACTED + match.group("close")
+
+
+def _scrub_bearer_basic(match: re.Match[str]) -> str:
+    if match.group("value") == REDACTED:
+        return match.group(0)
+    return match.group("scheme") + " " + REDACTED
+
+
+def _scrub_url_userinfo(match: re.Match[str]) -> str:
+    return match.group("scheme") + REDACTED + "@"
+
+
+def _scrub_url_query_value(match: re.Match[str]) -> str:
+    key = match.group("key")
+    if not _is_sensitive_key(key, _SENSITIVE_QUERY_NAMES):
+        return match.group(0)
+    return match.group("prefix") + REDACTED
+
+
+_JSON_DOUBLE_RE = re.compile(
+    r'(?P<prefix>"(?P<key>[A-Za-z0-9_.-]+)"\s*:\s*)"(?P<value>(?:\\.|[^"\\])*)"',
+    re.IGNORECASE,
+)
+_JSON_SINGLE_RE = re.compile(
+    r"(?P<prefix>'(?P<key>[A-Za-z0-9_.-]+)'\s*:\s*)'(?P<value>(?:\\.|[^'\\])*)'",
+    re.IGNORECASE,
+)
+_ESCAPED_JSON_DOUBLE_RE = re.compile(
+    r'(?P<prefix>\\"(?P<key>[A-Za-z0-9_.-]+)\\"\s*:\s*)'
+    r'(?P<open>\\")(?P<value>.*?)(?P<close>\\")',
+    re.IGNORECASE,
+)
+_KEY_VALUE_RE = re.compile(
+    r"(?<![A-Za-z0-9_])"
+    r"(?P<prefix>(?P<key>[A-Za-z0-9_.-]+)\s*(?P<delimiter>=|:)\s*)"
+    r"(?P<value>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[^\s,;&#]+)",
+    re.IGNORECASE,
+)
+_BEARER_BASIC_RE = re.compile(r"\b(?P<scheme>Bearer|Basic)[ \t]+(?P<value>[^\s,;&]+)", re.IGNORECASE)
+_URL_USERINFO_RE = re.compile(r"\b(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@")
+_URL_QUERY_RE = re.compile(
+    r"(?P<prefix>(?:^|[?&])(?P<key>[A-Za-z0-9_.-]+)=)(?P<value>[^&#\s]*)",
+    re.IGNORECASE,
+)
+
+
+def _json_escaped_forms(secret: str) -> set[str]:
+    forms = {secret}
+    try:
+        forms.add(json.dumps(secret, ensure_ascii=False)[1:-1])
+    except (TypeError, ValueError):
+        pass
+    try:
+        forms.add(json.dumps(secret, ensure_ascii=True)[1:-1])
+    except (TypeError, ValueError):
+        pass
+    forms.discard("")
+    return forms
+
+
+def scrub_diagnostic(
+    text: object,
+    extra_secrets: Iterable[str] = (),
+    max_chars: int | None = None,
+) -> str:
+    try:
+        raw = "" if text is None else (text if isinstance(text, str) else str(text))
+    except Exception:
+        return _truncate(REDACTED, max_chars)
+
+    try:
+        known_secrets = []
+        if extra_secrets is not None:
+            try:
+                for secret in extra_secrets:
+                    if isinstance(secret, str) and secret:
+                        known_secrets.append(secret)
+            except Exception:
+                pass
+
+        replacement_forms = []
+        for secret in known_secrets:
+            for form in _json_escaped_forms(secret):
+                replacement_forms.append(form)
+        replacement_forms.sort(key=len, reverse=True)
+
+        scrubbed = raw
+        for form in replacement_forms:
+            scrubbed = scrubbed.replace(form, REDACTED)
+
+        scrubbed = _ESCAPED_JSON_DOUBLE_RE.sub(_scrub_escaped_json_double, scrubbed)
+        scrubbed = _JSON_DOUBLE_RE.sub(_scrub_json_double, scrubbed)
+        scrubbed = _JSON_SINGLE_RE.sub(_scrub_json_single, scrubbed)
+        scrubbed = _BEARER_BASIC_RE.sub(_scrub_bearer_basic, scrubbed)
+        scrubbed = _URL_USERINFO_RE.sub(_scrub_url_userinfo, scrubbed)
+        scrubbed = _URL_QUERY_RE.sub(_scrub_url_query_value, scrubbed)
+        scrubbed = _KEY_VALUE_RE.sub(_scrub_key_value, scrubbed)
+
+        return _truncate(scrubbed, max_chars)
+    except Exception:
+        return _truncate(REDACTED, max_chars)
+
+
+def _truncate(value: str, max_chars: int | None) -> str:
+    if max_chars is None:
+        return value
+    if max_chars <= 0:
+        return ""
+    return value[:max_chars]
+
+
+def main() -> None:
+    # GUI construction is intentionally deferred; importing this module has no side effects.
+    return None
+
+
+if __name__ == "__main__":
+    main()
