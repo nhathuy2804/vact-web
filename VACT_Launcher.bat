@@ -82,6 +82,9 @@ $script:ServerProc = $null
 $script:OAuthProc  = $null
 $script:OAuthMode  = $null
 $script:IsBusy     = $false
+$script:CancelRequested = $false
+$script:RepoDownload = $null
+$script:RcloneDownload = $null
 $StorageModeFile   = Join-Path $AppRoot "storage_mode.txt"
 $CloudFolderName   = "VACT-Data"   # Thu muc chua vact.db tren moi remote Cloud
 $script:StorageMode = "dropbox"   # local | dropbox | onedrive | gdrive
@@ -642,16 +645,38 @@ $form.Controls.Add($divider)
 
 $progress = New-Object System.Windows.Forms.ProgressBar
 $progress.Location = New-Object System.Drawing.Point(20, 701)
-$progress.Size = New-Object System.Drawing.Size(616, 8)
+$progress.Size = New-Object System.Drawing.Size(484, 8)
 $progress.Style = "Continuous"
 $form.Controls.Add($progress)
+
+$btnAbort = New-Object System.Windows.Forms.Button
+$btnAbort.Text = "Ngắt (Esc)"
+$btnAbort.AccessibleName = "Ngắt quá trình"
+$btnAbort.Location = New-Object System.Drawing.Point(524, 696)
+$btnAbort.Size = New-Object System.Drawing.Size(112, 22)
+$btnAbort.Font = New-Object System.Drawing.Font($uiFontName, 9, [System.Drawing.FontStyle]::Bold)
+Set-FlatButton $btnAbort ([System.Drawing.Color]::FromArgb(239, 68, 68)) ([System.Drawing.Color]::White) ([System.Drawing.Color]::FromArgb(220, 38, 38)) ([System.Drawing.Color]::FromArgb(185, 28, 28))
+$btnAbort.Enabled = $false
+$btnAbort.Add_Click({ Stop-CurrentOperation })
+$form.Controls.Add($btnAbort)
 
 $lblStatus = New-Object System.Windows.Forms.Label
 $lblStatus.Text = "Sẵn sàng."
 $lblStatus.ForeColor = [System.Drawing.Color]::FromArgb(71, 85, 105)
 $lblStatus.Location = New-Object System.Drawing.Point(20, 713)
-$lblStatus.Size = New-Object System.Drawing.Size(616, 22)
+$lblStatus.Size = New-Object System.Drawing.Size(484, 22)
 $form.Controls.Add($lblStatus)
+
+$form.KeyPreview = $true
+$form.CancelButton = $btnAbort
+$form.Add_KeyDown({
+    param($s, $e)
+    if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape -and $script:IsBusy) {
+        Stop-CurrentOperation
+        $e.Handled = $true
+        $e.SuppressKeyPress = $true
+    }
+})
 
 function Refresh-UI {
     $mode    = $script:StorageMode
@@ -727,6 +752,7 @@ function Refresh-UI {
     $btnStop.Enabled        = (-not $script:IsBusy) -and $running
     $btnOpenBrowser.Enabled = $running
     $btnUpload.Enabled      = (-not $script:IsBusy) -and (-not $running) -and $allGreen
+    $btnAbort.Enabled       = $script:IsBusy
 }
 
 function Set-EnvFile([string]$SitePass, [string]$AdminPass) {
@@ -910,9 +936,37 @@ function Install-FromZip([string]$RepoZip, [string]$RcloneZip) {
     }
 }
 
+function Stop-CurrentOperation {
+    if (-not $script:IsBusy) { return }
+
+    $script:CancelRequested = $true
+
+    if ($script:RepoDownload) {
+        try { $script:RepoDownload.CancelAsync() } catch {}
+        $script:RepoDownload = $null
+    }
+    if ($script:RcloneDownload) {
+        try { $script:RcloneDownload.CancelAsync() } catch {}
+        $script:RcloneDownload = $null
+    }
+    if ($script:OAuthProc) {
+        try { if (-not $script:OAuthProc.HasExited) { $script:OAuthProc.Kill() } } catch {}
+        $script:OAuthProc = $null
+    }
+    if ($oauthTimer) { $oauthTimer.Stop() }
+
+    $script:OAuthMode = $null
+    $script:IsBusy = $false
+    $progress.Style = "Continuous"
+    $progress.Value = 0
+    $lblStatus.Text = "Đã ngắt quá trình."
+    Refresh-UI
+}
+
 # --- Button 1: Download & Install ---
 $btnInstall.Add_Click({
     $script:IsBusy = $true
+    $script:CancelRequested = $false
     Refresh-UI
     $progress.Style = "Continuous"
     $progress.Value = 0
@@ -921,10 +975,12 @@ $btnInstall.Add_Click({
     $script:tmpRepo = Join-Path ([System.IO.Path]::GetTempPath()) "vact_repo.zip"
     $script:tmpRc   = Join-Path ([System.IO.Path]::GetTempPath()) "vact_rclone.zip"
 
-    $wc = New-Object System.Net.WebClient
+    $script:RepoDownload = New-Object System.Net.WebClient
+    $wc = $script:RepoDownload
     $wc.Headers.Add("User-Agent", "VACT-Launcher/1.0")
     $wc.Add_DownloadProgressChanged({
         param($s, $e)
+        if ($script:CancelRequested) { return }
         if ($e.ProgressPercentage -gt 0 -and $e.ProgressPercentage -le 100) {
             $progress.Value = [int]($e.ProgressPercentage * 0.7)
         } else {
@@ -934,51 +990,94 @@ $btnInstall.Add_Click({
     })
     $wc.Add_DownloadFileCompleted({
         param($s, $e)
+        if ($script:RepoDownload -eq $s) { $script:RepoDownload = $null }
+        if ($script:CancelRequested -or $e.Cancelled) {
+            Remove-Item -LiteralPath $script:tmpRepo -Force -ErrorAction SilentlyContinue
+            if (-not $script:CancelRequested) {
+                $script:IsBusy = $false
+                $progress.Style = "Continuous"
+                $progress.Value = 0
+                $lblStatus.Text = "Đã ngắt quá trình."
+                Refresh-UI
+            }
+            return
+        }
         if ($e.Error) {
             $script:IsBusy = $false
             $progress.Value = 0
             $lblStatus.Text = "Lỗi tải GitHub: $($e.Error.Message)"
+            Remove-Item -LiteralPath $script:tmpRepo -Force -ErrorAction SilentlyContinue
             [System.Windows.Forms.MessageBox]::Show($e.Error.Message, "Lỗi tải file", "OK", "Error") | Out-Null
             Refresh-UI
             return
         }
+        if ($script:CancelRequested) { return }
+
         $lblStatus.Text = "Đang tải Rclone từ GitHub..."
         $rcUrl = Get-RcloneDownloadUrl
-        $wc2 = New-Object System.Net.WebClient
+        if ($script:CancelRequested) {
+            Remove-Item -LiteralPath $script:tmpRepo -Force -ErrorAction SilentlyContinue
+            return
+        }
+
+        $script:RcloneDownload = New-Object System.Net.WebClient
+        $wc2 = $script:RcloneDownload
         $wc2.Headers.Add("User-Agent", "VACT-Launcher/1.0")
         $wc2.Add_DownloadProgressChanged({
             param($s2, $e2)
+            if ($script:CancelRequested) { return }
             if ($e2.ProgressPercentage -gt 0 -and $e2.ProgressPercentage -le 100) {
                 $progress.Value = 70 + [int]($e2.ProgressPercentage * 0.2)
             }
         })
         $wc2.Add_DownloadFileCompleted({
             param($s2, $e2)
+            if ($script:RcloneDownload -eq $s2) { $script:RcloneDownload = $null }
+            if ($script:CancelRequested -or $e2.Cancelled) {
+                Remove-Item -LiteralPath $script:tmpRepo, $script:tmpRc -Force -ErrorAction SilentlyContinue
+                if (-not $script:CancelRequested) {
+                    $script:IsBusy = $false
+                    $progress.Style = "Continuous"
+                    $progress.Value = 0
+                    $lblStatus.Text = "Đã ngắt quá trình."
+                    Refresh-UI
+                }
+                return
+            }
             if ($e2.Error) {
                 $script:IsBusy = $false
                 $progress.Value = 0
                 $errMsg = if ($e2.Error.InnerException) { $e2.Error.InnerException.Message } else { $e2.Error.Message }
                 $lblStatus.Text = "Lỗi tải Rclone: $errMsg"
+                Remove-Item -LiteralPath $script:tmpRepo, $script:tmpRc -Force -ErrorAction SilentlyContinue
                 [System.Windows.Forms.MessageBox]::Show($errMsg, "Lỗi tải Rclone", "OK", "Error") | Out-Null
                 Refresh-UI
                 return
             }
             try {
+                if ($script:CancelRequested) { return }
                 $lblStatus.Text = "Đang giải nén và cài đặt (vui lòng đợi)..."
                 $progress.Value = 95
                 [System.Windows.Forms.Application]::DoEvents()
+                if ($script:CancelRequested) { return }
                 Install-FromZip $script:tmpRepo $script:tmpRc
+                if ($script:CancelRequested) { return }
                 $progress.Value = 100
                 $lblStatus.Text = "Cài đặt hoàn tất! Đã tạo shortcut 'V-ACT Web' ngoài Desktop."
             } catch {
-                $lblStatus.Text = "Lỗi giải nén: $($_.Exception.Message)"
-                [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, "Lỗi cài đặt", "OK", "Error") | Out-Null
+                if (-not $script:CancelRequested) {
+                    $lblStatus.Text = "Lỗi giải nén: $($_.Exception.Message)"
+                    [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, "Lỗi cài đặt", "OK", "Error") | Out-Null
+                }
             } finally {
-                Remove-Item $script:tmpRepo, $script:tmpRc -Force -ErrorAction SilentlyContinue
-                $script:IsBusy = $false
-                Refresh-UI
+                Remove-Item -LiteralPath $script:tmpRepo, $script:tmpRc -Force -ErrorAction SilentlyContinue
+                if (-not $script:CancelRequested) {
+                    $script:IsBusy = $false
+                    Refresh-UI
+                }
             }
         })
+        if ($script:CancelRequested) { return }
         $wc2.DownloadFileAsync([Uri]$rcUrl, $script:tmpRc)
     })
     $wc.DownloadFileAsync([Uri]$RepoZipUrl, $script:tmpRepo)
@@ -1154,6 +1253,7 @@ function Test-CloudConnection {
 $oauthTimer = New-Object System.Windows.Forms.Timer
 $oauthTimer.Interval = 500
 $oauthTimer.Add_Tick({
+    if ($script:CancelRequested) { $oauthTimer.Stop(); return }
     if ($null -eq $script:OAuthProc) { $oauthTimer.Stop(); return }
     if ($script:OAuthProc.HasExited) {
         $oauthTimer.Stop()
@@ -1232,6 +1332,7 @@ $btnDrive.Add_Click({
 
     $script:OAuthMode = $mode
     $script:IsBusy = $true
+    $script:CancelRequested = $false
     Refresh-UI
     $progress.Style = "Marquee"
 
@@ -1329,12 +1430,15 @@ function Push-DbToDrive {
         }
 
         $script:IsBusy = $true
+        $script:CancelRequested = $false
         Refresh-UI
         $lblStatus.Text = "Đang nạp vact.db vào thư mục local..."
         [System.Windows.Forms.Application]::DoEvents()
         try {
+            if ($script:CancelRequested) { return }
             if (-not (Test-Path -LiteralPath $WebDir)) { New-Item -ItemType Directory -Force -Path $WebDir | Out-Null }
             Copy-Item -LiteralPath $src -Destination $dest -Force
+            if ($script:CancelRequested) { return }
             $lblStatus.Text = "Đã nạp vact.db vào thư mục local."
             [System.Windows.Forms.MessageBox]::Show("Đã nạp dữ liệu vào:`r`n$dest`r`n`r`nBây giờ bấm 'Bật Web (Local)' để dùng dữ liệu này.", "Nạp dữ liệu thành công", "OK", "Information") | Out-Null
         } catch {
@@ -1383,13 +1487,16 @@ function Push-DbToDrive {
     if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
 
     $script:IsBusy = $true
+    $script:CancelRequested = $false
     Refresh-UI
     $progress.Style = "Marquee"
     $lblStatus.Text = "Đang tải vact.db lên $label..."
     [System.Windows.Forms.Application]::DoEvents()
+    if ($script:CancelRequested) { return }
 
     $res = Run-RcloneCapture "copyto `"$src`" `"$remoteDb`""
 
+    if ($script:CancelRequested) { return }
     $progress.Style = "Continuous"
     $progress.Value = 0
     $script:IsBusy = $false
@@ -1616,6 +1723,7 @@ function Wait-ServerReady([int]$TimeoutSec = 60) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $nextLabel = 0
     while ($sw.Elapsed.TotalSeconds -lt $TimeoutSec) {
+        if ($script:CancelRequested) { return 'cancelled' }
         if ($null -eq $script:ServerProc) { return 'stopped' }
         if ($script:ServerProc.HasExited) { return 'exited' }
         if (Test-ServerResponding) { return 'ready' }
@@ -1633,6 +1741,7 @@ $btnStart.Add_Click({
     $py = Get-PythonExe
     if (-not $py) { return }
     $script:IsBusy = $true
+    $script:CancelRequested = $false
     Refresh-UI
     $progress.Style = "Marquee"
 
@@ -1703,8 +1812,10 @@ $btnStart.Add_Click({
         }
     }
 
+    if ($script:CancelRequested) { return }
     $lblStatus.Text = "Đang khởi động máy chủ Web..."
     [System.Windows.Forms.Application]::DoEvents()
+    if ($script:CancelRequested) { return }
 
     $runCode = "import os,sys;sys.path.insert(0,os.getcwd());log=open(sys.argv[1],'w',encoding='utf-8',errors='replace',buffering=1);sys.stdout=log;sys.stderr=log;import uvicorn;uvicorn.run('app:app',host='0.0.0.0',port=8000)"
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -1720,6 +1831,7 @@ $btnStart.Add_Click({
     $ready = Wait-ServerReady 60
 
     if ($form.IsDisposed) { return }
+    if ($ready -eq 'cancelled' -or $script:CancelRequested) { return }
     if ($ready -eq 'stopped') {
         $script:IsBusy = $false
         return
