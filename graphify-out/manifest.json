@@ -1,0 +1,176 @@
+{
+  ".impeccable/design.json": {
+    "mtime": 1794497656.2119513,
+    "seen": 1796821329.0415533,
+    "ast_hash": "3d8065b996874819ebfcde2d95d4a14a",
+    "semantic_hash": "3d8065b996874819ebfcde2d95d4a14a"
+  },
+  "_diag.ps1": {
+    "mtime": 1796730048.0638251,
+    "seen": 1796821329.041664,
+    "ast_hash": "2a95ee51fcb169cf2ecc8e12d88aa830",
+    "semantic_hash": "2a95ee51fcb169cf2ecc8e12d88aa830"
+  },
+  "app.py": {
+    "mtime": 1796550037.8629313,
+    "seen": 1796821329.0417163,
+    "ast_hash": "7bdeccaed3d193669d41fa593a0a9e79",
+    "semantic_hash": "7bdeccaed3d193669d41fa593a0a9e79"
+  },
+  "docs/crop_pdf_regions.py": {
+    "mtime": 1794028271.5567374,
+    "seen": 1796821329.041746,
+    "ast_hash": "8579d720aaa8f35ad562f19182a82b09",
+    "semantic_hash": "8579d720aaa8f35ad562f19182a82b09"
+  },
+  "python/get-pip.py": {
+    "mtime": 1796401264.0,
+    "seen": 1796821329.0417676,
+    "ast_hash": "419b0bdb775c93885ec2d38545846233",
+    "semantic_hash": "419b0bdb775c93885ec2d38545846233"
+  },
+  "python/python-3.14.10-embed-amd64/get-pip.py": {
+    "mtime": 1796403088.0,
+    "seen": 1796821329.0417874,
+    "ast_hash": "8bae3e432175fb42da9d41cbe68217b0",
+    "semantic_hash": "8bae3e432175fb42da9d41cbe68217b0"
+  },
+  "render.yaml": {
+    "mtime": 1795703409.439174,
+    "seen": 1796821329.0418916,
+    "ast_hash": "2744e94deca39dd386c25a587732e625",
+    "semantic_hash": "2744e94deca39dd386c25a587732e625"
+  },
+  "services/__init__.py": {
+    "mtime": 1794239937.2427647,
+    "seen": 1796821329.041924,
+    "ast_hash": "309cca9601a2cfe26eaa88fe698c8280",
+    "semantic_hash": "309cca9601a2cfe26eaa88fe698c8280"
+  },
+  "services/ai_router.py": {
+    "mtime": 1796550058.2955973,
+    "seen": 1796821329.0419466,
+    "ast_hash": "ff6d6e2f2d272e045eaa4e93182754a1",
+    "semantic_hash": "ff6d6e2f2d272e045eaa4e93182754a1"
+  },
+  "services/coop_realtime.py": {
+    "mtime": 1795703415.2700408,
+    "seen": 1796821329.041967,
+    "ast_hash": "bd37a76f2b3736ce4d6bea0dca0c80c6",
+    "semantic_hash": "bd37a76f2b3736ce4d6bea0dca0c80c6"
+  },
+  "services/latex_guard.py": {
+    "mtime": 1796274378.3793507,
+    "seen": 1796821329.041988,
+    "ast_hash": "b42e5574d3cebc31bac19b47c537199b",
+    "semantic_hash": "b42e5574d3cebc31bac19b47c537199b"
+  },
+  "services/pdf_normalizer.py": {
+    "mtime": 1796550025.3034225,
+    "seen": 1796821329.042011,
+    "ast_hash": "deb4bf217c22d3ec94692d19e09159b6",
+    "semantic_hash": "deb4bf217c22d3ec94692d19e09159b6"
+  },
+  "static/mathjax/output/chtml/fonts/tex.js": {
+    "mtime": 1794028271.6822407,
+    "seen": 1796821329.0420322,
+    "ast_hash": "325091e70a8c0dce36171d43d75b4c18",
+    "semantic_hash": "325091e70a8c0dce36171d43d75b4c18"
+  },
+  "static/mathjax/tex-chtml.js": {
+    "mtime": 1794028271.666692,
+    "seen": 1796821329.0420513,
+    "ast_hash": "dff7ce905f13c71637cd9931e4b3d6b8",
+    "semantic_hash": "dff7ce905f13c71637cd9931e4b3d6b8"
+  },
+  "test_exam_drafts.py": {
+    "mtime": 1795696140.7484589,
+    "seen": 1796821329.04207,
+    "ast_hash": "b6a0ba79737c1249fc8b944bd2a36291",
+    "semantic_hash": "b6a0ba79737c1249fc8b944bd2a36291"
+  },
+  "test_latex_guard.py": {
+    "mtime": 1796274462.2068605,
+    "seen": 1796821329.0420895,
+    "ast_hash": "b91f4f605ed48a9f05a5c48110bc8acc",
+    "semantic_hash": "b91f4f605ed48a9f05a5c48110bc8acc"
+  },
+  "test_pdf_normalizer.py": {
+    "mtime": 1796550141.50616,
+    "seen": 1796821329.0421102,
+    "ast_hash": "5f92beb9738e995b76a5144734f5a19c",
+    "semantic_hash": "5f92beb9738e995b76a5144734f5a19c"
+  },
+  "test_review_fixes.py": {
+    "mtime": 1795703697.1343405,
+    "seen": 1796821329.04213,
+    "ast_hash": "18d0184a90ea24b89ee3b15e25c9dc06",
+    "semantic_hash": "18d0184a90ea24b89ee3b15e25c9dc06"
+  },
+  "DESIGN.md": {
+    "mtime": 1794497616.032616,
+    "seen": 1796821329.0421484,
+    "ast_hash": "c0a61a463864904701a2b0c4cc29dd46",
+    "semantic_hash": "c0a61a463864904701a2b0c4cc29dd46"
+  },
+  "README.md": {
+    "mtime": 1796819660.3279166,
+    "seen": 1796821329.0421677,
+    "ast_hash": "2e710541c5e5bf83c10934e03f38f3c9",
+    "semantic_hash": "2e710541c5e5bf83c10934e03f38f3c9"
+  },
+  "VACT-Portable/storage_mode.txt": {
+    "mtime": 1796732466.7857409,
+    "seen": 1796821329.0421867,
+    "ast_hash": "2f33c46fab1f5e54cc9f97fe8571a4a6",
+    "semantic_hash": "2f33c46fab1f5e54cc9f97fe8571a4a6"
+  },
+  "docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md": {
+    "mtime": 1794028271.5409644,
+    "seen": 1796821329.0422094,
+    "ast_hash": "f18ca325817964f17bdb93e784a395d4",
+    "semantic_hash": "f18ca325817964f17bdb93e784a395d4"
+  },
+  "docs/VACT_ZIP_AI_PROMPT_V2_VI.txt": {
+    "mtime": 1794028271.5409644,
+    "seen": 1796821329.0422385,
+    "ast_hash": "dc1073806aef138b8c4b4542a416d1d0",
+    "semantic_hash": "dc1073806aef138b8c4b4542a416d1d0"
+  },
+  "docs/VACT_ZIP_AI_PROMPT_V3_VI.txt": {
+    "mtime": 1794480646.6806035,
+    "seen": 1796821329.0422583,
+    "ast_hash": "11ef2ab5e2eb464c93a83afb7aa2d247",
+    "semantic_hash": "11ef2ab5e2eb464c93a83afb7aa2d247"
+  },
+  "python/python-3.14.10-embed-amd64/LICENSE.txt": {
+    "mtime": 1792928604.0,
+    "seen": 1796821329.0422783,
+    "ast_hash": "f5220a3766378179dbfb98c1eae9a464",
+    "semantic_hash": "f5220a3766378179dbfb98c1eae9a464"
+  },
+  "requirements.txt": {
+    "mtime": 1795317367.4031918,
+    "seen": 1796821329.0422988,
+    "ast_hash": "cc8206f6edac6d3b8bda4b7b81b20595",
+    "semantic_hash": "cc8206f6edac6d3b8bda4b7b81b20595"
+  },
+  "static/mathjax/LICENSE.txt": {
+    "mtime": 1794028271.6501544,
+    "seen": 1796821329.0423183,
+    "ast_hash": "3b83ef96387f14655fc854ddc3c6bd57",
+    "semantic_hash": "3b83ef96387f14655fc854ddc3c6bd57"
+  },
+  "templates/index.html": {
+    "mtime": 1796552100.3883357,
+    "seen": 1796821329.0423393,
+    "ast_hash": "abeabf5b5319472e41d026791f64c281",
+    "semantic_hash": "abeabf5b5319472e41d026791f64c281"
+  },
+  "static/android-chrome-192x192.png": {
+    "mtime": 1794028764.707195,
+    "seen": 1796821329.0423636,
+    "ast_hash": "e76cd39ed82f9b3d18e5dbea9c6022ab",
+    "semantic_hash": "e76cd39ed82f9b3d18e5dbea9c6022ab"
+  }
+}

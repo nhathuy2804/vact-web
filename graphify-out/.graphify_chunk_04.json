@@ -1,0 +1,867 @@
+{
+  "nodes": [
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_python",
+      "label": "Python programming language",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_guido_van_rossum",
+      "label": "Guido van Rossum",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_stichting_mathematisch_centrum",
+      "label": "Stichting Mathematisch Centrum (CWI)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_abc_language",
+      "label": "ABC programming language",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_corporation_for_national_research_initiatives",
+      "label": "Corporation for National Research Initiatives (CNRI)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_beopen_com",
+      "label": "BeOpen.com",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_beopen_pythonlabs_team",
+      "label": "BeOpen PythonLabs team",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_digital_creations",
+      "label": "Digital Creations",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_zope_corporation",
+      "label": "Zope Corporation",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_python_software_foundation",
+      "label": "Python Software Foundation (PSF)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_opensource_org",
+      "label": "Open Source Definition (opensource.org)",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_python_software_foundation_license_version_2",
+      "label": "Python Software Foundation License Version 2",
+      "file_type": "document",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_zero_clause_bsd_license",
+      "label": "Zero-Clause BSD License",
+      "file_type": "document",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_beopen_python_open_source_license_agreement_version_1",
+      "label": "BeOpen Python Open Source License Agreement Version 1",
+      "file_type": "document",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_cnri_license_agreement_for_python_1_6_1",
+      "label": "CNRI License Agreement for Python 1.6.1",
+      "file_type": "document",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_cwi_license_agreement_for_python_0_9_0_through_1_2",
+      "label": "CWI License Agreement for Python 0.9.0 through 1.2",
+      "file_type": "document",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_as_is_basis",
+      "label": "AS IS basis / warranty and liability disclaimer",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "Python is made available on an AS IS basis with no representations or warranties (express or implied) of merchantability, fitness for a particular purpose, or noninfringement of third-party rights, and the licensor shall not be liable for incidental, special, or consequential damages."
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_gpl_compatibility",
+      "label": "GPL compatibility",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null,
+      "rationale": "GPL-compatible licenses make it possible to combine Python with other software released under the GPL; unlike the GPL, all Python licenses allow distributing a modified version without making your changes open source. Historically most but not all Python releases were GPL-compatible."
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_handle_1895_22_1013",
+      "label": "CNRI persistent handle 1895.22/1013",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_microsoft_distributable_code",
+      "label": "Microsoft Distributable Code",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_bzip2_libbzip2",
+      "label": "bzip2 / libbzip2",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_julian_seward",
+      "label": "Julian Seward",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_libffi",
+      "label": "libffi",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_anthony_green",
+      "label": "Anthony Green",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_red_hat_inc",
+      "label": "Red Hat, Inc",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_zstandard_software",
+      "label": "Zstandard software",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_meta_platforms_inc",
+      "label": "Meta Platforms, Inc",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_apache_license_version_2_0",
+      "label": "Apache License Version 2.0",
+      "file_type": "document",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_tcl_tk_software",
+      "label": "Tcl/Tk software",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_regents_of_the_university_of_california",
+      "label": "Regents of the University of California",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_sun_microsystems_inc",
+      "label": "Sun Microsystems, Inc",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_scriptics_corporation",
+      "label": "Scriptics Corporation",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_activestate_corporation",
+      "label": "ActiveState Corporation",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_apple_inc",
+      "label": "Apple Inc",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_richard_stallman",
+      "label": "Richard Stallman",
+      "file_type": "concept",
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "source_url": null,
+      "captured_at": null,
+      "author": null,
+      "contributor": null
+    }
+  ],
+  "edges": [
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_python_software_foundation_license_version_2",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_zero_clause_bsd_license",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_opensource_org",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_gpl_compatibility",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python_software_foundation",
+      "target": "python_python_3_14_10_embed_amd64_license_python_software_foundation_license_version_2",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_beopen_com",
+      "target": "python_python_3_14_10_embed_amd64_license_beopen_python_open_source_license_agreement_version_1",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_beopen_python_open_source_license_agreement_version_1",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_corporation_for_national_research_initiatives",
+      "target": "python_python_3_14_10_embed_amd64_license_cnri_license_agreement_for_python_1_6_1",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_cnri_license_agreement_for_python_1_6_1",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_stichting_mathematisch_centrum",
+      "target": "python_python_3_14_10_embed_amd64_license_cwi_license_agreement_for_python_0_9_0_through_1_2",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_cwi_license_agreement_for_python_0_9_0_through_1_2",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_microsoft_distributable_code",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_bzip2_libbzip2",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_julian_seward",
+      "target": "python_python_3_14_10_embed_amd64_license_bzip2_libbzip2",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_libffi",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_anthony_green",
+      "target": "python_python_3_14_10_embed_amd64_license_libffi",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_red_hat_inc",
+      "target": "python_python_3_14_10_embed_amd64_license_libffi",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_zstandard_software",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_meta_platforms_inc",
+      "target": "python_python_3_14_10_embed_amd64_license_zstandard_software",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_apache_license_version_2_0",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_tcl_tk_software",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_cnri_license_agreement_for_python_1_6_1",
+      "target": "python_python_3_14_10_embed_amd64_license_handle_1895_22_1013",
+      "relation": "cites",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_tcl_tk_software",
+      "target": "python_python_3_14_10_embed_amd64_license_regents_of_the_university_of_california",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_tcl_tk_software",
+      "target": "python_python_3_14_10_embed_amd64_license_sun_microsystems_inc",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_tcl_tk_software",
+      "target": "python_python_3_14_10_embed_amd64_license_scriptics_corporation",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_tcl_tk_software",
+      "target": "python_python_3_14_10_embed_amd64_license_activestate_corporation",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_tcl_tk_software",
+      "target": "python_python_3_14_10_embed_amd64_license_apple_inc",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_guido_van_rossum",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_stichting_mathematisch_centrum",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_abc_language",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_corporation_for_national_research_initiatives",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_beopen_com",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_beopen_com",
+      "target": "python_python_3_14_10_embed_amd64_license_beopen_pythonlabs_team",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_beopen_pythonlabs_team",
+      "target": "python_python_3_14_10_embed_amd64_license_digital_creations",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_digital_creations",
+      "target": "python_python_3_14_10_embed_amd64_license_zope_corporation",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_zope_corporation",
+      "target": "python_python_3_14_10_embed_amd64_license_python_software_foundation",
+      "relation": "conceptually_related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_python_software_foundation",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python",
+      "target": "python_python_3_14_10_embed_amd64_license_as_is_basis",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_python_software_foundation_license_version_2",
+      "target": "python_python_3_14_10_embed_amd64_license_beopen_python_open_source_license_agreement_version_1",
+      "relation": "semantically_similar_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.85,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_stichting_mathematisch_centrum",
+      "target": "python_python_3_14_10_embed_amd64_license_abc_language",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_cnri_license_agreement_for_python_1_6_1",
+      "target": "python_python_3_14_10_embed_amd64_license_gpl_compatibility",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_richard_stallman",
+      "target": "python_python_3_14_10_embed_amd64_license_cnri_license_agreement_for_python_1_6_1",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    },
+    {
+      "source": "python_python_3_14_10_embed_amd64_license_opensource_org",
+      "target": "python_python_3_14_10_embed_amd64_license_gpl_compatibility",
+      "relation": "conceptually_related_to",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt",
+      "source_location": null,
+      "weight": 1.0
+    }
+  ],
+  "hyperedges": [
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_python_license_stack",
+      "label": "Python software license stack",
+      "nodes": [
+        "python_python_3_14_10_embed_amd64_license_python_software_foundation_license_version_2",
+        "python_python_3_14_10_embed_amd64_license_zero_clause_bsd_license",
+        "python_python_3_14_10_embed_amd64_license_beopen_python_open_source_license_agreement_version_1",
+        "python_python_3_14_10_embed_amd64_license_cnri_license_agreement_for_python_1_6_1",
+        "python_python_3_14_10_embed_amd64_license_cwi_license_agreement_for_python_0_9_0_through_1_2",
+        "python_python_3_14_10_embed_amd64_license_microsoft_distributable_code",
+        "python_python_3_14_10_embed_amd64_license_bzip2_libbzip2",
+        "python_python_3_14_10_embed_amd64_license_libffi",
+        "python_python_3_14_10_embed_amd64_license_zstandard_software",
+        "python_python_3_14_10_embed_amd64_license_apache_license_version_2_0",
+        "python_python_3_14_10_embed_amd64_license_tcl_tk_software"
+      ],
+      "relation": "form",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt"
+    },
+    {
+      "id": "python_python_3_14_10_embed_amd64_license_python_stewardship_lineage",
+      "label": "Python organizational stewardship lineage",
+      "nodes": [
+        "python_python_3_14_10_embed_amd64_license_stichting_mathematisch_centrum",
+        "python_python_3_14_10_embed_amd64_license_corporation_for_national_research_initiatives",
+        "python_python_3_14_10_embed_amd64_license_beopen_com",
+        "python_python_3_14_10_embed_amd64_license_digital_creations",
+        "python_python_3_14_10_embed_amd64_license_zope_corporation",
+        "python_python_3_14_10_embed_amd64_license_python_software_foundation"
+      ],
+      "relation": "participate_in",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "source_file": "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt"
+    }
+  ],
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "coverage": {
+    "C:\\Users\\HuyNhat\\Documents\\V-ACT\\web\\vact-web-kết nối github\\vact-web\\python\\python-3.14.10-embed-amd64\\LICENSE.txt": 676
+  }
+}

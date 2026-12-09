@@ -287,14 +287,36 @@ $form.BackColor = [System.Drawing.Color]::FromArgb(243, 247, 243)
 $uiFontName = "Segoe UI"
 $form.Font = New-Object System.Drawing.Font($uiFontName, 9)
 
+$script:AppIconPath = $null
+foreach ($iconCand in @(
+    (Join-Path $WebDir "static\favicon.ico"),
+    (Join-Path $SelfDir "static\favicon.ico"),
+    (Join-Path $AppRoot "static\favicon.ico")
+)) {
+    if (Test-Path $iconCand) { $script:AppIconPath = $iconCand; break }
+}
+if ($script:AppIconPath) {
+    try { $form.Icon = [System.Drawing.Icon]::new($script:AppIconPath) } catch {}
+}
+
 # Header gradient (keo dan nhe, tach khoang cach ro rang, duong dan dai tu xuong hang)
 $header = New-Object System.Windows.Forms.Panel
 $header.Location = New-Object System.Drawing.Point(20, 14)
 $header.Size = New-Object System.Drawing.Size(616, 98)
 $header.BackColor = [System.Drawing.Color]::FromArgb(40, 118, 75)
+$script:HeaderLogo = $null
+foreach ($logoCand in @(
+    (Join-Path $WebDir "static\favicon-48x48.png"),
+    (Join-Path $WebDir "static\favicon-32x32.png"),
+    (Join-Path $SelfDir "static\favicon-48x48.png"),
+    (Join-Path $AppRoot "static\favicon-48x48.png")
+)) {
+    if (Test-Path $logoCand) { try { $script:HeaderLogo = [System.Drawing.Image]::FromFile($logoCand); break } catch {} }
+}
 $header.Add_Paint({
     param($s, $e)
     $e.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     $e.Graphics.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
     $rect = New-Object System.Drawing.Rectangle(0, 0, $s.Width, $s.Height)
     $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, [System.Drawing.Color]::FromArgb(40, 118, 75), [System.Drawing.Color]::FromArgb(57, 134, 90), 0)
@@ -306,6 +328,12 @@ $header.Add_Paint({
     $e.Graphics.FillEllipse($glow, ($s.Width - 78), 42, 130, 130)
     $glow.Dispose()
 
+    $textX = 22
+    if ($script:HeaderLogo) {
+        $e.Graphics.DrawImage($script:HeaderLogo, 16, 16, 40, 40)
+        $textX = 64
+    }
+
     $titleFont = New-Object System.Drawing.Font($uiFontName, 17.5, [System.Drawing.FontStyle]::Bold)
     $subFont   = New-Object System.Drawing.Font($uiFontName, 9)
     $pathFont  = New-Object System.Drawing.Font($uiFontName, 8)
@@ -316,10 +344,10 @@ $header.Add_Paint({
     $flagSingle = [System.Windows.Forms.TextFormatFlags]::SingleLine -bor [System.Windows.Forms.TextFormatFlags]::NoPrefix
     $flagWrap   = [System.Windows.Forms.TextFormatFlags]::WordBreak -bor [System.Windows.Forms.TextFormatFlags]::NoPrefix
 
-    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, "V-ACT Web", $titleFont, (New-Object System.Drawing.Point(22, 8)), $white.Color, $flagSingle)
-    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, "Máy chủ web & đồng bộ dữ liệu Cloud", $subFont, (New-Object System.Drawing.Point(24, 42)), $soft.Color, $flagSingle)
-    $pathRect = New-Object System.Drawing.Rectangle(24, 62, 480, 32)
-    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, "Thư mục cài đặt: $AppRoot", $pathFont, $pathRect, $faint.Color, $flagWrap)
+    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, "V-ACT Web", $titleFont, (New-Object System.Drawing.Point($textX, 8)), $white.Color, $flagSingle)
+    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, "MÃ¡y chá»§ web & Äá»ng bá» dá»¯ liá»u Cloud", $subFont, (New-Object System.Drawing.Point($textX, 42)), $soft.Color, $flagSingle)
+    $pathRect = New-Object System.Drawing.Rectangle($textX, 62, (500 - $textX + 22), 32)
+    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, "ThÆ° má»¥c cÃ i Äáº·t: $AppRoot", $pathFont, $pathRect, $faint.Color, $flagWrap)
 
     # Badge "PORTABLE"
     $badgeRectF = New-Object System.Drawing.RectangleF(($s.Width - 104), 14, 82, 24)
@@ -928,9 +956,23 @@ function Install-FromZip([string]$RepoZip, [string]$RcloneZip) {
             $lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "V-ACT Web.lnk"))
             $lnk.TargetPath = $selfInRoot
             $lnk.WorkingDirectory = $AppRoot
-            $lnk.Description = "V-ACT Web — Máy chủ & Đồng bộ Cloud"
+            $iconSrc = Join-Path $WebDir "static\favicon.ico"
+            if (Test-Path $iconSrc) {
+                $lnk.IconLocation = "$iconSrc,0"
+                try { $form.Icon = [System.Drawing.Icon]::new($iconSrc) } catch {}
+            }
+            $lnk.Description = "V-ACT Web - MÃ¡y chá»§ & Äá»ng bá» Cloud"
             $lnk.Save()
         } catch {}
+        # N?p logo sau khi c?i (tr??ng h?p ch?y launcher l?n ??u tr??c khi c? static/)
+        if (-not $script:HeaderLogo) {
+            foreach ($logoCand in @(
+                (Join-Path $WebDir "static\favicon-48x48.png"),
+                (Join-Path $WebDir "static\favicon-32x32.png")
+            )) {
+                if (Test-Path $logoCand) { try { $script:HeaderLogo = [System.Drawing.Image]::FromFile($logoCand); $header.Invalidate(); break } catch {} }
+            }
+        }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }

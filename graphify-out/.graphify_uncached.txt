@@ -1,0 +1,7 @@
+C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-web\static\android-chrome-512x512.png
+C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-web\static\apple-touch-icon.png
+C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-web\static\favicon-16x16.png
+C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-web\static\favicon-32x32.png
+C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-web\static\favicon-48x48.png
+C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-web\static\og-image.png
+C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-web\static\vact-logo-1024.png
