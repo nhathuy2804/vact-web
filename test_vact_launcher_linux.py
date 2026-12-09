@@ -8,6 +8,8 @@ import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
+from dotenv import dotenv_values
+
 from VACT_Launcher_Linux import (
     CLOUD_FOLDER_NAME,
     COPY_EXCLUDES,
@@ -308,12 +310,11 @@ class EnvFileTests(unittest.TestCase):
 
             set_env_file(env_file, example_file, "  abc  ", " abcd ")
             output = env_file.read_text(encoding="utf-8")
+            values = dotenv_values(env_file)
             self.assertIn("UNRELATED=from-example", output)
             self.assertIn("ADMIN_USERNAME=admin", output)
-            self.assertIn("SITE_PASSWORD=  abc  ", output)
-            self.assertIn("ADMIN_PASSWORD= abcd ", output)
-            self.assertNotIn("SITE_PASSWORD=abc", output)
-            self.assertNotIn("ADMIN_PASSWORD=abcd", output)
+            self.assertTrue(values.get("SITE_PASSWORD") == "  abc  ", "SITE_PASSWORD was trimmed")
+            self.assertTrue(values.get("ADMIN_PASSWORD") == " abcd ", "ADMIN_PASSWORD was trimmed")
 
             env_file.unlink()
             example_file.write_text("ADMIN_USERNAME=someone\nUNRELATED=x", encoding="utf-8")
@@ -387,9 +388,9 @@ class EnvFileTests(unittest.TestCase):
             example_file = Path(tmp) / ".env.example"
             example_file.write_text("", encoding="utf-8")
             set_env_file(env_file, example_file, "ééééé", " abc ")
-            output = env_file.read_text(encoding="utf-8")
-            self.assertIn("SITE_PASSWORD=ééééé", output)
-            self.assertIn("ADMIN_PASSWORD= abc ", output)
+            values = dotenv_values(env_file)
+            self.assertTrue(values.get("SITE_PASSWORD") == "ééééé", "SITE_PASSWORD was trimmed or normalized")
+            self.assertTrue(values.get("ADMIN_PASSWORD") == " abc ", "ADMIN_PASSWORD was trimmed")
 
     def test_env_invalid_password_does_not_partial_write(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -410,6 +411,76 @@ class EnvFileTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 set_env_file(absent, example_file, "abcd", "12345")
             self.assertFalse(absent.exists())
+
+    def test_password_line_breaks_do_not_inject_env_keys_and_values_round_trip(self):
+        payloads = [
+            "abcd\nSECRET_KEY=attacker",
+            "abcd\rSECRET_KEY=attacker",
+            "abcd\nADMIN_PASSWORD=attacker",
+            "abcd\rSITE_PASSWORD=attacker",
+            " abcd ",
+            "abcd\nnext",
+            "abcd\rnext",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            example_file = base / ".env.example"
+            example_file.write_text("", encoding="utf-8")
+
+            for index, payload in enumerate(payloads):
+                with self.subTest(payload_index=index, payload_length=len(payload)):
+                    env_file = base / f".env-{index}"
+                    set_env_file(env_file, example_file, payload, "12345")
+                    output = env_file.read_text(encoding="utf-8")
+
+                    for key in MANAGED_ENV_KEYS:
+                        matches = re.findall(rf"(?m)^\s*{re.escape(key)}\s*=.*$", output)
+                        self.assertEqual(len(matches), 1, key)
+                    matching_admin = re.findall(r"(?m)^\s*ADMIN_USERNAME\s*=.*$", output)
+                    self.assertEqual(len(matching_admin), 1)
+
+                    values = dotenv_values(env_file)
+                    self.assertTrue(values.get("SITE_PASSWORD") == payload, "SITE_PASSWORD did not round-trip")
+                    self.assertTrue(values.get("ADMIN_PASSWORD") == "12345", "ADMIN_PASSWORD did not round-trip")
+                    self.assertTrue(values.get("SECRET_KEY") != "attacker", "injected SECRET_KEY value was used")
+                    self.assertTrue(
+                        values.get("DATABASE_URL") == "sqlite:///./vact.db",
+                        "DATABASE_URL was not preserved",
+                    )
+
+    def test_unicode_line_separators_in_unrelated_values_are_preserved(self):
+        separators = [
+            "\u2028",
+            "\u2029",
+            "\x0b",
+            "\x0c",
+            "\x85",
+            "\x1c",
+            "\x1d",
+            "\x1e",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            example_file = base / ".env.example"
+            env_file = base / ".env"
+
+            for separator in separators:
+                with self.subTest(separator_codepoint=ord(separator)):
+                    source_value = "left" + separator + "right"
+                    example_file.write_text(
+                        "UNRELATED=" + source_value + "\nAFTER=still-safe\n",
+                        encoding="utf-8",
+                    )
+                    if env_file.exists():
+                        env_file.unlink()
+                    set_env_file(env_file, example_file, "abcde", "12345")
+
+                    output = env_file.read_text(encoding="utf-8")
+                    output_lines = output.split("\n")
+                    self.assertTrue("UNRELATED=" + source_value in output_lines, "Unicode separator was changed")
+                    self.assertTrue("AFTER=still-safe" in output_lines, "following line was changed")
+                    self.assertFalse("UNRELATED=left\nright" in output, "extra LF was introduced")
+                    self.assertFalse("UNRELATED=left\nAFTER=still-safe" in output, "extra key line was introduced")
 
     def test_env_writes_utf8_without_bom_and_does_not_touch_on_invalid(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -575,6 +646,50 @@ class DiagnosticScrubbingTests(unittest.TestCase):
         self.assertIn("TOKEN_NAME=safe-token-name", output)
         self.assertIn("PASSWORD_HINT=safe-hint", output)
         self.assertIn("PATH=C:\\Users\\Huy Nhat\\vact.db", output)
+
+    def test_scrub_diagnostic_nested_json_escaped_quote_and_spaces(self):
+        original_secret = 'secret-start"secret-middle secret-end'
+        inner_json = json.dumps(
+            {"password": original_secret, "safe": "ok"},
+            ensure_ascii=False,
+        )
+        nested_json = json.dumps(inner_json, ensure_ascii=False)
+
+        output = scrub_diagnostic(nested_json)
+
+        for fragment in (
+            original_secret,
+            "secret-start",
+            "secret-middle",
+            "secret-end",
+        ):
+            self.assertFalse(fragment in output, "nested JSON secret fragment leaked")
+        self.assertIn(REDACTED, output)
+        self.assertIn("password", output)
+        self.assertIn("safe", output)
+        self.assertIn("ok", output)
+
+    def test_scrub_diagnostic_extra_secrets_iteration_failure_before_yield(self):
+        secret = "iterator-secret-before-yield"
+
+        def extra_secrets():
+            raise RuntimeError("iterator failed")
+            yield secret
+
+        output = scrub_diagnostic("prefix " + secret + " suffix", extra_secrets=extra_secrets())
+        self.assertTrue(output == REDACTED, "iterator failure before yield did not return redacted output")
+        self.assertFalse(secret in output, "secret leaked after iterator failure before yield")
+
+    def test_scrub_diagnostic_extra_secrets_iteration_failure_after_yield(self):
+        secret = "iterator-secret-after-yield"
+
+        def extra_secrets():
+            yield secret
+            raise RuntimeError("iterator failed")
+
+        output = scrub_diagnostic("prefix " + secret + " suffix", extra_secrets=extra_secrets())
+        self.assertTrue(output == REDACTED, "iterator failure after yield did not return redacted output")
+        self.assertFalse(secret in output, "secret leaked after iterator failure after yield")
 
     def test_scrub_diagnostic_renders_json_escaped_known_secrets(self):
         secret = 'secret with "quotes" and \\slashes\nand newline'

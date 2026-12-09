@@ -246,6 +246,25 @@ def _password_is_valid(password: str) -> bool:
     return isinstance(password, str) and len(password) >= MIN_PASSWORD_LENGTH
 
 
+def _format_dotenv_value(value: str) -> str:
+    if value == "":
+        return ""
+    if re.fullmatch(r"[^\s#\"'\\=:]+", value):
+        return value
+    escaped = (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
+    return '"' + escaped + '"'
+
+
+def _render_managed_assignment(key: str, value: str) -> str:
+    rendered_value = _format_dotenv_value(value) if key in {"SITE_PASSWORD", "ADMIN_PASSWORD"} else value
+    return f"{key}={rendered_value}"
+
+
 def _line_starts_key(line: str, key: str) -> bool:
     return re.match(rf"^\s*{re.escape(key)}\s*=", line) is not None
 
@@ -272,7 +291,7 @@ def set_env_file(env_file: Path, example_file: Path, site_password: str, admin_p
             source_text = source_file.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError, ValueError):
             raise ValueError("Không thể đọc file .env; không ghi thay đổi.") from None
-        source_lines = source_text.splitlines()
+        source_lines = source_text.split("\n") if source_text else []
 
     replacements = {
         "SECRET_KEY": _generate_secret_key(),
@@ -295,12 +314,12 @@ def set_env_file(env_file: Path, example_file: Path, site_password: str, admin_p
             continue
         if managed_key in seen_managed_keys:
             continue
-        output_lines.append(f"{managed_key}={replacements[managed_key]}")
+        output_lines.append(_render_managed_assignment(managed_key, replacements[managed_key]))
         seen_managed_keys.add(managed_key)
 
     for key in MANAGED_ENV_KEYS:
         if key not in seen_managed_keys:
-            output_lines.append(f"{key}={replacements[key]}")
+            output_lines.append(_render_managed_assignment(key, replacements[key]))
     if not admin_username_present:
         output_lines.append(f"{ADMIN_USERNAME_KEY}={ADMIN_USERNAME_VALUE}")
 
@@ -421,6 +440,28 @@ def _scrub_escaped_json_double(match: re.Match[str]) -> str:
     return match.group("prefix") + match.group("open") + REDACTED + match.group("close")
 
 
+def _scrub_nested_json_strings(value: str) -> str:
+    decoder = json.JSONDecoder()
+    output = []
+    index = 0
+    while index < len(value):
+        character = value[index]
+        if character == '"' and (index == 0 or value[index - 1] != "\\"):
+            try:
+                decoded, end = decoder.raw_decode(value, index)
+            except ValueError:
+                decoded = None
+            if isinstance(decoded, str):
+                scrubbed_inner = scrub_diagnostic(decoded)
+                if scrubbed_inner != decoded:
+                    output.append(json.dumps(scrubbed_inner, ensure_ascii=False))
+                    index = end
+                    continue
+        output.append(character)
+        index += 1
+    return "".join(output)
+
+
 def _scrub_bearer_basic(match: re.Match[str]) -> str:
     if match.group("value") == REDACTED:
         return match.group(0)
@@ -492,12 +533,9 @@ def scrub_diagnostic(
     try:
         known_secrets = []
         if extra_secrets is not None:
-            try:
-                for secret in extra_secrets:
-                    if isinstance(secret, str) and secret:
-                        known_secrets.append(secret)
-            except Exception:
-                pass
+            for secret in extra_secrets:
+                if isinstance(secret, str) and secret:
+                    known_secrets.append(secret)
 
         replacement_forms = []
         for secret in known_secrets:
@@ -509,6 +547,7 @@ def scrub_diagnostic(
         for form in replacement_forms:
             scrubbed = scrubbed.replace(form, REDACTED)
 
+        scrubbed = _scrub_nested_json_strings(scrubbed)
         scrubbed = _ESCAPED_JSON_DOUBLE_RE.sub(_scrub_escaped_json_double, scrubbed)
         scrubbed = _JSON_DOUBLE_RE.sub(_scrub_json_double, scrubbed)
         scrubbed = _JSON_SINGLE_RE.sub(_scrub_json_single, scrubbed)
