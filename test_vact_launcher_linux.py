@@ -2463,6 +2463,46 @@ class InstallTests(unittest.TestCase):
         with unittest.mock.patch.object(launcher.platform, "machine", return_value="armv7"):
             with self.assertRaises(ValueError): launcher.uv_download_url()
 
+    def test_download_cancelled_at_entry_removes_stale_partial(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); dest = base / "file.bin"; dest.write_bytes(b"original")
+            partial = dest.with_name(dest.name + ".partial"); partial.write_bytes(b"stale partial")
+            cancel_event = threading.Event(); cancel_event.set(); forbidden = unittest.mock.Mock()
+            with unittest.mock.patch.object(launcher.urllib.request, "urlopen", forbidden):
+                with self.assertRaises(OperationCancelled):
+                    launcher.download_file("https://example.invalid", dest, cancel_event=cancel_event)
+            self.assertFalse(partial.exists()); self.assertEqual(dest.read_bytes(), b"original"); forbidden.assert_not_called()
+
+    def test_download_cancelled_after_final_progress_raises_instead_of_success(self):
+        class FakeResponse:
+            def __init__(self): self.chunks = [b"new"]; self.headers = {"Content-Length": "4"}; self.closed = False
+            def read(self, size):
+                if not self.chunks: return b""
+                return self.chunks.pop(0)
+            def close(self): self.closed = True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); dest = base / "file.bin"; dest.write_bytes(b"pre-existing destination")
+            partial = dest.with_name(dest.name + ".partial"); cancel_event = threading.Event(); progress = []
+            def cancel_on_final(value):
+                progress.append(value)
+                if value == 100: cancel_event.set()
+            response = FakeResponse()
+            with unittest.mock.patch.object(launcher.urllib.request, "urlopen", return_value=response):
+                with self.assertRaises(OperationCancelled):
+                    launcher.download_file("https://example.invalid", dest, cancel_event=cancel_event, progress_cb=cancel_on_final)
+            self.assertEqual(dest.read_bytes(), b"new")  # completed replacement is not rolled back
+            self.assertFalse(partial.exists()); self.assertTrue(response.closed); self.assertIn(100, progress)
+            self.assertNotEqual(dest.read_bytes(), b"pre-existing destination")
+
+        # Already-cancelled calls emit no progress, including no final 100.
+        with tempfile.TemporaryDirectory() as tmp:
+            cancelled = threading.Event(); cancelled.set(); output = []
+            partial = Path(tmp) / "x.partial"; partial.write_bytes(b"stale")
+            with self.assertRaises(OperationCancelled):
+                launcher.download_file("https://example.invalid", Path(tmp) / "x", cancel_event=cancelled, progress_cb=output.append)
+            self.assertEqual(output, []); self.assertFalse(partial.exists())
+
     def test_download_cancellation_and_progress(self):
         class FakeResponse:
             def __init__(self, chunks, content_length=None, cancel_event=None, cancel_after_chunks=None):
@@ -2512,6 +2552,27 @@ class InstallTests(unittest.TestCase):
             with unittest.mock.patch.object(launcher.urllib.request, "urlopen", side_effect=OSError("password=" + secret + " url=https://user:" + secret + "@example.invalid")):
                 with self.assertRaises(Exception) as ctx: launcher.download_file("https://example.invalid", dest)
             self.assertNotIn(secret, str(ctx.exception)); self.assertEqual(dest.read_bytes(), b"original"); self.assertFalse(partial.exists())
+
+    @unittest.skipUnless(os.name == "posix", "normal POSIX virtualenvs use symlinked bin/python")
+    def test_posix_venv_with_symlinked_python_is_created_and_reused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_root = Path(tmp) / "app root Đại học"; app_root.mkdir()
+            venv_python = app_root / "venv" / "bin" / "python"
+
+            created = launcher._ensure_app_venv(app_root, Path(os.sys.executable))
+            self.assertEqual(created, venv_python)
+            self.assertTrue(venv_python.is_file())
+            reused = launcher._ensure_app_venv(app_root, Path(os.sys.executable))
+            self.assertEqual(reused, venv_python); self.assertTrue(venv_python.is_file())
+
+    def test_venv_python_symlink_is_not_rejected_when_file_is_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_root = Path(tmp); venv_dir = app_root / "venv"; venv_python = venv_dir / "bin" / "python"; venv_python.parent.mkdir(parents=True); venv_python.touch()
+            with unittest.mock.patch.object(Path, "is_file", return_value=True):
+                with unittest.mock.patch.object(Path, "is_symlink", side_effect=lambda p=None, *args: p == venv_python):
+                    with unittest.mock.patch.object(launcher, "_python_is_312", return_value=True):
+                        result = launcher._ensure_app_venv(app_root, Path(os.sys.executable))
+            self.assertEqual(result, venv_python)
 
     def test_ensure_portable_python_reuses_verified_python312(self):
         app_root = Path(tempfile.mkdtemp()) / "V-ACT portable Đại học"; app_root.mkdir(parents=True)
@@ -2578,6 +2639,65 @@ class InstallTests(unittest.TestCase):
             self.assertTrue(download.called); self.assertTrue(extract.called); self.assertTrue((app_root / "python" / "uv").is_file())
             if os.name == "posix": self.assertTrue(os.access(app_root / "python" / "uv", os.X_OK))
 
+    def test_portable_python_download_progress_is_scoped_to_95_99_and_final_100_is_reserved(self):
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); app_root = base / "app"; app_root.mkdir(); launcher_dir = base / "launcher"; launcher_dir.mkdir()
+            repo_zip = base / "repo.zip"; self._repo_zip(repo_zip); rclone_zip = base / "rclone.zip"
+            with zipfile.ZipFile(rclone_zip, "w") as archive: archive.writestr("rclone", b"")
+            venv_python = app_root / "venv" / "bin" / "python"; progress = []
+            (app_root / "VACT_Launcher_Linux.sh").touch(); (app_root / "VACT_Launcher_Linux.sh").chmod(0o755); (app_root / "VACT_Launcher_Linux.py").touch()
+            def fake_run(argv, cwd, env, cancel_event):
+                argv = list(argv)
+                if argv[1:3] == ["-m", "venv"]:
+                    venv_python.parent.mkdir(parents=True); venv_python.write_bytes(b""); venv_python.chmod(0o755)
+                return launcher.ProcessResult(0, "", "")
+            with unittest.mock.patch.object(launcher, "ensure_portable_python", return_value=Path(os.sys.executable)) as ensure:
+                with unittest.mock.patch.object(launcher, "_python_is_312", side_effect=lambda p, e=None: Path(p) == venv_python):
+                    with unittest.mock.patch.object(launcher, "_run_process", side_effect=fake_run):
+                        with unittest.mock.patch.object(launcher, "_copy_launcher_files"):
+                            with unittest.mock.patch.object(launcher, "create_desktop_shortcut", side_effect=lambda root: (app_root / "shortcut").touch() or app_root / "shortcut"):
+                                launcher.install_from_downloaded(repo_zip, rclone_zip, app_root, launcher_dir, progress=progress.append)
+            inner_progress = ensure.call_args.kwargs["progress"]; progress.clear()
+            inner_progress(0); inner_progress(50); inner_progress(100)
+            self.assertEqual(progress, [95, 97, 99]); self.assertNotIn(100, progress)
+
+    def test_copy_launcher_requires_regular_sh_and_py_sources_and_app_root_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); app_root = base / "app"; app_root.mkdir(); launcher_dir = base / "launcher source"; launcher_dir.mkdir()
+            for name in ("VACT_Launcher_Linux.sh", "VACT_Launcher_Linux.py"):
+                with self.subTest(missing=name):
+                    for existing in ("VACT_Launcher_Linux.sh", "VACT_Launcher_Linux.py"):
+                        target = launcher_dir / existing
+                        if target.exists() or target.is_symlink(): target.unlink()
+                    (launcher_dir / name).touch()
+                    with self.assertRaises(FileNotFoundError): launcher._copy_launcher_files(launcher_dir, app_root, None)
+
+            # Source==destination remains safe when both required regular sources already exist.
+            launcher_dir = app_root
+            (app_root / "VACT_Launcher_Linux.sh").write_text("#!/bin/sh\n", encoding="utf-8"); (app_root / "VACT_Launcher_Linux.sh").chmod(0o755)
+            (app_root / "VACT_Launcher_Linux.py").write_text("# launcher\n", encoding="utf-8")
+            launcher._copy_launcher_files(app_root, app_root, None)
+            self.assertTrue((app_root / "VACT_Launcher_Linux.sh").is_file()); self.assertTrue((app_root / "VACT_Launcher_Linux.py").is_file())
+            if os.name == "posix": self.assertTrue(os.access(app_root / "VACT_Launcher_Linux.sh", os.X_OK))
+
+    @unittest.skipUnless(os.name == "posix", "symlink rejection requires POSIX symlinks")
+    def test_copy_launcher_rejects_source_and_destination_symlinks_before_chmod_or_copy(self):
+        import stat
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); app_root = base / "app"; app_root.mkdir(); outside = base / "outside.sh"; outside.write_text("#!/bin/sh\n", encoding="utf-8"); outside.chmod(0o600)
+            name = "VACT_Launcher_Linux.sh"; source = app_root / name; source.symlink_to(outside); (app_root / "VACT_Launcher_Linux.py").touch()
+            with self.assertRaises(ValueError): launcher._copy_launcher_files(app_root, app_root, None)
+            self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o600)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp); app_root = base / "app"; app_root.mkdir(); launcher_dir = base / "launcher"; launcher_dir.mkdir(); outside = base / "outside.sh"; outside.write_text("x", encoding="utf-8")
+            name = "VACT_Launcher_Linux.sh"; (launcher_dir / name).write_text("x", encoding="utf-8"); (launcher_dir / name.replace(".sh", ".py")).touch()
+            destination = app_root / name; destination.symlink_to(outside)
+            with self.assertRaises(ValueError): launcher._copy_launcher_files(launcher_dir, app_root, None)
+
     def test_install_from_downloaded_copies_web_runtime_rclone_launcher_shortcut_and_preserves_data(self):
         import zipfile
 
@@ -2619,7 +2739,7 @@ class InstallTests(unittest.TestCase):
             with unittest.mock.patch.object(launcher, "ensure_portable_python", return_value=portable_python) as ensure:
                 with unittest.mock.patch.object(launcher, "_python_is_312", side_effect=python_check):
                     with unittest.mock.patch.object(launcher, "_run_process", side_effect=fake_run):
-                        with unittest.mock.patch.object(launcher, "create_desktop_shortcut", return_value=shortcut) as make_shortcut:
+                        with unittest.mock.patch.object(launcher, "create_desktop_shortcut", side_effect=lambda root: shortcut.touch() or shortcut) as make_shortcut:
                             launcher.install_from_downloaded(repo_zip, rclone_zip, app_root, launcher_dir, progress=progress.append, status=statuses.append)
 
             self.assertEqual((web / "app.py").read_text(encoding="utf-8"), "print('new')\n")
@@ -2649,6 +2769,7 @@ class InstallTests(unittest.TestCase):
         for existing in ("valid", "invalid", "absent"):
             with self.subTest(existing=existing), tempfile.TemporaryDirectory() as tmp:
                 base = Path(tmp); app_root = base / "app root"; app_root.mkdir(); launcher_dir = base / "launcher"; launcher_dir.mkdir()
+                (launcher_dir / "VACT_Launcher_Linux.sh").write_text("#!/bin/sh\n", encoding="utf-8"); (launcher_dir / "VACT_Launcher_Linux.py").touch()
                 repo_zip = base / "repo.zip"; self._repo_zip(repo_zip)
                 rclone_zip = base / "rclone.zip"
                 with zipfile.ZipFile(rclone_zip, "w") as archive: archive.writestr("rclone", b"")
@@ -2671,7 +2792,7 @@ class InstallTests(unittest.TestCase):
                 with unittest.mock.patch.object(launcher, "ensure_portable_python", return_value=Path(os.sys.executable)):
                     with unittest.mock.patch.object(launcher, "_python_is_312", side_effect=python_check):
                         with unittest.mock.patch.object(launcher, "_run_process", side_effect=fake_run):
-                            with unittest.mock.patch.object(launcher, "create_desktop_shortcut", return_value=app_root / "shortcut.desktop"):
+                            with unittest.mock.patch.object(launcher, "create_desktop_shortcut", side_effect=lambda root: (app_root / "shortcut.desktop").touch() or app_root / "shortcut.desktop"):
                                 launcher.install_from_downloaded(repo_zip, rclone_zip, app_root, launcher_dir)
                 self.assertTrue(venv_python.is_file())
                 if existing == "valid":
@@ -2795,6 +2916,54 @@ class InstallTests(unittest.TestCase):
             home = Path(tmp) / "home"; home.mkdir(); app_root = home / "app root Đại học"; app_root.mkdir()
             with unittest.mock.patch.object(Path, "home", return_value=home): dest = launcher.create_desktop_shortcut(app_root)
             self.assertEqual(dest, home / ".local" / "share" / "applications" / "vact-web.desktop"); self.assertTrue(dest.parent.is_dir()); self.assertTrue(dest.is_file()); self.assertNotIn("Icon=", dest.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX shell bootstrap test")
+    def test_shell_portable_uv_download_uses_user_agent_safe_curl_wget_and_partial_mv(self):
+        sh = shutil.which("sh")
+        if sh is None: self.skipTest("sh unavailable")
+        for transport in ("curl", "wget"):
+            with self.subTest(transport=transport), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp); launcher_dir = base / "launcher Đại học"; launcher_dir.mkdir(); fake_bin = base / "fake bin"; fake_bin.mkdir()
+                shell_path = launcher_dir / "VACT_Launcher_Linux.sh"; shutil.copy2(ROOT / "VACT_Launcher_Linux.sh", shell_path); shell_path.chmod(0o755)
+                log = base / f"{transport}-args.txt"
+                fake = fake_bin / transport
+                fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$TRANSPORT_LOG\"\nexit 1\n", encoding="utf-8"); fake.chmod(0o755)
+                env = os.environ.copy(); env["PATH"] = os.pathsep.join((str(fake_bin), "/usr/bin", "/bin")); env["TRANSPORT_LOG"] = str(log)
+                if shutil.which("uv", path=env["PATH"]): self.skipTest("uv unexpectedly available in test PATH")
+                result = subprocess.run([sh, str(shell_path)], cwd=launcher_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False, timeout=20)
+                self.assertNotEqual(result.returncode, 0); args = log.read_text(encoding="utf-8").splitlines(); self.assertTrue(args)
+                self.assertNotIn("|", args)
+                if transport == "curl":
+                    self.assertIn("-fsSL", args); self.assertIn("-f", args); self.assertIn("-A", args); self.assertEqual(args[args.index("-A") + 1], "VACT-Launcher-Linux/1.0")
+                    self.assertIn("-o", args); output = args[args.index("-o") + 1]
+                else:
+                    self.assertIn("--user-agent=VACT-Launcher-Linux/1.0", args); self.assertIn("-O", args); output = args[args.index("-O") + 1]
+                self.assertTrue(output.endswith(".partial")); self.assertFalse(output.endswith(".partial.partial"))
+                url = args[-1]; self.assertTrue(url.startswith("https://github.com/astral-sh/uv/releases/latest/download/uv-"))
+                self.assertTrue(url.endswith("-unknown-linux-gnu.tar.gz"))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink containment test")
+    def test_shell_rejects_symlinked_portable_python_and_uv_before_mkdir_reuse_download(self):
+        sh = shutil.which("sh")
+        if sh is None: self.skipTest("sh unavailable")
+        name = "VACT_Launcher_Linux.sh"
+
+        for symlink_kind in ("python", "uv"):
+            with self.subTest(symlink_kind=symlink_kind), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp); launcher_dir = base / "launcher"; launcher_dir.mkdir(); shell_path = launcher_dir / name; shutil.copy2(ROOT / name, shell_path); shell_path.chmod(0o755)
+                app_root = launcher_dir / "VACT-Portable"; outside = base / "outside"; outside.mkdir(); app_root.mkdir(); portable_python = app_root / "python"; portable_python.mkdir(exist_ok=True)
+                if symlink_kind == "python":
+                    portable_python.rmdir(); portable_python.symlink_to(outside, target_is_directory=True); (outside / "uv").chmod(0o755) if (outside / "uv").exists() else None
+                    outside_uv = outside / "uv"; outside_uv.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8"); outside_uv.chmod(0o755)
+                else:
+                    outside_uv = outside / "uv"; outside_uv.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8"); outside_uv.chmod(0o755); (portable_python / "uv").symlink_to(outside_uv)
+                env = os.environ.copy(); env["PATH"] = os.pathsep.join((str(base / "empty-bin"), "/usr/bin", "/bin"))
+                result = subprocess.run([sh, str(shell_path)], cwd=launcher_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False, timeout=20)
+                self.assertNotEqual(result.returncode, 0)
+                if symlink_kind == "python":
+                    self.assertFalse((outside / "uv-cache").exists()); self.assertFalse((outside / "standalone").exists()); self.assertFalse((outside / "uv-bootstrap").exists())
+                else:
+                    self.assertTrue(outside_uv.is_file()); self.assertFalse((outside / "ran").exists())
 
 
 def _value_for(env_text, key):

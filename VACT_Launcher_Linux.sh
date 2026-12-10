@@ -16,8 +16,18 @@ UV_BIN=$PORTABLE_PYTHON_DIR/uv
 UV_CACHE_DIR=$PORTABLE_PYTHON_DIR/uv-cache
 UV_PYTHON_INSTALL_DIR=$PORTABLE_PYTHON_DIR/standalone
 UV_PYTHON_PREFERENCE=managed
+CURL_USER_AGENT=VACT-Launcher-Linux/1.0
 export UV_CACHE_DIR UV_PYTHON_INSTALL_DIR UV_PYTHON_PREFERENCE
 unset UV_NO_MANAGED_PYTHON
+
+if [ -L "$PORTABLE_PYTHON_DIR" ]; then
+    printf '%s\n' "Thư mục python portable không được là symlink." >&2
+    exit 1
+fi
+if [ -L "$UV_BIN" ]; then
+    printf '%s\n' "uv portable không được là symlink." >&2
+    exit 1
+fi
 
 mkdir -p "$PORTABLE_PYTHON_DIR" "$UV_CACHE_DIR" "$UV_PYTHON_INSTALL_DIR"
 
@@ -38,12 +48,12 @@ download_to() {
     rm -f "$DL_PARTIAL"
 
     if command -v curl >/dev/null 2>&1; then
-        if ! curl -fL --retry 3 --connect-timeout 30 --max-time 300 -o "$DL_PARTIAL" "$DL_URL"; then
+        if ! curl -fsSL -A "$CURL_USER_AGENT" -o "$DL_PARTIAL" --retry 3 --connect-timeout 30 --max-time 300 "$DL_URL"; then
             rm -f "$DL_PARTIAL"
             return 1
         fi
     elif command -v wget >/dev/null 2>&1; then
-        if ! wget -O "$DL_PARTIAL" "$DL_URL"; then
+        if ! wget --user-agent="$CURL_USER_AGENT" -O "$DL_PARTIAL" "$DL_URL"; then
             rm -f "$DL_PARTIAL"
             return 1
         fi
@@ -94,16 +104,19 @@ check_tar_archive() {
     return 0
 }
 
-if command -v uv >/dev/null 2>&1; then
+if [ -L "$UV_BIN" ]; then
+    printf '%s\n' "uv portable không được là symlink." >&2
+    exit 1
+elif [ -L "$PORTABLE_PYTHON_DIR" ]; then
+    printf '%s\n' "Thư mục python portable không được là symlink." >&2
+    exit 1
+elif command -v uv >/dev/null 2>&1; then
     UV=$(command -v uv)
-elif [ -x "$UV_BIN" ]; then
+elif [ -x "$UV_BIN" ] && [ -f "$UV_BIN" ]; then
     UV=$UV_BIN
 elif [ -f "$UV_BIN" ]; then
     chmod +x "$UV_BIN"
     UV=$UV_BIN
-elif [ -L "$UV_BIN" ]; then
-    printf '%s\n' "uv portable không được là symlink." >&2
-    exit 1
 else
     ARCH=$(uname -m)
     case "$ARCH" in

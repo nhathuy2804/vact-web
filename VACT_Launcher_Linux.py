@@ -1780,6 +1780,14 @@ def _emit_download_progress(callback: Callable[[int], None] | None, value: float
     _progress(callback, _clamp_int(value))
 
 
+def _scoped_progress(callback: Callable[[int], None], base: int, span: int) -> Callable[[int], None]:
+    def emit(value: int) -> None:
+        inner = _clamp_int(value)
+        _progress(callback, base + span * inner / 100)
+
+    return emit
+
+
 def _response_header(response: object, name: str) -> str | None:
     headers = getattr(response, "headers", None) or {}
     for candidate in (name, name.lower(), name.upper()):
@@ -1803,11 +1811,10 @@ def download_file(
     dest = Path(dest)
     tmp = dest.with_name(dest.name + ".partial")
     response = None
-    _check_cancelled(cancel_event)
-    _remove_quietly(tmp)
-    _check_cancelled(cancel_event)
 
     try:
+        _remove_quietly(tmp)
+        _check_cancelled(cancel_event)
         dest.parent.mkdir(parents=True, exist_ok=True)
         _check_cancelled(cancel_event)
         request = urllib.request.Request(url, headers={"User-Agent": RCLONE_USER_AGENT})
@@ -1825,6 +1832,7 @@ def download_file(
 
         received = 0
         _emit_download_progress(progress_cb, _clamp_int(progress_base))
+        _check_cancelled(cancel_event)
         with tmp.open("wb") as output:
             while True:
                 _check_cancelled(cancel_event)
@@ -1839,10 +1847,13 @@ def download_file(
                 _check_cancelled(cancel_event)
                 received += len(chunk)
                 _emit_download_progress(progress_cb, _download_percent(progress_base, progress_span, received, content_length))
+                _check_cancelled(cancel_event)
 
         _check_cancelled(cancel_event)
         os.replace(tmp, dest)
+        _check_cancelled(cancel_event)
         _emit_download_progress(progress_cb, progress_base + progress_span)
+        _check_cancelled(cancel_event)
     except OperationCancelled:
         _remove_quietly(tmp)
         raise
@@ -2090,7 +2101,7 @@ def _ensure_app_venv(app_root: Path, portable_python: Path, cancel_event: thread
 
     venv_exists = venv_dir.exists() or venv_dir.is_symlink()
     venv_is_valid = False
-    if venv_exists and not venv_dir.is_symlink() and venv_python.is_file() and not venv_python.is_symlink():
+    if venv_exists and not venv_dir.is_symlink() and venv_python.is_file():
         venv_is_valid = _python_is_312(venv_python, cancel_event)
     _check_cancelled(cancel_event)
 
@@ -2107,7 +2118,7 @@ def _ensure_app_venv(app_root: Path, portable_python: Path, cancel_event: thread
             detail = _scrub("\n".join((result.stdout, result.stderr)).strip())
             raise RuntimeError(_scrub("venv creation failed" + (": " + detail if detail else "")))
         _check_cancelled(cancel_event)
-        if not venv_python.is_file() or venv_python.is_symlink():
+        if not venv_python.is_file():
             raise RuntimeError("venv creation did not produce venv/bin/python")
         if not _python_is_312(venv_python, cancel_event):
             raise RuntimeError("venv Python is not verified Python 3.12")
@@ -2177,18 +2188,32 @@ def create_desktop_shortcut(app_root: Path) -> Path:
 
 
 def _copy_launcher_files(launcher_dir: Path, app_root: Path, cancel_event: threading.Event | None) -> None:
+    source_root = Path(launcher_dir)
+    destination_root = Path(app_root)
+    destination_root_resolved = destination_root.resolve(strict=False)
+    if destination_root.is_symlink():
+        raise ValueError("Destination launcher directory symlinks are not allowed")
+
     for name in ("VACT_Launcher_Linux.sh", "VACT_Launcher_Linux.py"):
         _check_cancelled(cancel_event)
-        source = launcher_dir / name
-        destination = app_root / name
-        if not source.is_file() or source.is_symlink():
-            continue
+        source = source_root / name
+        destination = destination_root / name
+
+        # Reject symlinks before _is_same_file/os.chmod can touch a target outside app_root.
+        if source.is_symlink():
+            raise ValueError("Source launcher symlinks are not allowed")
+        if not source.is_file():
+            raise FileNotFoundError(f"Required launcher source is missing or not a regular file: {name}")
+        if destination.is_symlink():
+            raise ValueError("Destination launcher symlinks are not allowed")
+        _check_destination(destination, destination_root_resolved)
+
         if _is_same_file(source, destination):
             if name.endswith(".sh"):
                 os.chmod(destination, os.stat(destination).st_mode | 0o111)
+            _check_cancelled(cancel_event)
             continue
-        if destination.is_symlink():
-            raise ValueError("Destination launcher symlinks are not allowed")
+
         try:
             shutil.copy2(source, destination)
         except shutil.SameFileError:
@@ -2197,6 +2222,17 @@ def _copy_launcher_files(launcher_dir: Path, app_root: Path, cancel_event: threa
         if name.endswith(".sh"):
             os.chmod(destination, os.stat(destination).st_mode | 0o111)
         _check_cancelled(cancel_event)
+
+    for name in ("VACT_Launcher_Linux.sh", "VACT_Launcher_Linux.py"):
+        output = destination_root / name
+        if output.is_symlink() or not output.is_file():
+            raise RuntimeError(f"Launcher output was not installed: {name}")
+        _check_destination(output, destination_root_resolved)
+    shell_output = destination_root / "VACT_Launcher_Linux.sh"
+    os.chmod(shell_output, os.stat(shell_output).st_mode | 0o111)
+    if not os.access(shell_output, os.X_OK):
+        raise RuntimeError("VACT_Launcher_Linux.sh is not executable")
+    _check_cancelled(cancel_event)
 
 
 def install_from_downloaded(
@@ -2240,7 +2276,8 @@ def install_from_downloaded(
             raise RuntimeError("repo thiếu requirements.txt; không chạy pip.")
         _check_cancelled(cancel_event)
 
-        portable_python = ensure_portable_python(app_root, cancel_event=cancel_event, progress=progress, status=status)
+        python_progress = None if progress is None else _scoped_progress(progress, 95, 4)
+        portable_python = ensure_portable_python(app_root, cancel_event=cancel_event, progress=python_progress, status=status)
         _check_cancelled(cancel_event)
 
         venv_python = _ensure_app_venv(app_root, portable_python, cancel_event)
@@ -2291,7 +2328,16 @@ def install_from_downloaded(
 
         _copy_launcher_files(launcher_dir, app_root, cancel_event)
         _check_cancelled(cancel_event)
-        create_desktop_shortcut(app_root)
+        shortcut_path = create_desktop_shortcut(app_root)
+        _check_cancelled(cancel_event)
+        if shortcut_path.is_symlink() or not shortcut_path.is_file():
+            raise RuntimeError("Desktop shortcut was not created")
+        for launcher_name in ("VACT_Launcher_Linux.sh", "VACT_Launcher_Linux.py"):
+            launcher_output = app_root / launcher_name
+            if launcher_output.is_symlink() or not launcher_output.is_file():
+                raise RuntimeError(f"Launcher output was not installed: {launcher_name}")
+        if not os.access(app_root / "VACT_Launcher_Linux.sh", os.X_OK):
+            raise RuntimeError("VACT_Launcher_Linux.sh is not executable")
         _check_cancelled(cancel_event)
         _progress(progress, 100)
         _check_cancelled(cancel_event)
