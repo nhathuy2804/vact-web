@@ -3,14 +3,16 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
+import sqlite3
 import subprocess
 import tempfile
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 
 CLOUD_FOLDER_NAME = "VACT-Data"
@@ -602,6 +604,241 @@ def _check_cancelled(cancel_event: threading.Event | None) -> None:
 
 def _is_cancelled(cancel_event: threading.Event | None) -> bool:
     return cancel_event is not None and cancel_event.is_set()
+
+
+def sqlite_checkpoint(db_path: Path) -> bool:
+    db_path = Path(db_path)
+    checkpoint_ok = False
+    conn = None
+    try:
+        if not db_path.exists():
+            return False
+        conn = sqlite3.connect(db_path, timeout=10)
+        row = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if row is not None:
+            busy = int(row[0])
+            log_frames = int(row[1])
+            checkpointed_frames = int(row[2])
+            checkpoint_ok = busy == 0
+            if log_frames >= 0 and checkpointed_frames < log_frames:
+                checkpoint_ok = False
+    except Exception:
+        checkpoint_ok = False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                checkpoint_ok = False
+    return checkpoint_ok
+
+
+def remove_sqlite_wal_files(db_path: Path, fail_on_error: bool = False) -> None:
+    db_path = Path(db_path)
+    sidecars = [Path(str(db_path) + "-wal"), Path(str(db_path) + "-shm")]
+    for sidecar in sidecars:
+        try:
+            sidecar.unlink()
+        except FileNotFoundError:
+            pass
+        except Exception:
+            if fail_on_error:
+                raise
+        if not fail_on_error:
+            continue
+        try:
+            still_exists = os.path.lexists(sidecar)
+        except (OSError, ValueError):
+            still_exists = True
+        if still_exists:
+            raise OSError("Could not remove SQLite sidecar") from None
+
+
+def wal_left(db_path: Path) -> bool:
+    wal_path = Path(str(Path(db_path)) + "-wal")
+    try:
+        return os.path.lexists(wal_path) and wal_path.stat().st_size > 0
+    except (OSError, ValueError):
+        return False
+
+
+def _remove_quietly(path: Path) -> None:
+    try:
+        path.unlink()
+        return
+    except FileNotFoundError:
+        return
+    except Exception:
+        pass
+    try:
+        if path.is_dir() and not path.is_symlink():
+            path.rmdir()
+    except Exception:
+        pass
+
+
+def _report(status: Callable[[str], None] | None, message: str) -> None:
+    if status is None:
+        return
+    try:
+        status(scrub_diagnostic(message, max_chars=DIAGNOSTIC_LIMIT))
+    except Exception:
+        pass
+
+
+def pull_cloud_db(
+    db_file: Path,
+    remote_source: str,
+    remote_db: str,
+    run_rclone: Callable[[Sequence[str]], int],
+    cancel_event: threading.Event | None = None,
+    status: Callable[[str], None] | None = None,
+) -> bool:
+    db_file = Path(db_file)
+    tmp_db = Path(str(db_file) + ".pull")
+    try:
+        return _pull_cloud_db(db_file, remote_source, remote_db, run_rclone, cancel_event, status)
+    except OperationCancelled:
+        _remove_quietly(tmp_db)
+        raise
+
+
+def _pull_cloud_db(
+    db_file: Path,
+    remote_source: str,
+    remote_db: str,
+    run_rclone: Callable[[Sequence[str]], int],
+    cancel_event: threading.Event | None,
+    status: Callable[[str], None] | None,
+) -> bool:
+    tmp_db = Path(str(db_file) + ".pull")
+    backup_db = Path(str(db_file) + ".prev")
+    wal_path = Path(str(db_file) + "-wal")
+    shm_path = Path(str(db_file) + "-shm")
+    checkpoint_ok: bool | str = "not_applicable"
+    context = f" remote_source={remote_source} remote_db={remote_db}"
+
+    def fail(message: str) -> bool:
+        _remove_quietly(tmp_db)
+        _report(status, message + context)
+        return False
+
+    # 1. Protect any checkpointed current DB before downloading a replacement.
+    _check_cancelled(cancel_event)
+    try:
+        current_db_exists = db_file.exists()
+    except (OSError, ValueError) as exc:
+        return fail(f"Cloud pull checkpoint failed; current DB inspection failed: {scrub_diagnostic(exc)}")
+    if current_db_exists:
+        try:
+            checkpoint_ok = sqlite_checkpoint(db_file)
+        except OperationCancelled:
+            raise
+        except Exception as exc:
+            _remove_quietly(tmp_db)
+            _report(status, f"Cloud pull checkpoint failed: {scrub_diagnostic(exc)}" + context)
+            return False
+        if not checkpoint_ok:
+            return fail("Cloud pull checkpoint failed; current DB + WAL/SHM + `.prev` retained; no replacement.")
+
+    # 2. Download only to a fresh temporary DB after verifying stale `.pull` removal.
+    _check_cancelled(cancel_event)
+    _remove_quietly(tmp_db)
+    try:
+        if os.path.lexists(tmp_db):
+            return fail("Cloud pull failed; stale `.pull` could not be removed; current DB + WAL/SHM + `.prev` retained.")
+    except (OSError, ValueError) as exc:
+        return fail(f"Cloud pull failed; temporary pull inspection failed: {scrub_diagnostic(exc)}")
+
+    try:
+        rclone_rc = run_rclone(["copyto", remote_source, str(tmp_db)])
+    except OperationCancelled:
+        raise
+    except Exception as exc:
+        try:
+            _check_cancelled(cancel_event)
+        except OperationCancelled:
+            raise
+        return fail(f"Cloud pull download failed; current DB + WAL/SHM + `.prev` retained: {scrub_diagnostic(exc)}")
+
+    if rclone_rc != 0:
+        return fail("Cloud pull download failed; current DB + WAL/SHM + `.prev` retained; incomplete `.pull` removed.")
+    try:
+        pull_is_file = tmp_db.is_file()
+        pull_size = tmp_db.stat().st_size if pull_is_file else 0
+    except (OSError, ValueError) as exc:
+        return fail(f"Cloud pull download verification failed: {scrub_diagnostic(exc)}; current DB retained.")
+    if not pull_is_file:
+        return fail("Cloud pull download failed; `.pull` missing or not a file; current DB + WAL/SHM + `.prev` retained.")
+    if pull_size == 0:
+        return fail("Cloud pull download failed; `.pull` is empty; current DB + WAL/SHM + `.prev` retained.")
+
+    # 3. Preserve checkpointed current DB, replacing any older backup.
+    _check_cancelled(cancel_event)
+    try:
+        current_db_exists = db_file.exists()
+    except (OSError, ValueError) as exc:
+        return fail(f"Cloud pull backup failed; current DB inspection failed: {scrub_diagnostic(exc)}")
+    if current_db_exists:
+        try:
+            shutil.copy2(db_file, backup_db)
+        except OperationCancelled:
+            raise
+        except Exception as exc:
+            return fail(
+                "Cloud pull backup failed; current DB + WAL/SHM retained; any prior or partial `.prev` retained; "
+                f"no replacement. checkpoint_ok={checkpoint_ok}; {scrub_diagnostic(exc)}"
+            )
+
+    # 4. Remove stale WAL/SHM only after checkpoint, verified pull, and backup.
+    _check_cancelled(cancel_event)
+    try:
+        remove_sqlite_wal_files(db_file, fail_on_error=True)
+    except OperationCancelled:
+        raise
+    except Exception as exc:
+        return fail(
+            "Cloud pull WAL/SHM cleanup failed; checkpointed current DB + remaining sidecars + `.prev` retained; "
+            f"no replacement; `.pull` removed. {scrub_diagnostic(exc)}"
+        )
+    try:
+        sidecar_remains = os.path.lexists(wal_path) or os.path.lexists(shm_path)
+    except (OSError, ValueError) as exc:
+        return fail(f"Cloud pull WAL/SHM verification failed; no replacement; `.pull` removed: {scrub_diagnostic(exc)}")
+    if sidecar_remains:
+        return fail("Cloud pull WAL/SHM cleanup failed; required sidecar remains; no replacement; `.pull` removed.")
+
+    # 5. Atomically replace the verified remote DB; never remove current DB first.
+    _check_cancelled(cancel_event)
+    try:
+        os.replace(tmp_db, db_file)
+    except OperationCancelled:
+        raise
+    except Exception as exc:
+        try:
+            current_verified = db_file.is_file()
+        except Exception:
+            current_verified = False
+        return fail(
+            "Cloud pull replacement failed; current DB not intentionally removed; "
+            f"current_db_verified={current_verified}; checkpointed current DB + `.prev` retained; "
+            f"WAL/SHM were removed after checkpoint; `.pull` cleanup attempted; no rollback; {scrub_diagnostic(exc)}"
+        )
+
+    # Cancellation cannot undo an already completed replacement; report that honestly.
+    try:
+        _check_cancelled(cancel_event)
+    except OperationCancelled:
+        _remove_quietly(tmp_db)
+        _report(
+            status,
+            "Cloud pull cancelled; replacement already completed; current DB is replacement; "
+            "`.prev` retains checkpointed current DB if it existed; no rollback; `.pull` removed." + context,
+        )
+        raise
+
+    _report(status, "Cloud pull replacement completed; `.prev` retained; `.pull` removed; no post-pull checkpoint." + context)
+    return True
 
 
 def rclone_argv(rclone_exe: Path, rclone_conf: Path, args: Sequence[str]) -> list[str]:

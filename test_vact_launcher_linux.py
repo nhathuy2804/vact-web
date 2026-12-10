@@ -2,8 +2,10 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from dataclasses import FrozenInstanceError
@@ -744,6 +746,608 @@ class DiagnosticScrubbingTests(unittest.TestCase):
 
         output = scrub_diagnostic(None)
         self.assertEqual(output, "")
+
+
+class SqliteCloudPullTests(unittest.TestCase):
+    def _make_db(self, db_path, value="current"):
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(db_path)
+        conn.execute("CREATE TABLE entries (value TEXT NOT NULL)")
+        conn.execute("INSERT INTO entries VALUES (?)", (value,))
+        conn.commit()
+        conn.close()
+
+    def _sqlite_checkpoint(self, db_path):
+        conn = sqlite3.connect(db_path)
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.close()
+
+    def _paths(self, db_file):
+        return (
+            Path(str(db_file) + ".pull"),
+            Path(str(db_file) + ".prev"),
+            Path(str(db_file) + "-wal"),
+            Path(str(db_file) + "-shm"),
+        )
+
+    def test_sqlite_checkpoint_absent_invalid_valid_and_contents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            missing = base / "missing.db"
+            self.assertFalse(launcher.sqlite_checkpoint(missing))
+            self.assertFalse(missing.exists())
+
+            invalid = base / "invalid.db"
+            invalid.write_bytes(b"not a sqlite database")
+            original = invalid.read_bytes()
+            self.assertFalse(launcher.sqlite_checkpoint(invalid))
+            self.assertEqual(invalid.read_bytes(), original)
+
+            valid = base / "valid.db"
+            self._make_db(valid, "retained")
+            self.assertTrue(launcher.sqlite_checkpoint(valid))
+            conn = sqlite3.connect(valid)
+            self.assertEqual(conn.execute("SELECT value FROM entries").fetchall(), [("retained",)])
+            conn.close()
+            directory = base / "directory"
+            directory.mkdir()
+            self.assertFalse(launcher.sqlite_checkpoint(directory))
+
+    def test_sqlite_checkpoint_result_rows_busy_log_checkpointed_and_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "vact.db"
+            db_path.touch()
+
+            samples = [
+                ((0, 0, 0), True),
+                ((0, 1, 1), True),
+                ((0, 2, 3), True),
+                ((0, -1, -1), True),
+                ((0, -1, 0), True),
+                ((1, 0, 0), False),
+                ((1, 1, 1), False),
+                ((0, 1, 0), False),
+                ((0, 2, 1), False),
+                (None, False),
+                ("bad", False),
+            ]
+            for row, expected in samples:
+                with self.subTest(row=row):
+                    conn = unittest.mock.MagicMock()
+                    conn.execute.return_value.fetchone.return_value = row
+                    with unittest.mock.patch.object(launcher.sqlite3, "connect", return_value=conn):
+                        self.assertIs(launcher.sqlite_checkpoint(db_path), expected)
+                    conn.close.assert_called_once_with()
+
+            with unittest.mock.patch.object(launcher.sqlite3, "connect", side_effect=sqlite3.DatabaseError("bad")):
+                self.assertFalse(launcher.sqlite_checkpoint(db_path))
+            with unittest.mock.patch.object(launcher.sqlite3, "connect", side_effect=OSError("bad")):
+                self.assertFalse(launcher.sqlite_checkpoint(db_path))
+
+            conn = unittest.mock.MagicMock()
+            conn.execute.return_value.fetchone.return_value = (0, 0, 0)
+            conn.execute.side_effect = sqlite3.DatabaseError("checkpoint failed")
+            with unittest.mock.patch.object(launcher.sqlite3, "connect", return_value=conn):
+                self.assertFalse(launcher.sqlite_checkpoint(db_path))
+
+            conn = unittest.mock.MagicMock()
+            conn.execute.return_value.fetchone.return_value = (0, 0, 0)
+            conn.close.side_effect = sqlite3.DatabaseError("close failed")
+            with unittest.mock.patch.object(launcher.sqlite3, "connect", return_value=conn):
+                self.assertFalse(launcher.sqlite_checkpoint(db_path))
+
+    def test_sqlite_checkpoint_real_wal_and_sidecars(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "vact.db"
+            wal_path = Path(str(db_path) + "-wal")
+            shm_path = Path(str(db_path) + "-shm")
+            conn = sqlite3.connect(db_path)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("CREATE TABLE entries (value TEXT NOT NULL)")
+            conn.execute("INSERT INTO entries VALUES ('in-wal')")
+            conn.commit()
+            self.assertTrue(launcher.sqlite_checkpoint(db_path))
+            self.assertFalse(launcher.wal_left(db_path))
+            conn.close()
+            self.assertFalse(launcher.wal_left(db_path))
+
+            check = sqlite3.connect(db_path)
+            self.assertEqual(check.execute("SELECT value FROM entries").fetchone(), ("in-wal",))
+            check.close()
+            launcher.remove_sqlite_wal_files(db_path)
+            self.assertFalse(os.path.lexists(wal_path))
+            self.assertFalse(os.path.lexists(shm_path))
+
+    def test_remove_sqlite_wal_files_success_failure_and_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "vact.db"
+            db_path.write_bytes(b"database")
+            tmp_db, backup_db, wal_path, shm_path = self._paths(db_path)
+            tmp_db.write_bytes(b"pull")
+            backup_db.write_bytes(b"backup")
+            wal_path.write_bytes(b"wal")
+            shm_path.write_bytes(b"shm")
+            unrelated = Path(str(db_path) + ".wal")
+            unrelated.write_bytes(b"unrelated")
+
+            launcher.remove_sqlite_wal_files(db_path)
+            self.assertFalse(os.path.lexists(wal_path))
+            self.assertFalse(os.path.lexists(shm_path))
+            self.assertEqual(db_path.read_bytes(), b"database")
+            self.assertEqual(tmp_db.read_bytes(), b"pull")
+            self.assertEqual(backup_db.read_bytes(), b"backup")
+            self.assertEqual(unrelated.read_bytes(), b"unrelated")
+            launcher.remove_sqlite_wal_files(db_path)
+
+            wal_path.write_bytes(b"wal")
+            shm_path.write_bytes(b"shm")
+            with unittest.mock.patch.object(Path, "unlink", side_effect=OSError("denied")):
+                launcher.remove_sqlite_wal_files(db_path)
+                with self.assertRaises(OSError):
+                    launcher.remove_sqlite_wal_files(db_path, fail_on_error=True)
+
+    def test_remove_sqlite_wal_files_fail_on_error_controls_arbitrary_remove_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "vact.db"
+            with unittest.mock.patch.object(Path, "unlink", side_effect=RuntimeError("denied")):
+                launcher.remove_sqlite_wal_files(db_path)
+                with self.assertRaises(RuntimeError):
+                    launcher.remove_sqlite_wal_files(db_path, fail_on_error=True)
+
+    def test_wal_left_only_when_wal_exists_and_has_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "vact.db"
+            wal_path = Path(str(db_path) + "-wal")
+            self.assertFalse(launcher.wal_left(db_path))
+            wal_path.write_bytes(b"")
+            self.assertFalse(launcher.wal_left(db_path))
+            wal_path.write_bytes(b"x")
+            self.assertTrue(launcher.wal_left(db_path))
+            wal_path.unlink()
+            shm_path = Path(str(db_path) + "-shm")
+            shm_path.write_bytes(b"x")
+            self.assertFalse(launcher.wal_left(db_path))
+
+    def test_pull_cloud_db_success_exact_paths_args_order_backup_and_no_post_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            db_file = base / "vact.db"
+            self._make_db(db_file, "checkpointed-current")
+            self._sqlite_checkpoint(db_file)
+            original_current = db_file.read_bytes()
+            tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+            tmp_db.write_bytes(b"stale pull")
+            backup_db.write_bytes(b"old backup")
+            wal_path.write_bytes(b"stale wal")
+            shm_path.write_bytes(b"stale shm")
+            unrelated_paths = [
+                Path(str(db_file) + ".wal"),
+                Path(str(db_file) + ".db-wal"),
+                Path(str(db_file) + ".db-shm"),
+                Path(str(db_file) + ".db-pull"),
+                db_file.with_suffix(".wal"),
+                db_file.with_suffix(".db-pull"),
+            ]
+            for path in unrelated_paths:
+                path.write_bytes(b"unrelated")
+
+            remote_db_file = base / "remote.db"
+            self._make_db(remote_db_file, "remote")
+            remote_content = remote_db_file.read_bytes()
+            captured_args = []
+            events = []
+            remote_source = "vactcloud:vact.db"  # legacy source, not remote_db
+            remote_db = "vactcloud:VACT-Data/vact.db"
+
+            def fake_rclone(args):
+                captured_args.append(list(args))
+                events.append("pull")
+                Path(args[2]).write_bytes(remote_content)
+                return 0
+
+            real_copy = shutil.copy2
+            real_remove = launcher.remove_sqlite_wal_files
+            real_replace = os.replace
+
+            def backup(src, dst):
+                events.append("backup")
+                return real_copy(src, dst)
+
+            def cleanup(path, fail_on_error=False):
+                events.append("cleanup")
+                return real_remove(path, fail_on_error=fail_on_error)
+
+            def replace(src, dst):
+                events.append("replace")
+                return real_replace(src, dst)
+
+            with unittest.mock.patch.object(launcher, "sqlite_checkpoint", side_effect=lambda p: events.append("checkpoint") or True) as checkpoint:
+                with unittest.mock.patch.object(launcher.shutil, "copy2", side_effect=backup) as backup_copy:
+                    with unittest.mock.patch.object(launcher, "remove_sqlite_wal_files", side_effect=cleanup) as remove_wal:
+                        with unittest.mock.patch.object(launcher.os, "replace", side_effect=replace) as replace_mock:
+                            self.assertTrue(launcher.pull_cloud_db(db_file, remote_source, remote_db, fake_rclone))
+                        self.assertIs(remove_wal.call_args.kwargs["fail_on_error"], True)
+                        self.assertEqual(remove_wal.call_args.args[0], db_file)
+                        self.assertEqual(replace_mock.call_args.args, (tmp_db, db_file))
+                    self.assertEqual(backup_copy.call_args.args, (db_file, backup_db))
+                checkpoint.assert_called_once_with(db_file)
+
+            self.assertEqual(captured_args, [["copyto", remote_source, str(tmp_db)]])
+            self.assertNotIn(remote_db, captured_args[0][1])
+            self.assertEqual(captured_args[0][1], remote_source)
+            self.assertEqual(captured_args[0][2], str(tmp_db))
+            self.assertEqual(events, ["checkpoint", "pull", "backup", "cleanup", "replace"])
+            self.assertEqual(db_file.read_bytes(), remote_content)
+            self.assertEqual(backup_db.read_bytes(), original_current)
+            self.assertFalse(os.path.lexists(tmp_db))
+            self.assertFalse(os.path.lexists(wal_path))
+            self.assertFalse(os.path.lexists(shm_path))
+            for path in unrelated_paths:
+                self.assertTrue(path.exists(), path)
+
+    def test_pull_cloud_db_checkpoint_failure_retains_current_wal_shm_prev_cleans_only_pull(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "vact.db"
+            db_file.write_bytes(b"current")
+            tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+            tmp_db.write_bytes(b"stale pull")
+            backup_db.write_bytes(b"old prev")
+            wal_path.write_bytes(b"wal")
+            shm_path.write_bytes(b"shm")
+
+            def forbidden(*args, **kwargs):
+                raise AssertionError("later stage called after checkpoint failure")
+
+            with unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=False):
+                with unittest.mock.patch.object(launcher, "remove_sqlite_wal_files", side_effect=forbidden):
+                    with unittest.mock.patch.object(launcher.os, "replace", side_effect=forbidden):
+                        result = launcher.pull_cloud_db(db_file, "source", "remote_db", forbidden)
+            self.assertFalse(result)
+            self.assertEqual(db_file.read_bytes(), b"current")
+            self.assertEqual(wal_path.read_bytes(), b"wal")
+            self.assertEqual(shm_path.read_bytes(), b"shm")
+            self.assertEqual(backup_db.read_bytes(), b"old prev")
+            self.assertFalse(os.path.lexists(tmp_db))
+
+    def test_pull_cloud_db_absent_db_skips_checkpoint_and_replaces_without_prev(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "vact.db"
+            tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+            remote_content = b"new remote database"
+
+            def fake_rclone(args):
+                Path(args[2]).write_bytes(remote_content)
+                return 0
+
+            with unittest.mock.patch.object(launcher, "sqlite_checkpoint", side_effect=AssertionError("checkpoint called")) as checkpoint:
+                self.assertTrue(launcher.pull_cloud_db(db_file, "source", "remote_db", fake_rclone))
+            checkpoint.assert_not_called()
+            self.assertEqual(db_file.read_bytes(), remote_content)
+            self.assertFalse(backup_db.exists())
+            self.assertFalse(tmp_db.exists())
+            self.assertFalse(wal_path.exists())
+            self.assertFalse(shm_path.exists())
+
+    def test_pull_cloud_db_pull_failures_preserve_local_wal_shm_prev_clean_pull(self):
+        scenarios = ("nonzero", "exception", "missing", "empty", "directory", "non_file")
+        for scenario in scenarios:
+            with self.subTest(scenario=scenario):
+                with tempfile.TemporaryDirectory() as tmp:
+                    db_file = Path(tmp) / "vact.db"
+                    db_file.write_bytes(b"current")
+                    tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+                    tmp_db.write_bytes(b"stale pull")
+                    backup_db.write_bytes(b"old prev")
+                    wal_path.write_bytes(b"wal")
+                    shm_path.write_bytes(b"shm")
+                    statuses = []
+
+                    def fake_rclone(args):
+                        destination = Path(args[2])
+                        if scenario == "nonzero":
+                            destination.write_bytes(b"partial")
+                            return 1
+                        if scenario == "exception":
+                            raise OSError("password=download-secret")
+                        if scenario == "empty":
+                            destination.write_bytes(b"")
+                        elif scenario == "directory":
+                            destination.unlink()
+                            destination.mkdir()
+                        elif scenario == "non_file":
+                            destination.unlink()
+                            destination.mkdir()
+                        return 0
+
+                    with unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=True):
+                        result = launcher.pull_cloud_db(db_file, "source", "remote_db", fake_rclone, status=statuses.append)
+                    self.assertFalse(result)
+                    self.assertEqual(db_file.read_bytes(), b"current")
+                    self.assertEqual(wal_path.read_bytes(), b"wal")
+                    self.assertEqual(shm_path.read_bytes(), b"shm")
+                    self.assertEqual(backup_db.read_bytes(), b"old prev")
+                    self.assertFalse(os.path.lexists(tmp_db))
+                    rendered = "\n".join(statuses)
+                    self.assertNotIn("download-secret", rendered)
+
+    def test_pull_cloud_db_stale_pull_remove_failure_stops_before_rclone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "vact.db"
+            db_file.write_bytes(b"current")
+            tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+            tmp_db.write_bytes(b"stale pull")
+            backup_db.write_bytes(b"old prev")
+            wal_path.write_bytes(b"wal")
+            shm_path.write_bytes(b"shm")
+            called = []
+
+            with unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=True):
+                with unittest.mock.patch.object(Path, "unlink", side_effect=OSError("denied")):
+                    result = launcher.pull_cloud_db(db_file, "source", "remote_db", lambda args: called.append(args) or 0)
+            self.assertFalse(result)
+            self.assertEqual(called, [])
+            self.assertEqual(db_file.read_bytes(), b"current")
+            self.assertEqual(wal_path.read_bytes(), b"wal")
+            self.assertEqual(shm_path.read_bytes(), b"shm")
+            self.assertEqual(backup_db.read_bytes(), b"old prev")
+            # The real filesystem can clean up after the simulated permission error.
+            tmp_db.unlink(missing_ok=True)
+
+    def test_pull_cloud_db_backup_failure_preserves_current_sidecars_existing_or_partial_prev(self):
+        for partial in (False, True):
+            with self.subTest(partial=partial):
+                with tempfile.TemporaryDirectory() as tmp:
+                    db_file = Path(tmp) / "vact.db"
+                    db_file.write_bytes(b"current")
+                    tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+                    backup_db.write_bytes(b"old prev")
+                    wal_path.write_bytes(b"wal")
+                    shm_path.write_bytes(b"shm")
+                    statuses = []
+
+                    def fake_rclone(args):
+                        Path(args[2]).write_bytes(b"remote")
+                        return 0
+
+                    def failed_copy(src, dst):
+                        if partial:
+                            Path(dst).write_bytes(b"partial prev")
+                        raise OSError("password=backup-secret")
+
+                    with unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=True):
+                        with unittest.mock.patch.object(launcher.shutil, "copy2", side_effect=failed_copy):
+                            with unittest.mock.patch.object(launcher.os, "replace", side_effect=AssertionError("replace called")):
+                                result = launcher.pull_cloud_db(db_file, "source", "remote_db", fake_rclone, status=statuses.append)
+                    self.assertFalse(result)
+                    self.assertEqual(db_file.read_bytes(), b"current")
+                    self.assertEqual(wal_path.read_bytes(), b"wal")
+                    self.assertEqual(shm_path.read_bytes(), b"shm")
+                    self.assertTrue(backup_db.exists())
+                    if not partial:
+                        self.assertEqual(backup_db.read_bytes(), b"old prev")
+                    self.assertFalse(os.path.lexists(tmp_db))
+                    self.assertNotIn("backup-secret", "\n".join(statuses))
+
+    def test_pull_cloud_db_wal_cleanup_failure_stops_before_replace(self):
+        for scenario in ("raises", "leaves_sidecars", "leaves_wal", "leaves_shm"):
+            with self.subTest(scenario=scenario):
+                with tempfile.TemporaryDirectory() as tmp:
+                    db_file = Path(tmp) / "vact.db"
+                    db_file.write_bytes(b"current")
+                    tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+                    wal_path.write_bytes(b"wal")
+                    shm_path.write_bytes(b"shm")
+                    backup_db.write_bytes(b"old prev")
+
+                    def fake_rclone(args):
+                        Path(args[2]).write_bytes(b"remote")
+                        return 0
+
+                    def broken_cleanup(path, fail_on_error=False):
+                        if scenario == "raises":
+                            raise OSError("password=cleanup-secret")
+                        if scenario == "leaves_sidecars":
+                            return
+                        if scenario == "leaves_wal":
+                            shm_path.unlink(missing_ok=True)
+                            return
+                        if scenario == "leaves_shm":
+                            wal_path.unlink(missing_ok=True)
+                            return
+
+                    with unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=True):
+                        with unittest.mock.patch.object(launcher, "remove_sqlite_wal_files", side_effect=broken_cleanup):
+                            with unittest.mock.patch.object(launcher.os, "replace", side_effect=AssertionError("replace called")) as replace:
+                                result = launcher.pull_cloud_db(db_file, "source", "remote_db", fake_rclone)
+                    self.assertFalse(result)
+                    replace.assert_not_called()
+                    self.assertEqual(db_file.read_bytes(), b"current")
+                    self.assertEqual(backup_db.read_bytes(), b"current")
+                    self.assertTrue(backup_db.exists())
+                    self.assertFalse(os.path.lexists(tmp_db))
+
+    def test_pull_cloud_db_os_replace_failure_keeps_current_and_prev_cleans_pull_reports_scrubbed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "vact.db"
+            db_file.write_bytes(b"current")
+            tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+            backup_db.write_bytes(b"old prev")
+            wal_path.write_bytes(b"wal")
+            shm_path.write_bytes(b"shm")
+            statuses = []
+
+            def fake_rclone(args):
+                Path(args[2]).write_bytes(b"remote")
+                return 0
+
+            with unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=True):
+                with unittest.mock.patch.object(launcher.os, "replace", side_effect=OSError("password=replace-secret")):
+                    result = launcher.pull_cloud_db(
+                        db_file,
+                        "vactcloud:vact.db token=source-secret",
+                        "vactcloud:VACT-Data/vact.db password=remote-db-secret",
+                        fake_rclone,
+                        status=statuses.append,
+                    )
+            self.assertFalse(result)
+            self.assertEqual(db_file.read_bytes(), b"current")
+            self.assertTrue(backup_db.exists())
+            self.assertEqual(backup_db.read_bytes(), b"current")
+            self.assertFalse(os.path.lexists(tmp_db))
+            self.assertFalse(os.path.lexists(wal_path))
+            self.assertFalse(os.path.lexists(shm_path))
+            rendered = "\n".join(statuses)
+            self.assertNotIn("replace-secret", rendered)
+            self.assertNotIn("source-secret", rendered)
+            self.assertNotIn("remote-db-secret", rendered)
+            self.assertIn(REDACTED, rendered)
+            self.assertLessEqual(len(statuses[-1]), launcher.DIAGNOSTIC_LIMIT)
+
+    def test_pull_cloud_db_cancellation_at_each_check_no_later_stage_and_cleans_pull(self):
+        for cancel_at in range(1, 6):
+            with self.subTest(cancel_at=cancel_at):
+                with tempfile.TemporaryDirectory() as tmp:
+                    db_file = Path(tmp) / "vact.db"
+                    db_file.write_bytes(b"current")
+                    tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+                    tmp_db.write_bytes(b"stale pull")
+                    backup_db.write_bytes(b"old prev")
+                    wal_path.write_bytes(b"wal")
+                    shm_path.write_bytes(b"shm")
+                    checks = []
+                    checkpoint_calls = []
+                    pull_calls = []
+                    backup_calls = []
+                    cleanup_calls = []
+                    replace_calls = []
+
+                    def check(cancel_event):
+                        checks.append(len(checks) + 1)
+                        if len(checks) == cancel_at:
+                            raise OperationCancelled()
+
+                    def checkpoint(path):
+                        checkpoint_calls.append(path)
+                        return True
+
+                    def fake_rclone(args):
+                        pull_calls.append(list(args))
+                        Path(args[2]).write_bytes(b"remote")
+                        return 0
+
+                    real_copy = shutil.copy2
+
+                    def backup(src, dst):
+                        backup_calls.append((src, dst))
+                        return real_copy(src, dst)
+
+                    def cleanup(path, fail_on_error=False):
+                        cleanup_calls.append((path, fail_on_error))
+                        wal_path.unlink(missing_ok=True)
+                        shm_path.unlink(missing_ok=True)
+
+                    def replace(src, dst):
+                        replace_calls.append((src, dst))
+                        return os.replace(src, dst)
+
+                    with unittest.mock.patch.object(launcher, "_check_cancelled", side_effect=check):
+                        with unittest.mock.patch.object(launcher, "sqlite_checkpoint", side_effect=checkpoint):
+                            with unittest.mock.patch.object(launcher.shutil, "copy2", side_effect=backup):
+                                with unittest.mock.patch.object(launcher, "remove_sqlite_wal_files", side_effect=cleanup):
+                                    with unittest.mock.patch.object(launcher.os, "replace", side_effect=replace):
+                                        with self.assertRaises(OperationCancelled):
+                                            launcher.pull_cloud_db(
+                                                db_file,
+                                                "source",
+                                                "remote_db",
+                                                fake_rclone,
+                                                cancel_event=threading.Event(),
+                                            )
+                    self.assertEqual(len(checks), cancel_at)
+                    self.assertEqual(len(checkpoint_calls), 1 if cancel_at >= 2 else 0)
+                    self.assertEqual(len(pull_calls), 1 if cancel_at >= 3 else 0)
+                    self.assertEqual(len(backup_calls), 1 if cancel_at >= 4 else 0)
+                    self.assertEqual(len(cleanup_calls), 1 if cancel_at >= 5 else 0)
+                    self.assertEqual(len(replace_calls), 0)
+                    self.assertFalse(os.path.lexists(tmp_db))
+                    self.assertEqual(db_file.read_bytes(), b"current")
+
+    def test_pull_cloud_db_actual_cancellation_stage_callbacks_and_after_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "vact.db"
+            db_file.write_bytes(b"current")
+            tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+            cancel_event = threading.Event()
+            cancel_event.set()
+            called = []
+            with self.assertRaises(OperationCancelled):
+                launcher.pull_cloud_db(db_file, "source", "remote_db", lambda args: called.append(args) or 0, cancel_event)
+            self.assertEqual(called, [])
+            self.assertEqual(db_file.read_bytes(), b"current")
+            self.assertFalse(os.path.lexists(tmp_db))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "vact.db"
+            db_file.write_bytes(b"current")
+            tmp_db, backup_db, wal_path, shm_path = self._paths(db_file)
+            wal_path.write_bytes(b"wal")
+            shm_path.write_bytes(b"shm")
+            backup_db.write_bytes(b"old prev")
+            cancel_event = threading.Event()
+            statuses = []
+
+            def fake_rclone(args):
+                Path(args[2]).write_bytes(b"remote")
+                return 0
+
+            real_replace = os.replace
+
+            def replace_and_cancel(src, dst):
+                real_replace(src, dst)
+                cancel_event.set()
+
+            with unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=True):
+                with unittest.mock.patch.object(launcher.os, "replace", side_effect=replace_and_cancel):
+                    with self.assertRaises(OperationCancelled):
+                        launcher.pull_cloud_db(db_file, "source", "remote_db", fake_rclone, cancel_event, statuses.append)
+            self.assertEqual(db_file.read_bytes(), b"remote")
+            self.assertTrue(backup_db.exists())
+            self.assertFalse(os.path.lexists(tmp_db))
+            self.assertTrue(any("replacement" in message.lower() and ("already" in message.lower() or "completed" in message.lower()) for message in statuses))
+            self.assertFalse(any("not replace" in message.lower() or "prevented" in message.lower() for message in statuses))
+
+    def test_pull_cloud_db_status_is_scrubbed_and_status_errors_do_not_change_result(self):
+        secret = "status-secret-value"
+        statuses = []
+
+        def failed_rclone(args):
+            raise OSError(f"password={secret} token={secret}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "vact.db"
+            db_file.write_bytes(b"current")
+            self.assertFalse(
+                launcher.pull_cloud_db(
+                    db_file,
+                    f"vactcloud:vact.db token={secret}",
+                    f"vactcloud:VACT-Data/vact.db password={secret}",
+                    failed_rclone,
+                    status=statuses.append,
+                )
+            )
+        rendered = "\n".join(statuses)
+        self.assertNotIn(secret, rendered)
+        self.assertIn(REDACTED, rendered)
+        self.assertTrue(all(len(message) <= launcher.DIAGNOSTIC_LIMIT for message in statuses))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_file = Path(tmp) / "vact.db"
+            db_file.write_bytes(b"current")
+
+            def bad_status(message):
+                raise RuntimeError(secret)
+
+            self.assertFalse(launcher.pull_cloud_db(db_file, "source", "remote_db", lambda args: 1, status=bad_status))
 
 
 class _FakeRcloneProcess:
