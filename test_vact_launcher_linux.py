@@ -854,6 +854,60 @@ class RcloneTests(unittest.TestCase):
             self.assertTrue(hasattr(kwargs["stdout"], "fileno"))
             self.assertTrue(hasattr(kwargs["stderr"], "fileno"))
 
+    def test_scrubbed_process_result_extra_secrets_iteration_failure_before_and_after_yield(self):
+        for failure_point in ("before_yield", "after_yield"):
+            with self.subTest(failure_point=failure_point):
+                secret = "iterator-secret-" + failure_point
+
+                def extra_secrets():
+                    if failure_point == "before_yield":
+                        raise RuntimeError("iterator failed before yield")
+                    yield secret
+                    raise RuntimeError("iterator failed after yield")
+
+                result = launcher.ProcessResult(returncode=0, stdout=secret, stderr=secret)
+                output = launcher._scrubbed_process_result(result, extra_secrets())
+                rendered = output.stdout + "\n" + output.stderr
+                self.assertNotIn(secret, rendered, "secret leaked after iterator failure")
+                self.assertEqual(output.stdout, REDACTED)
+                self.assertEqual(output.stderr, REDACTED)
+                self.assertEqual(output.returncode, result.returncode)
+
+    def test_rclone_capture_extra_secrets_iteration_failure_before_and_after_yield_is_fail_closed(self):
+        for failure_point in ("before_yield", "after_yield"):
+            with self.subTest(failure_point=failure_point):
+                secret = "public-iterator-secret-" + failure_point
+
+                def extra_secrets():
+                    if failure_point == "before_yield":
+                        raise RuntimeError("iterator failed before yield")
+                    yield secret
+                    raise RuntimeError("iterator failed after yield")
+
+                def fake_popen(argv, **kwargs):
+                    kwargs["stdout"].write(secret + " safe-output")
+                    kwargs["stdout"].flush()
+                    kwargs["stderr"].write(secret + " safe-error")
+                    kwargs["stderr"].flush()
+                    return _FakeRcloneProcess(returncode=0)
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    base = Path(tmp)
+                    with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=fake_popen):
+                        with unittest.mock.patch.object(launcher, "_rclone_extra_secrets", return_value=extra_secrets()):
+                            result = launcher.run_rclone_capture(
+                                base / "rclone",
+                                base / "rclone.conf",
+                                base,
+                                ["lsd", "vactcloud:", "--max-depth", "1"],
+                            )
+
+                rendered = result.stdout + "\n" + result.stderr
+                self.assertNotIn(secret, rendered, "secret leaked after iterator failure")
+                self.assertEqual(result.stdout, REDACTED)
+                self.assertEqual(result.stderr, REDACTED)
+                self.assertEqual(result.returncode, 0)
+
     def test_rclone_capture_scrubs_and_truncates_stdout_stderr_and_diagnostic_without_raw_secrets(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

@@ -664,16 +664,34 @@ def _scrubbed_process_result(
     extra_secrets: Iterable[str],
     preserve_stdout: bool = False,
 ) -> ProcessResult:
-    known_secrets = list(extra_secrets)
-    return ProcessResult(
-        returncode=int(result.returncode),
-        stdout=scrub_diagnostic(
-            result.stdout,
-            extra_secrets=known_secrets,
-            max_chars=None if preserve_stdout else DIAGNOSTIC_LIMIT,
-        ),
-        stderr=_scrub(result.stderr, known_secrets),
+    secrets_failed = False
+    secrets_seen: list[object] = []
+
+    def tracked_extra_secrets():
+        nonlocal secrets_failed
+        try:
+            if extra_secrets is not None:
+                for secret in extra_secrets:
+                    secrets_seen.append(secret)
+                    yield secret
+        except Exception:
+            secrets_failed = True
+            raise
+
+    scrubbed_stdout = scrub_diagnostic(
+        result.stdout,
+        extra_secrets=tracked_extra_secrets(),
+        max_chars=None if preserve_stdout else DIAGNOSTIC_LIMIT,
     )
+    if secrets_failed:
+        return ProcessResult(returncode=int(result.returncode), stdout=REDACTED, stderr=REDACTED)
+
+    scrubbed_stderr = scrub_diagnostic(
+        result.stderr,
+        extra_secrets=secrets_seen,
+        max_chars=DIAGNOSTIC_LIMIT,
+    )
+    return ProcessResult(returncode=int(result.returncode), stdout=scrubbed_stdout, stderr=scrubbed_stderr)
 
 
 def _kill_process_tree(proc: subprocess.Popen) -> None:
