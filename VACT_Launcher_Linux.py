@@ -659,11 +659,20 @@ def _rclone_extra_secrets(rclone_conf: Path) -> list[str]:
     return [secret for secret in secrets_found if secret]
 
 
-def _scrubbed_process_result(result: ProcessResult, extra_secrets: Iterable[str]) -> ProcessResult:
+def _scrubbed_process_result(
+    result: ProcessResult,
+    extra_secrets: Iterable[str],
+    preserve_stdout: bool = False,
+) -> ProcessResult:
+    known_secrets = list(extra_secrets)
     return ProcessResult(
         returncode=int(result.returncode),
-        stdout=_scrub(result.stdout, extra_secrets),
-        stderr=_scrub(result.stderr, extra_secrets),
+        stdout=scrub_diagnostic(
+            result.stdout,
+            extra_secrets=known_secrets,
+            max_chars=None if preserve_stdout else DIAGNOSTIC_LIMIT,
+        ),
+        stderr=_scrub(result.stderr, known_secrets),
     )
 
 
@@ -785,7 +794,11 @@ def run_rclone_capture(
             stdout=_read_temporary_output(output_file),
             stderr=_read_temporary_output(error_file),
         )
-        result = _scrubbed_process_result(raw_result, extra_secrets)
+        result = _scrubbed_process_result(
+            raw_result,
+            extra_secrets,
+            preserve_stdout=bool(args) and str(args[0]) == "lsjson",
+        )
         _check_cancelled(cancel_event)
         return result
     except OperationCancelled:

@@ -894,7 +894,7 @@ class RcloneTests(unittest.TestCase):
                     base / "rclone",
                     conf,
                     base,
-                    ["lsjson", "--stat", "vactcloud:VACT-Data/vact.db"],
+                    ["lsd", "vactcloud:", "--max-depth", "1"],
                 )
 
             rendered = result.stdout + "\n" + result.stderr
@@ -936,6 +936,44 @@ class RcloneTests(unittest.TestCase):
             self.assertIn("stdout says", status.detail)
             self.assertIn("stderr says", status.detail)
             self.assertIn(REDACTED, status.detail)
+
+    def test_remote_file_present_real_rclone_capture_valid_long_lsjson_and_bounded_detail(self):
+        for is_dir, expected_exists in ((False, True), (True, False)):
+            with self.subTest(is_dir=is_dir):
+                rendered = json.dumps(
+                    {
+                        "Path": "vact.db",
+                        "Name": "x" * 600,
+                        "Size": 266240,
+                        "MimeType": "application/x-sqlite3",
+                        "ModTime": "2026-12-10T00:00:00Z",
+                        "IsDir": is_dir,
+                    },
+                    ensure_ascii=False,
+                )
+                self.assertGreater(len(rendered), launcher.DIAGNOSTIC_LIMIT)
+                self.assertTrue(json.loads(rendered))
+                self.assertEqual(json.loads(rendered).get("IsDir"), is_dir)
+
+                def fake_popen(argv, **kwargs):
+                    kwargs["stdout"].write(rendered)
+                    kwargs["stdout"].flush()
+                    return _FakeRcloneProcess(returncode=0)
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    base = Path(tmp)
+                    with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=fake_popen):
+                        status = launcher.test_remote_file_present(
+                            base / "rclone",
+                            base / "rclone.conf",
+                            base,
+                            "vactcloud:VACT-Data/vact.db",
+                        )
+
+                self.assertEqual(status.exists, expected_exists)
+                if status.exists:
+                    self.assertFalse(status.is_error)
+                self.assertLessEqual(len(status.detail), launcher.DIAGNOSTIC_LIMIT)
 
     def test_remote_file_present_lsjson_is_dir_invalid_json_and_exit_codes(self):
         samples = [
