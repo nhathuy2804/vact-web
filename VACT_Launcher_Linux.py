@@ -677,6 +677,14 @@ def _remove_quietly(path: Path) -> None:
         pass
 
 
+def _pull_cleanup_status(tmp_db: Path) -> str:
+    try:
+        pull_remains = os.path.lexists(tmp_db)
+    except (OSError, ValueError):
+        pull_remains = True
+    return "`.pull` may remain" if pull_remains else "`.pull` removed"
+
+
 def _report(status: Callable[[str], None] | None, message: str) -> None:
     if status is None:
         return
@@ -718,8 +726,10 @@ def _pull_cloud_db(
     checkpoint_ok: bool | str = "not_applicable"
     context = f" remote_source={remote_source} remote_db={remote_db}"
 
-    def fail(message: str) -> bool:
+    def fail(message: str, pull_cleanup: bool = False) -> bool:
         _remove_quietly(tmp_db)
+        if pull_cleanup:
+            message = message + " " + _pull_cleanup_status(tmp_db)
         _report(status, message + context)
         return False
 
@@ -746,7 +756,10 @@ def _pull_cloud_db(
     _remove_quietly(tmp_db)
     try:
         if os.path.lexists(tmp_db):
-            return fail("Cloud pull failed; stale `.pull` could not be removed; current DB + WAL/SHM + `.prev` retained.")
+            return fail(
+                "Cloud pull failed; stale `.pull` removal attempted; current DB + WAL/SHM + `.prev` retained;",
+                pull_cleanup=True,
+            )
     except (OSError, ValueError) as exc:
         return fail(f"Cloud pull failed; temporary pull inspection failed: {scrub_diagnostic(exc)}")
 
@@ -762,16 +775,22 @@ def _pull_cloud_db(
         return fail(f"Cloud pull download failed; current DB + WAL/SHM + `.prev` retained: {scrub_diagnostic(exc)}")
 
     if rclone_rc != 0:
-        return fail("Cloud pull download failed; current DB + WAL/SHM + `.prev` retained; incomplete `.pull` removed.")
+        return fail("Cloud pull download failed; current DB + WAL/SHM + `.prev` retained;", pull_cleanup=True)
     try:
         pull_is_file = tmp_db.is_file()
         pull_size = tmp_db.stat().st_size if pull_is_file else 0
     except (OSError, ValueError) as exc:
-        return fail(f"Cloud pull download verification failed: {scrub_diagnostic(exc)}; current DB retained.")
+        return fail(
+            f"Cloud pull download verification failed: {scrub_diagnostic(exc)}; current DB retained;",
+            pull_cleanup=True,
+        )
     if not pull_is_file:
-        return fail("Cloud pull download failed; `.pull` missing or not a file; current DB + WAL/SHM + `.prev` retained.")
+        return fail(
+            "Cloud pull download failed; `.pull` missing or not a file; current DB + WAL/SHM + `.prev` retained;",
+            pull_cleanup=True,
+        )
     if pull_size == 0:
-        return fail("Cloud pull download failed; `.pull` is empty; current DB + WAL/SHM + `.prev` retained.")
+        return fail("Cloud pull download failed; `.pull` is empty; current DB + WAL/SHM + `.prev` retained;", pull_cleanup=True)
 
     # 3. Preserve checkpointed current DB, replacing any older backup.
     _check_cancelled(cancel_event)
@@ -799,14 +818,15 @@ def _pull_cloud_db(
     except Exception as exc:
         return fail(
             "Cloud pull WAL/SHM cleanup failed; checkpointed current DB + remaining sidecars + `.prev` retained; "
-            f"no replacement; `.pull` removed. {scrub_diagnostic(exc)}"
+            f"no replacement; {scrub_diagnostic(exc)}",
+            pull_cleanup=True,
         )
     try:
         sidecar_remains = os.path.lexists(wal_path) or os.path.lexists(shm_path)
     except (OSError, ValueError) as exc:
-        return fail(f"Cloud pull WAL/SHM verification failed; no replacement; `.pull` removed: {scrub_diagnostic(exc)}")
+        return fail(f"Cloud pull WAL/SHM verification failed; no replacement; {scrub_diagnostic(exc)}", pull_cleanup=True)
     if sidecar_remains:
-        return fail("Cloud pull WAL/SHM cleanup failed; required sidecar remains; no replacement; `.pull` removed.")
+        return fail("Cloud pull WAL/SHM cleanup failed; required sidecar remains; no replacement;", pull_cleanup=True)
 
     # 5. Atomically replace the verified remote DB; never remove current DB first.
     _check_cancelled(cancel_event)
@@ -822,7 +842,8 @@ def _pull_cloud_db(
         return fail(
             "Cloud pull replacement failed; current DB not intentionally removed; "
             f"current_db_verified={current_verified}; checkpointed current DB + `.prev` retained; "
-            f"WAL/SHM were removed after checkpoint; `.pull` cleanup attempted; no rollback; {scrub_diagnostic(exc)}"
+            f"WAL/SHM were removed after checkpoint; no rollback; {scrub_diagnostic(exc)}",
+            pull_cleanup=True,
         )
 
     # Cancellation cannot undo an already completed replacement; report that honestly.
@@ -833,11 +854,11 @@ def _pull_cloud_db(
         _report(
             status,
             "Cloud pull cancelled; replacement already completed; current DB is replacement; "
-            "`.prev` retains checkpointed current DB if it existed; no rollback; `.pull` removed." + context,
+            "`.prev` retains checkpointed current DB if it existed; no rollback; " + _pull_cleanup_status(tmp_db) + context,
         )
         raise
 
-    _report(status, "Cloud pull replacement completed; `.prev` retained; `.pull` removed; no post-pull checkpoint." + context)
+    _report(status, "Cloud pull replacement completed; `.prev` retained; no post-pull checkpoint; " + _pull_cleanup_status(tmp_db) + context)
     return True
 
 
