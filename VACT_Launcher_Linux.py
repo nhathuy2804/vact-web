@@ -3,10 +3,14 @@ import json
 import os
 import re
 import secrets
+import signal
+import subprocess
 import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
 
 
 CLOUD_FOLDER_NAME = "VACT-Data"
@@ -567,6 +571,462 @@ def _truncate(value: str, max_chars: int | None) -> str:
     if max_chars <= 0:
         return ""
     return value[:max_chars]
+
+
+DIAGNOSTIC_LIMIT = 500
+_PROCESS_POLL_INTERVAL = 0.05
+_PROCESS_KILL_WAIT = 5.0
+_SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
+
+@dataclass
+class ProcessResult:
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+@dataclass
+class RemoteFileStatus:
+    exists: bool
+    is_error: bool
+    exit_code: int
+    detail: str
+    path: str
+
+
+def _check_cancelled(cancel_event: threading.Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise OperationCancelled() from None
+
+
+def _is_cancelled(cancel_event: threading.Event | None) -> bool:
+    return cancel_event is not None and cancel_event.is_set()
+
+
+def rclone_argv(rclone_exe: Path, rclone_conf: Path, args: Sequence[str]) -> list[str]:
+    return [
+        str(Path(rclone_exe)),
+        "--config",
+        str(Path(rclone_conf)),
+        *(str(arg) for arg in args),
+    ]
+
+
+def _scrub(text: object, extra_secrets: Iterable[str] = ()) -> str:
+    return scrub_diagnostic(text, extra_secrets=extra_secrets, max_chars=DIAGNOSTIC_LIMIT)
+
+
+def _append_nested_sensitive_values(value: object, output: list[str]) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(item, str) and item and _is_sensitive_key(str(key)):
+                output.append(item)
+            _append_nested_sensitive_values(item, output)
+    elif isinstance(value, list):
+        for item in value:
+            _append_nested_sensitive_values(item, output)
+
+
+def _rclone_extra_secrets(rclone_conf: Path) -> list[str]:
+    secrets_found: list[str] = []
+    try:
+        lines = Path(rclone_conf).read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    except (OSError, ValueError, UnicodeError):
+        return []
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith((";", "#")) or stripped.startswith("["):
+            continue
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if not _is_sensitive_key(key):
+            continue
+        secret_value = value.strip()
+        if not secret_value:
+            continue
+        secrets_found.append(secret_value)
+        if len(secret_value) >= 2 and secret_value[0] == secret_value[-1] and secret_value[0] in {"'", '"'}:
+            secrets_found.append(secret_value[1:-1])
+        if key.strip().lower() == "token":
+            try:
+                _append_nested_sensitive_values(json.loads(secret_value), secrets_found)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                pass
+
+    return [secret for secret in secrets_found if secret]
+
+
+def _scrubbed_process_result(result: ProcessResult, extra_secrets: Iterable[str]) -> ProcessResult:
+    return ProcessResult(
+        returncode=int(result.returncode),
+        stdout=_scrub(result.stdout, extra_secrets),
+        stderr=_scrub(result.stderr, extra_secrets),
+    )
+
+
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    terminate_process_tree = globals().get("terminate_process_tree")
+    if callable(terminate_process_tree):
+        try:
+            terminate_process_tree(proc)
+            return
+        except Exception:
+            pass
+
+    try:
+        killpg = getattr(os, "killpg", None)
+        if killpg is None:
+            raise OSError
+        pid = getattr(proc, "pid", None)
+        if pid is None:
+            raise OSError
+        killpg(pid, _SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _bounded_wait(proc: subprocess.Popen) -> None:
+    try:
+        proc.wait(timeout=_PROCESS_KILL_WAIT)
+        return
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=_PROCESS_KILL_WAIT)
+    except Exception:
+        pass
+
+
+def _wait_for_process(
+    proc: subprocess.Popen,
+    cancel_event: threading.Event | None,
+    timeout: float | None,
+) -> int:
+    started = time.monotonic()
+    deadline = None if timeout is None else started + max(0.0, float(timeout))
+
+    while True:
+        if _is_cancelled(cancel_event):
+            _kill_process_tree(proc)
+            _bounded_wait(proc)
+            raise OperationCancelled() from None
+
+        if deadline is not None and time.monotonic() >= deadline:
+            _kill_process_tree(proc)
+            _bounded_wait(proc)
+            return -1
+
+        try:
+            returncode = proc.wait(timeout=_PROCESS_POLL_INTERVAL)
+        except subprocess.TimeoutExpired:
+            continue
+        except OperationCancelled:
+            raise
+        except Exception:
+            _kill_process_tree(proc)
+            _bounded_wait(proc)
+            return -1
+
+        if _is_cancelled(cancel_event):
+            _kill_process_tree(proc)
+            _bounded_wait(proc)
+            raise OperationCancelled() from None
+        return -1 if returncode is None else int(returncode)
+
+
+def _read_temporary_output(output: object) -> str:
+    try:
+        output.seek(0)  # type: ignore[attr-defined]
+        return output.read()  # type: ignore[attr-defined]
+    except (OSError, ValueError, UnicodeError):
+        return ""
+
+
+def run_rclone_capture(
+    rclone_exe: Path,
+    rclone_conf: Path,
+    workdir: Path,
+    args: Sequence[str],
+    cancel_event: threading.Event | None = None,
+    timeout: float | None = None,
+) -> ProcessResult:
+    _check_cancelled(cancel_event)
+    rclone_conf = Path(rclone_conf)
+    extra_secrets = _rclone_extra_secrets(rclone_conf)
+    _check_cancelled(cancel_event)
+
+    output_file = None
+    error_file = None
+    try:
+        output_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+        error_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+        _check_cancelled(cancel_event)
+        proc = subprocess.Popen(
+            rclone_argv(Path(rclone_exe), rclone_conf, args),
+            cwd=workdir,
+            shell=False,
+            stdout=output_file,
+            stderr=error_file,
+            start_new_session=True,
+        )
+        returncode = _wait_for_process(proc, cancel_event, timeout)
+        _check_cancelled(cancel_event)
+        raw_result = ProcessResult(
+            returncode=returncode,
+            stdout=_read_temporary_output(output_file),
+            stderr=_read_temporary_output(error_file),
+        )
+        result = _scrubbed_process_result(raw_result, extra_secrets)
+        _check_cancelled(cancel_event)
+        return result
+    except OperationCancelled:
+        raise
+    except Exception as exc:
+        _check_cancelled(cancel_event)
+        result = _scrubbed_process_result(ProcessResult(returncode=-1, stdout="", stderr=str(exc)), extra_secrets)
+        _check_cancelled(cancel_event)
+        return result
+    finally:
+        if output_file is not None:
+            try:
+                output_file.close()
+            except Exception:
+                pass
+        if error_file is not None:
+            try:
+                error_file.close()
+            except Exception:
+                pass
+
+
+def run_rclone_sync(
+    rclone_exe: Path,
+    rclone_conf: Path,
+    workdir: Path,
+    args: Sequence[str],
+    cancel_event: threading.Event | None = None,
+    timeout: float | None = None,
+) -> int:
+    return run_rclone_capture(
+        rclone_exe=rclone_exe,
+        rclone_conf=rclone_conf,
+        workdir=workdir,
+        args=args,
+        cancel_event=cancel_event,
+        timeout=timeout,
+    ).returncode
+
+
+def get_config_remote_type(rclone_conf: Path, remote: str) -> str:
+    try:
+        source = Path(rclone_conf).open(encoding="utf-8-sig", errors="replace")
+    except (OSError, ValueError, UnicodeError):
+        return ""
+
+    in_remote = False
+    try:
+        with source:
+            for line in source:
+                stripped = line.strip()
+                if stripped.startswith("["):
+                    if in_remote:
+                        break
+                    if stripped.endswith("]"):
+                        section_name = stripped[1:-1].strip()
+                        in_remote = section_name == remote
+                    continue
+                if not in_remote:
+                    continue
+                match = re.match(r"^\s*type\s*=\s*(.*?)\s*$", line)
+                if match is not None:
+                    return match.group(1).strip().lower()
+    except (OSError, ValueError, UnicodeError):
+        return ""
+    return ""
+
+
+def test_drive_ready(mode: str, rclone_exe: Path, rclone_conf: Path) -> bool:
+    if mode not in {"dropbox", "onedrive", "gdrive"}:
+        return False
+
+    profile = next((profile for profile in storage_profiles() if profile.key == mode), None)
+    if profile is None or not profile.remote_name:
+        return False
+
+    try:
+        rclone_exe = Path(rclone_exe)
+        rclone_conf = Path(rclone_conf)
+        if not rclone_exe.is_file():
+            return False
+        if not os.access(rclone_exe, os.X_OK):
+            return False
+        if not rclone_conf.is_file():
+            return False
+        remote_type = get_config_remote_type(rclone_conf, profile.remote_name)
+    except OSError:
+        return False
+    return remote_type == profile.remote_type.lower()
+
+
+def _combined_detail(stdout: str, stderr: str) -> str:
+    parts = []
+    if stderr.strip():
+        parts.append(stderr.strip())
+    if stdout.strip():
+        parts.append(stdout.strip())
+    return "\n".join(parts)
+
+
+def _scrub_remote_detail(rclone_conf: Path, detail: str) -> str:
+    return _scrub(detail, _rclone_extra_secrets(Path(rclone_conf)))
+
+
+def test_remote_file_present(
+    rclone_exe: Path,
+    rclone_conf: Path,
+    workdir: Path,
+    remote_path: str,
+    cancel_event: threading.Event | None = None,
+) -> RemoteFileStatus:
+    _check_cancelled(cancel_event)
+    result = run_rclone_capture(
+        rclone_exe=rclone_exe,
+        rclone_conf=rclone_conf,
+        workdir=workdir,
+        args=["lsjson", "--stat", remote_path],
+        cancel_event=cancel_event,
+    )
+    _check_cancelled(cancel_event)
+
+    returncode = result.returncode
+    raw_detail = _combined_detail(result.stdout, result.stderr)
+    detail = _scrub_remote_detail(Path(rclone_conf), raw_detail)
+    lowered_detail = detail.lower()
+
+    exists = False
+    if returncode == 0:
+        try:
+            info = json.loads(result.stdout)
+            exists = isinstance(info, dict) and info.get("IsDir") is not True
+        except (TypeError, ValueError, json.JSONDecodeError):
+            exists = False
+
+    absent_markers = ("not found", "does not exist", "doesn't exist")
+    is_absent = returncode in {3, 4} or any(marker in lowered_detail for marker in absent_markers)
+    is_error = not exists and not is_absent
+    if exists:
+        is_error = False
+
+    _check_cancelled(cancel_event)
+    return RemoteFileStatus(
+        exists=exists,
+        is_error=is_error,
+        exit_code=returncode,
+        detail=detail,
+        path=remote_path,
+    )
+
+
+def test_drive_data_present(
+    mode: str,
+    rclone_exe: Path,
+    rclone_conf: Path,
+    workdir: Path,
+    cancel_event: threading.Event | None = None,
+) -> RemoteFileStatus:
+    _check_cancelled(cancel_event)
+    if mode == "local":
+        _check_cancelled(cancel_event)
+        return RemoteFileStatus(exists=False, is_error=False, exit_code=0, detail="", path="")
+
+    rclone_exe = Path(rclone_exe)
+    rclone_conf = Path(rclone_conf)
+    workdir = Path(workdir)
+    primary = cloud_remote_path("vact.db", mode)
+    result = test_remote_file_present(
+        rclone_exe=rclone_exe,
+        rclone_conf=rclone_conf,
+        workdir=workdir,
+        remote_path=primary,
+        cancel_event=cancel_event,
+    )
+    _check_cancelled(cancel_event)
+
+    if result.exists:
+        _check_cancelled(cancel_event)
+        return result
+    if not result.is_error:
+        remote = get_rclone_remote_name(mode)
+        legacy = remote + ":vact.db"
+        if legacy != primary:
+            _check_cancelled(cancel_event)
+            legacy_result = test_remote_file_present(
+                rclone_exe=rclone_exe,
+                rclone_conf=rclone_conf,
+                workdir=workdir,
+                remote_path=legacy,
+                cancel_event=cancel_event,
+            )
+            _check_cancelled(cancel_event)
+            if legacy_result.exists:
+                legacy_result.detail = _scrub(
+                    "Tìm thấy vact.db ở vị trí cũ: " + legacy,
+                    _rclone_extra_secrets(rclone_conf),
+                )
+                _check_cancelled(cancel_event)
+                return legacy_result
+
+    _check_cancelled(cancel_event)
+    return result
+
+
+def test_cloud_connection(
+    mode: str,
+    rclone_exe: Path,
+    rclone_conf: Path,
+    workdir: Path,
+    cancel_event: threading.Event | None = None,
+) -> RemoteFileStatus:
+    _check_cancelled(cancel_event)
+    if mode == "local":
+        _check_cancelled(cancel_event)
+        return RemoteFileStatus(
+            exists=False,
+            is_error=True,
+            exit_code=-1,
+            detail="Chế độ Local không kiểm tra kết nối Cloud.",
+            path="",
+        )
+
+    remote = get_rclone_remote_name(mode)
+    remote_path = remote + ":"
+    result = run_rclone_capture(
+        rclone_exe=Path(rclone_exe),
+        rclone_conf=Path(rclone_conf),
+        workdir=Path(workdir),
+        args=["lsd", remote_path, "--max-depth", "1"],
+        cancel_event=cancel_event,
+    )
+    _check_cancelled(cancel_event)
+    detail = _scrub_remote_detail(Path(rclone_conf), _combined_detail(result.stdout, result.stderr))
+    exists = result.returncode == 0
+    _check_cancelled(cancel_event)
+    return RemoteFileStatus(
+        exists=exists,
+        is_error=not exists,
+        exit_code=result.returncode,
+        detail=detail,
+        path=remote_path,
+    )
 
 
 def main() -> None:

@@ -5,11 +5,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 from dotenv import dotenv_values
 
+import VACT_Launcher_Linux as launcher
 from VACT_Launcher_Linux import (
     CLOUD_FOLDER_NAME,
     COPY_EXCLUDES,
@@ -742,6 +744,609 @@ class DiagnosticScrubbingTests(unittest.TestCase):
 
         output = scrub_diagnostic(None)
         self.assertEqual(output, "")
+
+
+class _FakeRcloneProcess:
+    def __init__(self, returncode=0, on_wait=None, pid=12345):
+        self.returncode = returncode
+        self.on_wait = on_wait
+        self.pid = pid
+        self.killed = False
+        self.wait_calls = []
+
+    def wait(self, timeout=None):
+        self.wait_calls.append(timeout)
+        if self.on_wait is not None:
+            callback = self.on_wait
+            self.on_wait = None
+            callback()
+        return self.returncode
+
+    def kill(self):
+        self.killed = True
+
+
+class RcloneTests(unittest.TestCase):
+    def test_rclone_args_are_safe_list_argv_with_spaces_unicode_metacharacters_and_quotes(self):
+        rclone_exe = Path("app root Đại học") / "rclone $&;`'\" bin"
+        rclone_conf = Path("config folder đá") / "rclone conf;$`'\".conf"
+        remote_path = "vactcloud:VACT-Data/tên file $&;`'\".db"
+        destination = Path("downloads có khoảng trắng") / "out;$&`'\".db"
+        args = [
+            "copyto",
+            remote_path,
+            str(destination),
+            "value with spaces;$&|`'\"\\nothing",
+        ]
+
+        argv = launcher.rclone_argv(rclone_exe, rclone_conf, args)
+
+        self.assertIsInstance(argv, list)
+        self.assertTrue(all(isinstance(item, str) for item in argv))
+        self.assertEqual(
+            argv,
+            [str(rclone_exe), "--config", str(rclone_conf), *args],
+        )
+        self.assertFalse(any(item.startswith('"') and item.endswith('"') for item in argv))
+
+    def test_rclone_args_global_config_order_and_supported_subcommands(self):
+        exe = Path("rclone folder") / "rclone"
+        conf = Path("config folder") / "rclone.conf"
+        src = Path("local folder") / "vact;$&`.db"
+        dst = "vactcloud:VACT-Data/vact.db"
+
+        self.assertEqual(
+            launcher.rclone_argv(exe, conf, ["copyto", str(src), dst]),
+            [str(exe), "--config", str(conf), "copyto", str(src), dst],
+        )
+        self.assertEqual(
+            launcher.rclone_argv(exe, conf, ["lsjson", "--stat", dst]),
+            [str(exe), "--config", str(conf), "lsjson", "--stat", dst],
+        )
+        self.assertEqual(
+            launcher.rclone_argv(exe, conf, ["lsd", "vactcloud:", "--max-depth", "1"]),
+            [str(exe), "--config", str(conf), "lsd", "vactcloud:", "--max-depth", "1"],
+        )
+        self.assertEqual(launcher.cloud_remote_path("vact.db", "dropbox"), "vactcloud:VACT-Data/vact.db")
+        self.assertEqual(launcher.cloud_remote_path("vact.db", "onedrive"), "vactcloud:VACT-Data/vact.db")
+        self.assertEqual(launcher.cloud_remote_path("vact.db", "gdrive"), "gdrive:VACT-Data/vact.db")
+        self.assertEqual(launcher.get_rclone_remote_name("dropbox"), "vactcloud")
+        self.assertEqual(launcher.get_rclone_remote_name("gdrive"), "gdrive")
+
+    def test_rclone_capture_uses_list_argv_shell_false_start_new_session_cwd_workdir_and_temp_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "space đại học $&;`'"
+            base.mkdir()
+            exe = base / "rclone binary;$&`.bin"
+            conf = base / "rclone conf;$&`.conf"
+            workdir = base / "work dir đại học"
+            workdir.mkdir()
+            captured = {}
+
+            def fake_popen(argv, **kwargs):
+                captured["argv"] = argv
+                captured["kwargs"] = kwargs
+                process = _FakeRcloneProcess(returncode=0)
+                return process
+
+            with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=fake_popen):
+                result = launcher.run_rclone_capture(
+                    exe,
+                    conf,
+                    workdir,
+                    ["lsjson", "--stat", "vactcloud:VACT-Data/vact.db"],
+                )
+
+            self.assertIsInstance(result, launcher.ProcessResult)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(
+                captured["argv"],
+                [str(exe), "--config", str(conf), "lsjson", "--stat", "vactcloud:VACT-Data/vact.db"],
+            )
+            kwargs = captured["kwargs"]
+            self.assertIs(kwargs["shell"], False)
+            self.assertIs(kwargs["start_new_session"], True)
+            self.assertEqual(Path(kwargs["cwd"]), workdir)
+            self.assertIsNot(kwargs["stdout"], subprocess.PIPE)
+            self.assertIsNot(kwargs["stderr"], subprocess.PIPE)
+            self.assertNotEqual(kwargs["stdout"], subprocess.PIPE)
+            self.assertNotEqual(kwargs["stderr"], subprocess.PIPE)
+            self.assertTrue(hasattr(kwargs["stdout"], "fileno"))
+            self.assertTrue(hasattr(kwargs["stderr"], "fileno"))
+
+    def test_rclone_capture_scrubs_and_truncates_stdout_stderr_and_diagnostic_without_raw_secrets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            conf = base / "rclone.conf"
+            conf.write_text(
+                "\n".join(
+                    [
+                        "[vactcloud]",
+                        "type=dropbox",
+                        "client_id=client-id-value",
+                        "client_secret=client-secret-value",
+                        "token=token-value",
+                        "password=password-value",
+                        "key=key-value",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            secrets = [
+                "client-id-value",
+                "client-secret-value",
+                "token-value",
+                "password-value",
+                "key-value",
+            ]
+            raw_stdout = "client-secret-value " + ("S" * 1000)
+            raw_stderr = "password=password-value token=token-value " + ("E" * 1000)
+
+            def fake_popen(argv, **kwargs):
+                kwargs["stdout"].write(raw_stdout)
+                kwargs["stdout"].flush()
+                kwargs["stderr"].write(raw_stderr)
+                kwargs["stderr"].flush()
+                return _FakeRcloneProcess(returncode=1)
+
+            with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=fake_popen):
+                result = launcher.run_rclone_capture(
+                    base / "rclone",
+                    conf,
+                    base,
+                    ["lsjson", "--stat", "vactcloud:VACT-Data/vact.db"],
+                )
+
+            rendered = result.stdout + "\n" + result.stderr
+            for secret in secrets:
+                self.assertNotIn(secret, rendered)
+            self.assertLessEqual(len(result.stdout), 500)
+            self.assertLessEqual(len(result.stderr), 500)
+            self.assertIn(REDACTED, rendered)
+
+    def test_remote_file_present_uses_lsjson_stat_and_detail_combines_stderr_stdout_scrubbed_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            conf = base / "rclone.conf"
+            conf.write_text("[vactcloud]\ntype=dropbox\nclient_secret=client-secret-value\n", encoding="utf-8")
+            remote_path = "vactcloud:VACT-Data/vact.db"
+            captured = {}
+
+            def fake_capture(rclone_exe, rclone_conf, workdir, args, cancel_event=None, timeout=None):
+                captured["args"] = args
+                captured["cancel_event"] = cancel_event
+                return launcher.ProcessResult(
+                    returncode=1,
+                    stdout="stdout says client-secret-value",
+                    stderr="stderr says password=password-value",
+                )
+
+            with unittest.mock.patch.object(launcher, "run_rclone_capture", side_effect=fake_capture):
+                status = launcher.test_remote_file_present(base / "rclone", conf, base, remote_path)
+
+            self.assertIsInstance(status, launcher.RemoteFileStatus)
+            self.assertEqual(captured["args"], ["lsjson", "--stat", remote_path])
+            self.assertFalse(status.exists)
+            self.assertTrue(status.is_error)
+            self.assertEqual(status.exit_code, 1)
+            self.assertEqual(status.path, remote_path)
+            self.assertLessEqual(len(status.detail), 500)
+            self.assertNotIn("client-secret-value", status.detail)
+            self.assertNotIn("password-value", status.detail)
+            self.assertIn("stdout says", status.detail)
+            self.assertIn("stderr says", status.detail)
+            self.assertIn(REDACTED, status.detail)
+
+    def test_remote_file_present_lsjson_is_dir_invalid_json_and_exit_codes(self):
+        samples = [
+            (0, '{"IsDir": false}', "", True, False),
+            (0, '{"IsDir": false, "Name": "vact.db"}', "", True, False),
+            (0, '{"IsDir": null}', "", True, False),
+            (0, '{}', "", True, False),
+            (0, '{"IsDir": true}', "", False, True),
+            (0, "[]", "", False, True),
+            (0, "null", "", False, True),
+            (0, "not json", "", False, True),
+            (0, "", "", False, True),
+            (1, '{"IsDir": false}', "", False, True),
+            (3, "", "not found", False, False),
+            (4, "", "anything", False, False),
+            (3, "", "", False, False),
+            (4, "", "", False, False),
+            (5, "", "not found", False, False),
+            (1, "", "NOT FOUND", False, False),
+            (1, "", "File does not exist", False, False),
+            (1, "", "File doesn't exist", False, False),
+            (1, "", "DOES NOT EXIST", False, False),
+            (1, "", "DOESN'T EXIST", False, False),
+            (1, "stdout says not found", "", False, False),
+            (1, "", "permission denied", False, True),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for returncode, stdout, stderr, expected_exists, expected_error in samples:
+                with self.subTest(returncode=returncode, stdout=stdout, stderr=stderr):
+                    def fake_capture(*args, **kwargs):
+                        return launcher.ProcessResult(returncode=returncode, stdout=stdout, stderr=stderr)
+
+                    remote_path = "vactcloud:VACT-Data/vact.db"
+                    with unittest.mock.patch.object(launcher, "run_rclone_capture", side_effect=fake_capture):
+                        status = launcher.test_remote_file_present(base / "rclone", base / "rclone.conf", base, remote_path)
+
+                    self.assertEqual(status.exists, expected_exists)
+                    self.assertEqual(status.is_error, expected_error)
+                    if status.exists:
+                        self.assertFalse(status.is_error)
+                    self.assertEqual(status.exit_code, returncode)
+                    self.assertEqual(status.path, remote_path)
+
+    def test_remote_file_present_launch_error_is_error_and_scrubbed_not_raw(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            remote_path = "vactcloud:VACT-Data/vact.db"
+            with unittest.mock.patch.object(
+                launcher.subprocess,
+                "Popen",
+                side_effect=OSError("launch failed password=password-value token=token-value"),
+            ):
+                status = launcher.test_remote_file_present(base / "missing rclone", base / "rclone.conf", base, remote_path)
+
+            self.assertFalse(status.exists)
+            self.assertTrue(status.is_error)
+            self.assertEqual(status.exit_code, -1)
+            self.assertEqual(status.path, remote_path)
+            self.assertLessEqual(len(status.detail), 500)
+            self.assertNotIn("password-value", status.detail)
+            self.assertNotIn("token-value", status.detail)
+
+    def test_rclone_launch_error_returns_minus_one_scrubbed_result_no_raw_secrets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            conf = base / "rclone.conf"
+            conf.write_text("[vactcloud]\nclient_secret=client-secret-value\n", encoding="utf-8")
+            with unittest.mock.patch.object(
+                launcher.subprocess,
+                "Popen",
+                side_effect=OSError("cannot launch client-secret-value password=password-value"),
+            ):
+                result = launcher.run_rclone_capture(base / "rclone", conf, base, ["lsd", "vactcloud:", "--max-depth", "1"])
+                rc = launcher.run_rclone_sync(base / "rclone", conf, base, ["lsd", "vactcloud:"])
+
+            self.assertEqual(result.returncode, -1)
+            self.assertLessEqual(len(result.stdout), 500)
+            self.assertLessEqual(len(result.stderr), 500)
+            rendered = result.stdout + result.stderr
+            self.assertNotIn("client-secret-value", rendered)
+            self.assertNotIn("password-value", rendered)
+            self.assertEqual(rc, -1)
+
+    def test_rclone_sync_returns_rclone_status_and_output_is_not_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            with unittest.mock.patch.object(
+                launcher.subprocess,
+                "Popen",
+                side_effect=lambda argv, **kwargs: _FakeRcloneProcess(returncode=7),
+            ):
+                rc = launcher.run_rclone_sync(base / "rclone", base / "rclone.conf", base, ["copyto", "a", "b"])
+            self.assertEqual(rc, 7)
+
+    def test_rclone_timeout_is_bounded_kills_process_group_and_returns_minus_one_without_raw_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            conf = base / "rclone.conf"
+            conf.write_text("[vactcloud]\ntoken=token-value\n", encoding="utf-8")
+            process = _FakeRcloneProcess(returncode=0)
+            killed = []
+
+            def timeout_wait(timeout=None):
+                raise subprocess.TimeoutExpired(cmd="rclone", timeout=timeout or 0)
+
+            process.wait = timeout_wait
+            process.kill = lambda: killed.append("kill")
+
+            def fake_popen(argv, **kwargs):
+                kwargs["stdout"].write("token=token-value " + "x" * 1000)
+                kwargs["stdout"].flush()
+                kwargs["stderr"].write("token=token-value secret")
+                kwargs["stderr"].flush()
+                return process
+
+            with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=fake_popen):
+                result = launcher.run_rclone_capture(base / "rclone", conf, base, ["lsd", "vactcloud:"], timeout=0.01)
+
+            self.assertEqual(result.returncode, -1)
+            self.assertNotIn("token-value", result.stdout + result.stderr)
+            self.assertLessEqual(len(result.stdout), 500)
+            self.assertLessEqual(len(result.stderr), 500)
+
+    def test_rclone_cancel_before_process_checks_and_after_and_kills_process_group_with_bounded_wait(self):
+        import signal
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            exe = base / "rclone"
+            conf = base / "rclone.conf"
+            workdir = base
+            args = ["lsd", "vactcloud:", "--max-depth", "1"]
+
+            cancelled = threading.Event()
+            cancelled.set()
+            popen_called = []
+
+            def forbidden_popen(*args, **kwargs):
+                popen_called.append(args)
+                raise AssertionError("Popen launched after cancel")
+
+            with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=forbidden_popen):
+                with self.assertRaises(OperationCancelled):
+                    launcher.run_rclone_capture(exe, conf, workdir, args, cancel_event=cancelled)
+                with self.assertRaises(OperationCancelled):
+                    launcher.run_rclone_sync(exe, conf, workdir, args, cancel_event=cancelled)
+                with self.assertRaises(OperationCancelled):
+                    launcher.test_remote_file_present(exe, conf, workdir, "vactcloud:x", cancel_event=cancelled)
+                with self.assertRaises(OperationCancelled):
+                    launcher.test_drive_data_present("dropbox", exe, conf, workdir, cancel_event=cancelled)
+                with self.assertRaises(OperationCancelled):
+                    launcher.test_cloud_connection("dropbox", exe, conf, workdir, cancel_event=cancelled)
+            self.assertEqual(popen_called, [])
+
+            cancel_after = threading.Event()
+            process = _FakeRcloneProcess(returncode=0, on_wait=cancel_after.set)
+            killpg_calls = []
+
+            def fake_killpg(pid, sig):
+                killpg_calls.append((pid, sig))
+
+            with unittest.mock.patch.object(launcher.subprocess, "Popen", return_value=process):
+                with unittest.mock.patch.object(launcher.os, "killpg", side_effect=fake_killpg, create=True):
+                    with self.assertRaises(OperationCancelled):
+                        launcher.run_rclone_capture(exe, conf, workdir, args, cancel_event=cancel_after)
+
+            sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+            if killpg_calls:
+                self.assertEqual(killpg_calls[0], (process.pid, sigkill))
+                self.assertTrue(all(len(call[0:1]) == 1 for call in killpg_calls))
+            else:
+                self.assertTrue(process.killed)
+            self.assertTrue(process.wait_calls)
+            self.assertTrue(all(timeout is None or timeout >= 0 for timeout in process.wait_calls if timeout is not None))
+
+    def test_rclone_no_checks_or_process_launch_after_cancel_for_local_and_legacy_paths(self):
+        import threading
+
+        cancel_event = threading.Event()
+        cancel_event.set()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            with self.assertRaises(OperationCancelled):
+                launcher.test_drive_data_present("local", base / "rclone", base / "rclone.conf", base, cancel_event=cancel_event)
+            with self.assertRaises(OperationCancelled):
+                launcher.test_cloud_connection("local", base / "rclone", base / "rclone.conf", base, cancel_event=cancel_event)
+
+    def test_drive_data_present_local_returns_no_remote_no_error_no_rclone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            with unittest.mock.patch.object(launcher, "test_remote_file_present", side_effect=AssertionError("cloud check called")):
+                with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=AssertionError("Popen called")):
+                    status = launcher.test_drive_data_present("local", base / "rclone", base / "rclone.conf", base)
+
+            self.assertFalse(status.exists)
+            self.assertFalse(status.is_error)
+            self.assertNotIn("vactcloud:", status.path)
+            self.assertNotIn("gdrive:", status.path)
+
+    def test_drive_data_present_cloud_primary_legacy_absent_error_and_remote_names(self):
+        for mode, remote in (("dropbox", "vactcloud"), ("onedrive", "vactcloud"), ("gdrive", "gdrive"), ("invalid", "vactcloud"), ("", "vactcloud")):
+            with self.subTest(mode=mode):
+                primary = launcher.cloud_remote_path("vact.db", mode)
+                legacy = remote + ":vact.db"
+                self.assertEqual(primary, remote + ":VACT-Data/vact.db")
+
+                calls = []
+
+                def absent_check(rclone_exe, rclone_conf, workdir, remote_path, cancel_event=None):
+                    calls.append(remote_path)
+                    return launcher.RemoteFileStatus(False, False, 3, "not found", remote_path)
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    base = Path(tmp)
+                    with unittest.mock.patch.object(launcher, "test_remote_file_present", side_effect=absent_check):
+                        status = launcher.test_drive_data_present(mode, base / "rclone", base / "rclone.conf", base)
+
+                self.assertEqual(calls, [primary, legacy])
+                self.assertFalse(status.exists)
+                self.assertFalse(status.is_error)
+                self.assertEqual(status.path, primary)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            primary = launcher.cloud_remote_path("vact.db", "dropbox")
+            legacy = "vactcloud:vact.db"
+            calls = []
+
+            def legacy_exists(rclone_exe, rclone_conf, workdir, remote_path, cancel_event=None):
+                calls.append(remote_path)
+                if remote_path == legacy:
+                    return launcher.RemoteFileStatus(True, False, 0, "found", remote_path)
+                return launcher.RemoteFileStatus(False, False, 3, "not found", remote_path)
+
+            with unittest.mock.patch.object(launcher, "test_remote_file_present", side_effect=legacy_exists):
+                status = launcher.test_drive_data_present("dropbox", base / "rclone", base / "rclone.conf", base)
+
+            self.assertEqual(calls, [primary, legacy])
+            self.assertTrue(status.exists)
+            self.assertFalse(status.is_error)
+            self.assertEqual(status.path, legacy)
+            self.assertEqual(status.detail, "Tìm thấy vact.db ở vị trí cũ: vactcloud:vact.db")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            primary = launcher.cloud_remote_path("vact.db", "gdrive")
+            calls = []
+
+            def primary_exists(rclone_exe, rclone_conf, workdir, remote_path, cancel_event=None):
+                calls.append(remote_path)
+                return launcher.RemoteFileStatus(True, False, 0, "found", remote_path)
+
+            with unittest.mock.patch.object(launcher, "test_remote_file_present", side_effect=primary_exists):
+                status = launcher.test_drive_data_present("gdrive", base / "rclone", base / "rclone.conf", base)
+            self.assertEqual(calls, [primary])
+            self.assertEqual(status.path, primary)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            primary = launcher.cloud_remote_path("vact.db", "dropbox")
+            calls = []
+
+            def primary_error(rclone_exe, rclone_conf, workdir, remote_path, cancel_event=None):
+                calls.append(remote_path)
+                return launcher.RemoteFileStatus(False, True, 5, "permission denied", remote_path)
+
+            with unittest.mock.patch.object(launcher, "test_remote_file_present", side_effect=primary_error):
+                status = launcher.test_drive_data_present("dropbox", base / "rclone", base / "rclone.conf", base)
+            self.assertEqual(calls, [primary])
+            self.assertTrue(status.is_error)
+            self.assertFalse(status.exists)
+
+    def test_cloud_connection_local_rejected_and_cloud_lsd_detail_remote_path_and_cancel(self):
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            exe = base / "rclone"
+            conf = base / "rclone.conf"
+            conf.write_text("[vactcloud]\ntype=dropbox\n", encoding="utf-8")
+
+            with unittest.mock.patch.object(launcher, "run_rclone_capture", side_effect=AssertionError("Rclone called")):
+                local = launcher.test_cloud_connection("local", exe, conf, base)
+            self.assertFalse(local.exists)
+            self.assertTrue(local.is_error)
+            self.assertTrue(local.detail)
+            self.assertLessEqual(len(local.detail), 500)
+
+            for mode, remote in (("dropbox", "vactcloud"), ("onedrive", "vactcloud"), ("gdrive", "gdrive"), ("invalid", "vactcloud")):
+                with self.subTest(mode=mode):
+                    captured = {}
+
+                    def fake_capture(rclone_exe, rclone_conf, workdir, args, cancel_event=None, timeout=None):
+                        captured["args"] = args
+                        captured["cancel_event"] = cancel_event
+                        captured["workdir"] = workdir
+                        return launcher.ProcessResult(returncode=0, stdout=" safe output ", stderr=" safe error ")
+
+                    cancel_event = threading.Event()
+                    with unittest.mock.patch.object(launcher, "run_rclone_capture", side_effect=fake_capture):
+                        status = launcher.test_cloud_connection(mode, exe, conf, base, cancel_event=cancel_event)
+
+                    self.assertEqual(captured["args"], ["lsd", remote + ":", "--max-depth", "1"])
+                    self.assertIs(captured["cancel_event"], cancel_event)
+                    self.assertEqual(Path(captured["workdir"]), base)
+                    self.assertTrue(status.exists)
+                    self.assertFalse(status.is_error)
+                    self.assertEqual(status.exit_code, 0)
+                    self.assertEqual(status.path, remote + ":")
+                    self.assertIn("safe output", status.detail)
+                    self.assertIn("safe error", status.detail)
+
+            def fake_error_capture(rclone_exe, rclone_conf, workdir, args, cancel_event=None, timeout=None):
+                return launcher.ProcessResult(returncode=1, stdout="token=token-value", stderr="password=password-value " + "x" * 800)
+
+            with unittest.mock.patch.object(launcher, "run_rclone_capture", side_effect=fake_error_capture):
+                failed = launcher.test_cloud_connection("dropbox", exe, conf, base)
+            self.assertFalse(failed.exists)
+            self.assertTrue(failed.is_error)
+            self.assertEqual(failed.exit_code, 1)
+            self.assertLessEqual(len(failed.detail), 500)
+            self.assertNotIn("token-value", failed.detail)
+            self.assertNotIn("password-value", failed.detail)
+
+    def test_get_config_remote_type_ini_match_section_type_trim_lower_crlf_spaces_unicode_regex_escape_and_missing(self):
+        remote = "vact cloud.Đại học+[test](1)$^*?{}\\|"
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "rclone config đại học.conf"
+            conf.write_bytes(
+                (
+                    "; comment\r\n"
+                    "[other]\r\n"
+                    "type=drive\r\n"
+                    "  [  " + remote + "  ]  \r\n"
+                    "  type   =   Dropbox   \r\n"
+                    "client_secret=not-read\r\n"
+                    "[after]\r\n"
+                    "type=onedrive\r\n"
+                ).encode("utf-8")
+            )
+
+            self.assertEqual(launcher.get_config_remote_type(conf, remote), "dropbox")
+            self.assertEqual(launcher.get_config_remote_type(conf, remote + "x"), "")
+            self.assertEqual(launcher.get_config_remote_type(conf, "other"), "drive")
+            self.assertEqual(launcher.get_config_remote_type(conf, "after"), "onedrive")
+            self.assertEqual(launcher.get_config_remote_type(Path(tmp) / "missing.conf", remote), "")
+
+            conf.write_text(
+                "[vactcloud]\n"
+                " type = onedrive \n"
+                "token=not-returned\n"
+                "[vactcloud2]\n"
+                "type=drive\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(launcher.get_config_remote_type(conf, "vactcloud"), "onedrive")
+            self.assertEqual(launcher.get_config_remote_type(conf, "vactcloud2"), "drive")
+
+            conf.write_text("[vactcloud]\ntype=dropbox\n[broken\n type=drive\n", encoding="utf-8")
+            self.assertEqual(launcher.get_config_remote_type(conf, "vactcloud"), "dropbox")
+
+    def test_drive_ready_requires_executable_rclone_conf_and_matching_remote_type_for_cloud_modes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "space đại học"
+            base.mkdir()
+            exe = base / "rclone"
+            exe.write_bytes(b"#!/bin/sh\n")
+            if os.name == "posix":
+                exe.chmod(0o755)
+            conf = base / "rclone.conf"
+
+            for mode in ("local", "invalid", "", "LOCAL", "dropboxx"):
+                self.assertFalse(launcher.test_drive_ready(mode, exe, conf))
+
+            self.assertFalse(launcher.test_drive_ready("dropbox", exe, conf))
+            self.assertFalse(launcher.test_drive_ready("dropbox", base / "missing rclone", conf))
+
+            conf.write_text("[vactcloud]\ntype=dropbox\n", encoding="utf-8")
+            self.assertTrue(launcher.test_drive_ready("dropbox", exe, conf))
+            self.assertFalse(launcher.test_drive_ready("onedrive", exe, conf))
+            self.assertFalse(launcher.test_drive_ready("gdrive", exe, conf))
+            self.assertFalse(launcher.test_drive_ready("dropbox", exe, base / "missing.conf"))
+
+            conf.write_text("[vactcloud]\ntype=Dropbox\ntoken=not-read\n", encoding="utf-8")
+            self.assertTrue(launcher.test_drive_ready("dropbox", exe, conf))
+            conf.write_text("[vactcloud]\ntype=onedrive\n", encoding="utf-8")
+            self.assertFalse(launcher.test_drive_ready("dropbox", exe, conf))
+            self.assertTrue(launcher.test_drive_ready("onedrive", exe, conf))
+
+            conf.write_text("[vactcloud]\ntype=onedrive\n", encoding="utf-8")
+            conf2 = base / "other.conf"
+            conf2.write_text("[gdrive]\ntype=drive\n", encoding="utf-8")
+            self.assertFalse(launcher.test_drive_ready("gdrive", exe, conf))
+
+            conf.write_text("[gdrive]\ntype=drive\n", encoding="utf-8")
+            self.assertTrue(launcher.test_drive_ready("gdrive", exe, conf))
+
+    def test_drive_ready_non_executable_rclone_is_rejected_on_posix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            exe = base / "rclone"
+            exe.write_bytes(b"")
+            conf = base / "rclone.conf"
+            conf.write_text("[vactcloud]\ntype=dropbox\n", encoding="utf-8")
+            if os.name == "posix":
+                exe.chmod(0o644)
+                self.assertFalse(launcher.test_drive_ready("dropbox", exe, conf))
+            else:
+                self.skipTest("executable-bit check is POSIX-specific")
 
 
 class RepoSafetyTests(unittest.TestCase):
