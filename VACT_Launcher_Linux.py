@@ -1,18 +1,24 @@
 import base64
+import fnmatch
 import json
 import os
+import platform
 import re
 import secrets
 import shutil
 import signal
 import sqlite3
+import stat
 import subprocess
+import tarfile
 import tempfile
 import threading
 import time
+import urllib.request
+import zipfile
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Callable, Iterable, Sequence
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Callable, Iterable, Mapping, Sequence
 
 
 CLOUD_FOLDER_NAME = "VACT-Data"
@@ -33,6 +39,7 @@ REDACTED = "[REDACTED]"
 
 COPY_EXCLUDES = frozenset(
     {
+        # Runtime + source-control dirs; name matching applies recursively, as in the original launcher.
         "venv",
         ".venv",
         ".env",
@@ -45,18 +52,38 @@ COPY_EXCLUDES = frozenset(
         ".git",
         "python",
         "rclone",
-        "VACT_Launcher.bat",
-        "Chay_VACT.bat",
-        "VACT_Launcher_Linux.sh",
-        "VACT_Launcher_Linux.py",
         "VACT-Portable",
         "graphify-out",
+        # Data which must survive repo updates.
         "rclone.conf",
         "oauth_client.json",
         "storage_mode.txt",
         "vact_server.log",
+        "vact.db.pull",
+        "vact.db.prev",
+        # Launcher files are copied separately from launcher_dir, not from a repo checkout.
+        "VACT_Launcher.bat",
+        "Chay_VACT.bat",
+        "VACT_Launcher_Linux.sh",
+        "VACT_Launcher_Linux.py",
+        "VACT_Launcher_Linux.desktop",
+        "V-ACT Web.desktop",
+        "vact-web.desktop",
     }
 )
+
+
+REPO_ZIP_URL = "https://github.com/nhathuy2804/vact-web/archive/refs/heads/main.zip"
+RCLONE_LATEST_URL = "https://api.github.com/repos/rclone/rclone/releases/latest"
+RCLONE_FALLBACK_VERSION = "v1.76.0"
+RCLONE_FALLBACK_URL = ""  # Filled after architecture helpers are defined.
+RCLONE_USER_AGENT = "VACT-Launcher-Linux/1.0"
+RCLONE_DOWNLOAD_TIMEOUT = 30
+UV_LATEST_DOWNLOAD_URL = "https://github.com/astral-sh/uv/releases/latest/download/"
+DOWNLOAD_CHUNK_SIZE = 64 * 1024
+DOWNLOAD_TIMEOUT = 60
+
+PYTHON_VERSION_CHECK = "import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)"
 
 
 @dataclass(frozen=True)
@@ -1316,6 +1343,970 @@ def test_cloud_connection(
         detail=detail,
         path=remote_path,
     )
+
+
+# ---------------------------------------------------------------------------
+# Task 4: portable provisioning, safe archives, repo update, Rclone, shortcut.
+# ---------------------------------------------------------------------------
+
+
+def _status(status: Callable[[str], None] | None, message: str) -> None:
+    _report(status, message)
+
+
+def _remove_tree_quietly(path: Path) -> None:
+    path = Path(path)
+    try:
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+    except Exception:
+        pass
+
+
+def _within(root: Path, candidate: Path) -> bool:
+    try:
+        candidate.relative_to(root)
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def _check_destination(target: Path, root: Path) -> None:
+    root_resolved = root.resolve(strict=False)
+    target_resolved = target.resolve(strict=False)
+    if not _within(root_resolved, target_resolved):
+        raise ValueError("Destination escapes extraction root")
+    if target.is_symlink():
+        raise ValueError("Destination symlinks are not allowed")
+    parent_resolved = target.parent.resolve(strict=False)
+    if not _within(root_resolved, parent_resolved):
+        raise ValueError("Destination parent escapes extraction root")
+
+    current = target.parent
+    root_lexical = root.absolute()
+    while current != root_lexical and root_lexical in current.parents:
+        if current.is_symlink():
+            raise ValueError("Destination parent symlinks are not allowed")
+        current = current.parent
+
+
+def _archive_relative_path(name: str) -> list[str]:
+    if not isinstance(name, str) or not name or "\x00" in name:
+        raise ValueError("Unsafe empty or invalid archive path")
+    if name.startswith(("/", "\\")):
+        raise ValueError("Absolute archive paths are not allowed")
+
+    windows_path = PureWindowsPath(name)
+    posix_path = PurePosixPath(name)
+    if windows_path.is_absolute() or windows_path.drive or windows_path.root or posix_path.is_absolute():
+        raise ValueError("Absolute, drive, or UNC archive paths are not allowed")
+    if re.match(r"^[A-Za-z]:", name):
+        raise ValueError("Windows drive archive paths are not allowed")
+
+    slash_name = name.replace("\\", "/")
+    raw_parts = slash_name.split("/")
+    if any(part == ".." for part in raw_parts):
+        raise ValueError("Archive parent traversal is not allowed")
+    if any(part == ".." for part in PureWindowsPath(name).parts):
+        raise ValueError("Archive parent traversal is not allowed")
+
+    # Keep backslashes in ordinary POSIX names, but reject every traversal interpretation.
+    output_parts = [part for part in name.split("/") if part not in ("", ".")]
+    if any(part == ".." for part in output_parts):
+        raise ValueError("Archive parent traversal is not allowed")
+    return output_parts
+
+
+def _reject_non_regular_zip_member(info: zipfile.ZipInfo) -> None:
+    if info.external_attr & 0x400:  # Windows reparse point / link attribute.
+        raise ValueError("Archive links and non-regular members are not allowed")
+    mode = info.external_attr >> 16
+    file_type = stat.S_IFMT(mode)
+    if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
+        raise ValueError("Archive links and non-regular members are not allowed")
+    if stat.S_ISLNK(mode):  # Defensive; covered by file_type on Unix-created zips.
+        raise ValueError("Archive symlinks are not allowed")
+
+
+def safe_extract_zip(zip_path: Path, dest: Path) -> None:
+    """Extract regular files/dirs only after validating every member; never use extractall."""
+    zip_path = Path(zip_path)
+    dest = Path(dest)
+    try:
+        if dest.is_symlink():
+            raise ValueError("Extraction destination symlinks are not allowed")
+        if dest.exists() and not dest.is_dir():
+            raise ValueError("Extraction destination is not a directory")
+        dest.mkdir(parents=True, exist_ok=True)
+        dest_resolved = dest.resolve(strict=False)
+
+        with zipfile.ZipFile(zip_path) as archive:
+            infos = archive.infolist()
+            validated: list[tuple[zipfile.ZipInfo, Path, bool]] = []
+            for info in infos:
+                _reject_non_regular_zip_member(info)
+                parts = _archive_relative_path(info.filename)
+                target = dest.joinpath(*parts) if parts else dest
+                if not _within(dest_resolved, target.resolve(strict=False)):
+                    raise ValueError("Archive member escapes extraction root")
+                is_dir = info.is_dir() or file_type(info) == stat.S_IFDIR
+                validated.append((info, target, is_dir))
+
+            for info, target, is_dir in validated:
+                if not _within(dest_resolved, target.resolve(strict=False)):
+                    raise ValueError("Archive member escapes extraction root")
+                if is_dir:
+                    if target.is_symlink():
+                        raise ValueError("Destination symlinks are not allowed")
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                if target.is_symlink() or target.parent.is_symlink():
+                    raise ValueError("Destination symlinks are not allowed")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                parent_resolved = target.parent.resolve(strict=False)
+                if not _within(dest_resolved, parent_resolved):
+                    raise ValueError("Archive member escapes extraction root")
+                if target.is_dir():
+                    raise ValueError("Archive file conflicts with a directory")
+                with archive.open(info, "r") as source, target.open("wb") as output:
+                    shutil.copyfileobj(source, output, DOWNLOAD_CHUNK_SIZE)
+    except ValueError as exc:
+        raise ValueError(_scrub(exc)) from None
+    except Exception as exc:
+        raise ValueError(_scrub(exc)) from None
+
+
+def file_type(info: zipfile.ZipInfo) -> int:
+    return stat.S_IFMT(info.external_attr >> 16)
+
+
+def safe_extract_tar_gz(zip_path: Path, dest: Path) -> None:
+    """Safely extract a gzip tar archive without links or parent traversal."""
+    archive_path = Path(zip_path)
+    dest = Path(dest)
+    try:
+        if dest.is_symlink():
+            raise ValueError("Extraction destination symlinks are not allowed")
+        if dest.exists() and not dest.is_dir():
+            raise ValueError("Extraction destination is not a directory")
+        dest.mkdir(parents=True, exist_ok=True)
+        dest_resolved = dest.resolve(strict=False)
+
+        with tarfile.open(archive_path, mode="r:gz") as archive:
+            members = archive.getmembers()
+            validated: list[tuple[tarfile.TarInfo, Path, bool]] = []
+            for member in members:
+                if member.issym() or member.islnk() or member.ischr() or member.isblk() or member.isfifo():
+                    raise ValueError("Archive links and non-regular members are not allowed")
+                if not (member.isfile() or member.isdir()):
+                    raise ValueError("Archive links and non-regular members are not allowed")
+                parts = _archive_relative_path(member.name)
+                target = dest.joinpath(*parts) if parts else dest
+                if not _within(dest_resolved, target.resolve(strict=False)):
+                    raise ValueError("Archive member escapes extraction root")
+                validated.append((member, target, member.isdir()))
+
+            for member, target, is_dir in validated:
+                if not _within(dest_resolved, target.resolve(strict=False)):
+                    raise ValueError("Archive member escapes extraction root")
+                if target.is_symlink():
+                    raise ValueError("Destination symlinks are not allowed")
+                if is_dir:
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                if target.parent.is_symlink():
+                    raise ValueError("Destination parent symlinks are not allowed")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if not _within(dest_resolved, target.parent.resolve(strict=False)):
+                    raise ValueError("Archive member escapes extraction root")
+                source = archive.extractfile(member)
+                if source is None:
+                    raise ValueError("Archive regular file could not be read")
+                with source, target.open("wb") as output:
+                    shutil.copyfileobj(source, output, DOWNLOAD_CHUNK_SIZE)
+    except ValueError as exc:
+        raise ValueError(_scrub(exc)) from None
+    except Exception as exc:
+        raise ValueError(_scrub(exc)) from None
+
+
+def _app_py_is_safe(candidate: Path, source_root: Path) -> bool:
+    if not candidate.is_dir() or candidate.is_symlink():
+        return False
+    try:
+        app_path = candidate / "app.py"
+        if app_path.is_symlink() or not app_path.is_file():
+            return False
+        app_path.resolve(strict=True).relative_to(source_root)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def find_repo_web(root: Path) -> Path:
+    root = Path(root)
+    try:
+        root_resolved = root.resolve(strict=False)
+    except OSError as exc:
+        raise FileNotFoundError(_scrub(exc)) from None
+
+    candidates = [
+        root_resolved / "vact-web",
+        root_resolved / "giao diện mới" / "vact-web",
+        root_resolved / "giao diện mới\\vact-web",
+        root_resolved / ".",
+        root_resolved,
+    ]
+    seen = set()
+    for candidate in candidates:
+        try:
+            key = candidate.resolve(strict=False)
+        except OSError:
+            key = candidate
+        if key in seen:
+            continue
+        seen.add(key)
+        if candidate.is_symlink() or not candidate.is_dir():
+            continue
+        try:
+            candidate_root = candidate.resolve(strict=True)
+            app_path = (candidate / "app.py").resolve(strict=True)
+            app_path.relative_to(root_resolved)
+        except (OSError, ValueError):
+            continue
+        if (candidate / "app.py").is_file() and not (candidate / "app.py").is_symlink():
+            return candidate_root
+
+    # GitHub releases and repo archives commonly have one top-level directory.
+    try:
+        children = [p for p in root_resolved.iterdir() if p.is_dir() and not p.is_symlink()]
+    except OSError:
+        children = []
+    if not root_resolved.joinpath("app.py").exists():
+        for child in sorted(children, key=lambda p: p.name):
+            if _app_py_is_safe(child, root_resolved):
+                return child.resolve(strict=True)
+            nested = child / "vact-web"
+            if nested.is_dir() and not nested.is_symlink() and _app_py_is_safe(nested, root_resolved):
+                return nested.resolve(strict=True)
+            nested_original = child / "giao diện mới" / "vact-web"
+            if nested_original.is_dir() and not nested_original.is_symlink() and _app_py_is_safe(nested_original, root_resolved):
+                return nested_original.resolve(strict=True)
+
+    raise FileNotFoundError("Không tìm thấy thư mục vact-web (app.py) trong repo.")
+
+
+def _copy_file_safe(source: Path, target: Path, root: Path) -> None:
+    _check_destination(target, root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink():
+        raise ValueError("Destination symlinks are not allowed")
+    shutil.copy2(source, target, follow_symlinks=True)
+
+
+def copy_folder_clean(src: Path, dst: Path, exclude_names: set[str] | frozenset[str]) -> None:
+    src = Path(src)
+    dst = Path(dst)
+    excluded = frozenset(exclude_names)
+
+    if src.is_symlink() or not src.is_dir():
+        raise ValueError("Source directory is missing or is a symlink")
+    source_root = src.resolve(strict=True)
+    if dst.is_symlink():
+        raise ValueError("Destination symlinks are not allowed")
+    if dst.exists() and not dst.is_dir():
+        raise ValueError("Destination is not a directory")
+    dst.mkdir(parents=True, exist_ok=True)
+    destination_root = dst.resolve(strict=False)
+
+    def recurse(source_dir: Path, destination_dir: Path, seen: frozenset[Path]) -> None:
+        try:
+            children = list(source_dir.iterdir())
+        except OSError as exc:
+            raise OSError(_scrub(exc)) from None
+        for child in children:
+            if child.name in excluded:
+                continue
+            if child.is_file() and child.suffix.lower() == ".log":
+                continue
+            target = destination_dir / child.name
+            _check_destination(target, destination_root)
+
+            if child.is_symlink():
+                try:
+                    resolved = child.resolve(strict=True)
+                except OSError as exc:
+                    raise ValueError(_scrub("Unsafe source symlink: " + str(exc))) from None
+                if not _within(source_root, resolved):
+                    raise ValueError("Source symlink escapes source root")
+                if resolved.is_dir():
+                    if resolved in seen:
+                        continue
+                    recurse(resolved, target, seen | {resolved})
+                elif resolved.is_file():
+                    _copy_file_safe(resolved, target, destination_root)
+                continue
+
+            if child.is_dir():
+                recurse(child, target, seen)
+            elif child.is_file():
+                _copy_file_safe(child, target, destination_root)
+            # Sockets, FIFOs, devices and other non-data entries are not copied.
+
+    recurse(source_root, dst, frozenset({source_root}))
+
+
+def _machine() -> str:
+    return (platform.machine() or "").strip().lower()
+
+
+_RCLONE_ARCH = {
+    "amd64": "linux-amd64",
+    "x86_64": "linux-amd64",
+    "arm64": "linux-arm64",
+    "aarch64": "linux-arm64",
+}
+_UV_ARCH = {
+    "amd64": "x86_64",
+    "x86_64": "x86_64",
+    "arm64": "aarch64",
+    "aarch64": "aarch64",
+}
+
+
+def rclone_asset_name(arch: str | None = None) -> str:
+    selected = _machine() if arch is None else (arch or "").strip().lower()
+    try:
+        return _RCLONE_ARCH[selected]
+    except KeyError:
+        raise ValueError(f"Unsupported architecture {selected or 'unknown'!r}; supported: amd64, x86_64, arm64, aarch64") from None
+
+
+def _rclone_fallback_url(asset: str | None = None) -> str:
+    selected_asset = asset if asset is not None else rclone_asset_name()
+    return (
+        "https://github.com/rclone/rclone/releases/download/"
+        + RCLONE_FALLBACK_VERSION
+        + "/rclone-"
+        + RCLONE_FALLBACK_VERSION
+        + "-"
+        + selected_asset
+        + ".zip"
+    )
+
+
+def rclone_download_url() -> str:
+    asset_name = rclone_asset_name()
+    pattern = "*" + asset_name + ".zip"
+    fallback = _rclone_fallback_url(asset_name)
+    api_request = urllib.request.Request(
+        RCLONE_LATEST_URL,
+        headers={"User-Agent": RCLONE_USER_AGENT, "Content-Type": "application/vnd.github+json", "Accept": "application/vnd.github+json"},
+    )
+    response = None
+    try:
+        response = urllib.request.urlopen(api_request, timeout=RCLONE_DOWNLOAD_TIMEOUT)
+        payload = json.loads(response.read().decode("utf-8"))
+        assets = payload.get("assets", []) if isinstance(payload, dict) else []
+        if not isinstance(assets, list):
+            raise ValueError("Invalid release assets")
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            name = str(asset.get("name", ""))
+            lowered = name.lower()
+            if not fnmatch.fnmatchcase(lowered, pattern):
+                continue
+            if any(marker in lowered for marker in ("windows", "darwin", "mac", "armv7", "386", "freebsd")):
+                continue
+            browser_download_url = asset.get("browser_download_url")
+            if isinstance(browser_download_url, str) and browser_download_url:
+                return browser_download_url
+        return fallback
+    except Exception:
+        return fallback
+    finally:
+        if response is not None:
+            try:
+                response.close()
+            except Exception:
+                pass
+
+
+# Computed once for callers; rclone_download_url recomputes it for the currently selected architecture.
+RCLONE_FALLBACK_URL = _rclone_fallback_url()
+
+
+def uv_asset_name(arch: str | None = None) -> str:
+    selected = _machine() if arch is None else (arch or "").strip().lower()
+    try:
+        return "uv-" + _UV_ARCH[selected] + "-unknown-linux-gnu.tar.gz"
+    except KeyError:
+        raise ValueError(f"Unsupported architecture {selected or 'unknown'!r}; supported: x86_64, amd64, aarch64, arm64") from None
+
+
+def uv_download_url() -> str:
+    return UV_LATEST_DOWNLOAD_URL + uv_asset_name()
+
+
+def _download_percent(base: float, span: float, received: int, total: int | None) -> int:
+    if not total or total <= 0:
+        return _clamp_int(base)
+    return _clamp_int(base + span * min(received, total) / total)
+
+
+def _clamp_int(value: object) -> int:
+    try:
+        number = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return max(0, min(100, number))
+
+
+def _progress(callback: Callable[[int], None] | None, value: int) -> None:
+    if callback is None:
+        return
+    numeric = _clamp_int(value)
+    try:
+        callback(numeric)
+    except Exception:
+        pass
+
+
+# Keep _progress's integer contract while allowing fractional intermediate calculations internally.
+def _emit_download_progress(callback: Callable[[int], None] | None, value: float) -> None:
+    _progress(callback, _clamp_int(value))
+
+
+def _response_header(response: object, name: str) -> str | None:
+    headers = getattr(response, "headers", None) or {}
+    for candidate in (name, name.lower(), name.upper()):
+        try:
+            value = headers.get(candidate)
+        except Exception:
+            value = None
+        if value:
+            return str(value)
+    return None
+
+
+def download_file(
+    url: str,
+    dest: Path,
+    cancel_event: threading.Event | None = None,
+    progress_cb: Callable[[int], None] | None = None,
+    progress_base: int = 0,
+    progress_span: int = 100,
+) -> None:
+    dest = Path(dest)
+    tmp = dest.with_name(dest.name + ".partial")
+    response = None
+    _check_cancelled(cancel_event)
+    _remove_quietly(tmp)
+    _check_cancelled(cancel_event)
+
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        _check_cancelled(cancel_event)
+        request = urllib.request.Request(url, headers={"User-Agent": RCLONE_USER_AGENT})
+        _check_cancelled(cancel_event)
+        response = urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT)
+        _check_cancelled(cancel_event)
+
+        content_length_raw = _response_header(response, "Content-Length")
+        try:
+            content_length = int(content_length_raw) if content_length_raw else None
+            if content_length is not None and content_length < 0:
+                content_length = None
+        except (TypeError, ValueError, OverflowError):
+            content_length = None
+
+        received = 0
+        _emit_download_progress(progress_cb, _clamp_int(progress_base))
+        with tmp.open("wb") as output:
+            while True:
+                _check_cancelled(cancel_event)
+                chunk = response.read(DOWNLOAD_CHUNK_SIZE)
+                _check_cancelled(cancel_event)
+                if not chunk:
+                    break
+                if not isinstance(chunk, bytes):
+                    chunk = bytes(chunk)
+                _check_cancelled(cancel_event)
+                output.write(chunk)
+                _check_cancelled(cancel_event)
+                received += len(chunk)
+                _emit_download_progress(progress_cb, _download_percent(progress_base, progress_span, received, content_length))
+
+        _check_cancelled(cancel_event)
+        os.replace(tmp, dest)
+        _emit_download_progress(progress_cb, progress_base + progress_span)
+    except OperationCancelled:
+        _remove_quietly(tmp)
+        raise
+    except Exception as exc:
+        _remove_quietly(tmp)
+        if _is_cancelled(cancel_event):
+            raise OperationCancelled() from None
+        raise OSError(_scrub(exc)) from None
+    finally:
+        if response is not None:
+            try:
+                response.close()
+            except Exception:
+                pass
+
+
+def _sensitive_env_values(env: Mapping[str, str] | None) -> list[str]:
+    secrets_found: list[str] = []
+    for key, value in (env or {}).items():
+        if value and _is_sensitive_key(str(key)):
+            secrets_found.append(str(value))
+    return secrets_found
+
+
+def _run_process(
+    argv: Sequence[str | os.PathLike[str]],
+    cwd: Path,
+    env: Mapping[str, str] | None,
+    cancel_event: threading.Event | None = None,
+) -> ProcessResult:
+    _check_cancelled(cancel_event)
+    command = [os.fspath(argument) for argument in argv]
+    if not command:
+        raise ValueError("Cannot launch an empty command")
+    command[0] = os.fspath(command[0])
+    environment = dict(os.environ if env is None else env)
+    cwd_path = Path(cwd)
+
+    output_file = None
+    error_file = None
+    proc: subprocess.Popen | None = None
+    try:
+        output_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+        error_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+        _check_cancelled(cancel_event)
+        proc = subprocess.Popen(
+            command,
+            cwd=cwd_path,
+            env=environment,
+            shell=False,
+            stdout=output_file,
+            stderr=error_file,
+            start_new_session=True,
+        )
+        returncode = _wait_for_process(proc, cancel_event, timeout=None)
+        _check_cancelled(cancel_event)
+        raw_result = ProcessResult(
+            returncode=int(returncode),
+            stdout=_read_temporary_output(output_file),
+            stderr=_read_temporary_output(error_file),
+        )
+        result = _scrubbed_process_result(raw_result, _sensitive_env_values(environment))
+        _check_cancelled(cancel_event)
+        return result
+    except OperationCancelled:
+        raise
+    except Exception as exc:
+        _check_cancelled(cancel_event)
+        if proc is not None and proc.poll() is None:
+            _kill_process_tree(proc)
+            _bounded_wait(proc)
+        _check_cancelled(cancel_event)
+        raise RuntimeError(_scrub(exc)) from None
+    finally:
+        if output_file is not None:
+            try:
+                output_file.close()
+            except Exception:
+                pass
+        if error_file is not None:
+            try:
+                error_file.close()
+            except Exception:
+                pass
+
+
+def _python_is_312(executable: str | os.PathLike[str], cancel_event: threading.Event | None = None) -> bool:
+    _check_cancelled(cancel_event)
+    if not executable or not os.fspath(executable):
+        return False
+    try:
+        result = _run_process(
+            [os.fspath(executable), "-c", PYTHON_VERSION_CHECK],
+            cwd=Path.cwd(),
+            env=os.environ.copy(),
+            cancel_event=cancel_event,
+        )
+        _check_cancelled(cancel_event)
+        return result.returncode == 0
+    except OperationCancelled:
+        raise
+    except (OSError, RuntimeError, ValueError):
+        _check_cancelled(cancel_event)
+        return False
+
+
+def _process_env(app_root: Path, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    env = os.environ.copy()
+    env.update(extra or {})
+    return env
+
+
+def _uv_env(app_root: Path) -> dict[str, str]:
+    env = _process_env(app_root)
+    env["UV_PYTHON_INSTALL_DIR"] = str(app_root / "python" / "standalone")
+    env["UV_CACHE_DIR"] = str(app_root / "python" / "uv-cache")
+    env["UV_PYTHON_PREFERENCE"] = "managed"
+    env.pop("UV_NO_MANAGED_PYTHON", None)
+    return env
+
+
+def ensure_portable_python(
+    app_root: Path,
+    cancel_event: threading.Event | None = None,
+    progress: Callable[[int], None] | None = None,
+    status: Callable[[str], None] | None = None,
+) -> Path:
+    app_root = Path(app_root)
+    _check_cancelled(cancel_event)
+    app_root.mkdir(parents=True, exist_ok=True)
+    app_root = app_root.resolve(strict=False)
+    python_root = app_root / "python"
+    if python_root.is_symlink():
+        raise ValueError("Portable python directory symlinks are not allowed")
+    python_root.mkdir(parents=True, exist_ok=True)
+    portable_uv = app_root / "python" / "uv"
+    _check_cancelled(cancel_event)
+
+    sys_executable = os.sys.executable or ""
+    if sys_executable and _python_is_312(Path(sys_executable).resolve(strict=False), cancel_event):
+        return Path(sys_executable).resolve(strict=False)
+    _check_cancelled(cancel_event)
+
+    for name in ("python3.12", "python3"):
+        found = shutil.which(name)
+        if not found:
+            continue
+        if _python_is_312(found, cancel_event):
+            return Path(found).resolve(strict=False)
+        _check_cancelled(cancel_event)
+
+    _check_cancelled(cancel_event)
+    uv_on_path = shutil.which("uv")
+    uv_executable: str | Path | None = uv_on_path
+    if portable_uv.is_symlink():
+        raise ValueError("Portable uv symlinks are not allowed")
+    if not uv_executable and portable_uv.is_file():
+        uv_executable = portable_uv
+        try:
+            os.chmod(portable_uv, os.stat(portable_uv).st_mode | 0o111)
+        except OSError:
+            pass
+    _check_cancelled(cancel_event)
+
+    bootstrap_tmp: Path | None = None
+    if uv_executable is None:
+        _status(status, "Đang tải Python 3.12 portable…")
+        bootstrap_tmp = Path(tempfile.mkdtemp(prefix=".uv-bootstrap-", dir=python_root))
+        uv_archive = bootstrap_tmp / uv_asset_name()
+        extract_dir = bootstrap_tmp / "extract"
+        extract_dir.mkdir()
+        try:
+            _check_cancelled(cancel_event)
+            download_file(
+                uv_download_url(),
+                uv_archive,
+                cancel_event=cancel_event,
+                progress_cb=progress,
+                progress_base=0,
+                progress_span=100,
+            )
+            _check_cancelled(cancel_event)
+            safe_extract_tar_gz(uv_archive, extract_dir)
+            _check_cancelled(cancel_event)
+
+            uv_candidate = next(
+                (candidate for candidate in extract_dir.rglob("uv") if candidate.is_file() and not candidate.is_symlink()),
+                None,
+            )
+            if uv_candidate is None:
+                raise RuntimeError("Không tìm thấy uv trong gói tải về.")
+            if portable_uv.is_symlink():
+                raise ValueError("Portable uv destination symlinks are not allowed")
+            _check_cancelled(cancel_event)
+            shutil.copy2(uv_candidate, portable_uv)
+            os.chmod(portable_uv, os.stat(portable_uv).st_mode | 0o111)
+            _check_cancelled(cancel_event)
+            uv_executable = portable_uv
+        finally:
+            _remove_tree_quietly(bootstrap_tmp)
+
+    _check_cancelled(cancel_event)
+    uv_command = os.fspath(uv_executable)
+    uv_env = _uv_env(app_root)
+    _check_cancelled(cancel_event)
+    _status(status, "Đang cung cấp Python 3.12 portable…")
+    install_result = _run_process([uv_command, "python", "install", "3.12"], app_root, uv_env, cancel_event)
+    if install_result.returncode != 0:
+        detail = _scrub("\n".join((install_result.stdout, install_result.stderr)).strip())
+        raise RuntimeError(_scrub("uv python install 3.12 failed" + (": " + detail if detail else "")))
+    _check_cancelled(cancel_event)
+
+    find_result = _run_process([uv_command, "python", "find", "3.12"], app_root, uv_env, cancel_event)
+    _check_cancelled(cancel_event)
+    if find_result.returncode != 0:
+        detail = _scrub("\n".join((find_result.stdout, find_result.stderr)).strip())
+        raise RuntimeError(_scrub("uv python find 3.12 failed" + (": " + detail if detail else "")))
+    output_lines = [line.strip() for line in find_result.stdout.splitlines() if line.strip()]
+    if not output_lines:
+        raise RuntimeError("uv python find 3.12 did not return a runtime path")
+    found_python = Path(output_lines[-1]).resolve(strict=False)
+    _check_cancelled(cancel_event)
+    if not _python_is_312(found_python, cancel_event):
+        raise RuntimeError("uv returned a runtime that is not verified Python 3.12")
+    _check_cancelled(cancel_event)
+    return found_python
+
+
+def _is_same_file(source: Path, destination: Path) -> bool:
+    try:
+        if source.exists() and destination.exists() and os.path.samefile(source, destination):
+            return True
+    except (OSError, ValueError):
+        pass
+    try:
+        return source.resolve(strict=False) == destination.resolve(strict=False)
+    except OSError:
+        return source.absolute() == destination.absolute()
+
+
+def _ensure_app_venv(app_root: Path, portable_python: Path, cancel_event: threading.Event | None = None) -> Path:
+    venv_dir = app_root / "venv"
+    venv_python = venv_dir / "bin" / "python"
+    _check_cancelled(cancel_event)
+
+    venv_exists = venv_dir.exists() or venv_dir.is_symlink()
+    venv_is_valid = False
+    if venv_exists and not venv_dir.is_symlink() and venv_python.is_file() and not venv_python.is_symlink():
+        venv_is_valid = _python_is_312(venv_python, cancel_event)
+    _check_cancelled(cancel_event)
+
+    if venv_exists and not venv_is_valid:
+        if venv_dir.is_symlink() or venv_dir.is_file():
+            venv_dir.unlink()
+        else:
+            shutil.rmtree(venv_dir)
+    _check_cancelled(cancel_event)
+
+    if not venv_is_valid:
+        result = _run_process([os.fspath(portable_python), "-m", "venv", str(venv_dir)], app_root, os.environ.copy(), cancel_event)
+        if result.returncode != 0:
+            detail = _scrub("\n".join((result.stdout, result.stderr)).strip())
+            raise RuntimeError(_scrub("venv creation failed" + (": " + detail if detail else "")))
+        _check_cancelled(cancel_event)
+        if not venv_python.is_file() or venv_python.is_symlink():
+            raise RuntimeError("venv creation did not produce venv/bin/python")
+        if not _python_is_312(venv_python, cancel_event):
+            raise RuntimeError("venv Python is not verified Python 3.12")
+    _check_cancelled(cancel_event)
+    return venv_python
+
+
+def _desktop_field(value: object) -> str:
+    rendered = str(value)
+    return (
+        rendered.replace("\\", "\\\\")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+        .replace("\f", "\\s")
+        .replace("\v", "\\s")
+    )
+
+
+def _exec_double_quoted(value: str) -> str:
+    escaped = (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("`", "\\`")
+        .replace("%", "%%")
+    )
+    return '"' + escaped + '"'
+
+
+def create_desktop_shortcut(app_root: Path) -> Path:
+    app_root = Path(app_root).resolve(strict=False)
+    app_root.mkdir(parents=True, exist_ok=True)
+    launcher_script = app_root / "VACT_Launcher_Linux.sh"
+    if launcher_script.is_file():
+        os.chmod(launcher_script, os.stat(launcher_script).st_mode | 0o111)
+
+    home = Path.home()
+    desktop = home / "Desktop"
+    if desktop.is_dir():
+        destination = desktop / "V-ACT Web.desktop"
+    else:
+        destination = home / ".local" / "share" / "applications" / "vact-web.desktop"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    fields = [
+        "[Desktop Entry]",
+        "Type=Application",
+        "Name=V-ACT Web",
+        "Comment=V-ACT Web — Máy chủ & Đồng bộ Cloud",
+        "Exec=/bin/sh " + _exec_double_quoted(str(launcher_script)),
+        "Path=" + _desktop_field(app_root),
+        "Terminal=false",
+        "Categories=Education;",
+        "StartupNotify=true",
+    ]
+    icon = app_root / "vact-web" / "static" / "vact-logo-1024.png"
+    if icon.is_file():
+        fields.append("Icon=" + _desktop_field(icon))
+    rendered = "\n".join(fields) + "\n"
+
+    tmp = destination.with_name(destination.name + ".tmp")
+    tmp.write_text(rendered, encoding="utf-8", newline="\n")
+    os.replace(tmp, destination)
+    os.chmod(destination, os.stat(destination).st_mode | 0o111)
+    return destination
+
+
+def _copy_launcher_files(launcher_dir: Path, app_root: Path, cancel_event: threading.Event | None) -> None:
+    for name in ("VACT_Launcher_Linux.sh", "VACT_Launcher_Linux.py"):
+        _check_cancelled(cancel_event)
+        source = launcher_dir / name
+        destination = app_root / name
+        if not source.is_file() or source.is_symlink():
+            continue
+        if _is_same_file(source, destination):
+            if name.endswith(".sh"):
+                os.chmod(destination, os.stat(destination).st_mode | 0o111)
+            continue
+        if destination.is_symlink():
+            raise ValueError("Destination launcher symlinks are not allowed")
+        try:
+            shutil.copy2(source, destination)
+        except shutil.SameFileError:
+            if not _is_same_file(source, destination):
+                raise
+        if name.endswith(".sh"):
+            os.chmod(destination, os.stat(destination).st_mode | 0o111)
+        _check_cancelled(cancel_event)
+
+
+def install_from_downloaded(
+    repo_zip: Path,
+    rclone_zip: Path,
+    app_root: Path,
+    launcher_dir: Path,
+    cancel_event: threading.Event | None = None,
+    progress: Callable[[int], None] | None = None,
+    status: Callable[[str], None] | None = None,
+) -> None:
+    repo_zip = Path(repo_zip)
+    rclone_zip = Path(rclone_zip)
+    app_root = Path(app_root)
+    launcher_dir = Path(launcher_dir)
+    temporary_roots: list[Path] = []
+
+    try:
+        _check_cancelled(cancel_event)
+        app_root.mkdir(parents=True, exist_ok=True)
+        app_root = app_root.resolve(strict=False)
+        launcher_dir = launcher_dir.resolve(strict=False)
+        _check_cancelled(cancel_event)
+        _progress(progress, 95)
+        _status(status, "Đang giải nén và cài đặt…")
+
+        repo_extract = Path(tempfile.mkdtemp(prefix=".vact-setup-repo-", dir=app_root))
+        temporary_roots.append(repo_extract)
+        _check_cancelled(cancel_event)
+        safe_extract_zip(repo_zip, repo_extract)
+        _check_cancelled(cancel_event)
+
+        src_web = find_repo_web(repo_extract)
+        _check_cancelled(cancel_event)
+        web_dir = app_root / "vact-web"
+        copy_folder_clean(src_web, web_dir, COPY_EXCLUDES)
+        _check_cancelled(cancel_event)
+
+        requirements = web_dir / "requirements.txt"
+        if not requirements.is_file():
+            raise RuntimeError("repo thiếu requirements.txt; không chạy pip.")
+        _check_cancelled(cancel_event)
+
+        portable_python = ensure_portable_python(app_root, cancel_event=cancel_event, progress=progress, status=status)
+        _check_cancelled(cancel_event)
+
+        venv_python = _ensure_app_venv(app_root, portable_python, cancel_event)
+        _check_cancelled(cancel_event)
+
+        pip_result = _run_process(
+            [os.fspath(venv_python), "-m", "pip", "install", "-r", "requirements.txt"],
+            web_dir,
+            os.environ.copy(),
+            cancel_event,
+        )
+        _check_cancelled(cancel_event)
+        if pip_result.returncode != 0:
+            output = _scrub("\n".join((pip_result.stdout, pip_result.stderr)).strip())
+            message = _scrub(
+                "pip install -r requirements.txt failed"
+                + (f" (exit {pip_result.returncode})" if pip_result.returncode else "")
+                + (":\n" + output if output else "")
+            )
+            _status(status, "pip install failed; installation incomplete. " + output)
+            raise RuntimeError(message)
+        _check_cancelled(cancel_event)
+
+        rclone_dir = app_root / "rclone"
+        if rclone_dir.is_symlink():
+            raise ValueError("Destination rclone directory symlinks are not allowed")
+        rclone_dir.mkdir(parents=True, exist_ok=True)
+        _check_cancelled(cancel_event)
+        rclone_extract = Path(tempfile.mkdtemp(prefix=".vact-setup-rclone-", dir=app_root))
+        temporary_roots.append(rclone_extract)
+        safe_extract_zip(rclone_zip, rclone_extract)
+        _check_cancelled(cancel_event)
+
+        rclone_source = next(
+            (candidate for candidate in rclone_extract.rglob("rclone") if candidate.is_file() and not candidate.is_symlink()),
+            None,
+        )
+        if rclone_source is None:
+            raise RuntimeError("Không tìm thấy rclone trong gói tải về.")
+        _check_cancelled(cancel_event)
+        rclone_exe = rclone_dir / "rclone"
+        if rclone_exe.is_symlink():
+            raise ValueError("Destination rclone symlinks are not allowed")
+        shutil.copy2(rclone_source, rclone_exe)
+        _check_cancelled(cancel_event)
+        os.chmod(rclone_exe, os.stat(rclone_exe).st_mode | 0o111)
+        _check_cancelled(cancel_event)
+
+        _copy_launcher_files(launcher_dir, app_root, cancel_event)
+        _check_cancelled(cancel_event)
+        create_desktop_shortcut(app_root)
+        _check_cancelled(cancel_event)
+        _progress(progress, 100)
+        _check_cancelled(cancel_event)
+        _check_cancelled(cancel_event)
+        _status(status, "Cài đặt hoàn tất! Đã tạo shortcut 'V-ACT Web'.")
+        _check_cancelled(cancel_event)
+    except OperationCancelled:
+        _status(status, "Đã ngắt quá trình. Cài đặt chưa hoàn tất.")
+        raise
+    except Exception as exc:
+        _status(status, "Cài đặt chưa hoàn tất: " + _scrub(exc))
+        raise RuntimeError(_scrub(exc)) from None
+    finally:
+        for temporary_root in temporary_roots:
+            _remove_tree_quietly(temporary_root)
 
 
 def main() -> None:
