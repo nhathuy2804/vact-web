@@ -712,11 +712,15 @@ def _pull_cleanup_status(tmp_db: Path) -> str:
     return "`.pull` may remain" if pull_remains else "`.pull` removed"
 
 
-def _report(status: Callable[[str], None] | None, message: str) -> None:
+def _report(
+    status: Callable[[str], None] | None,
+    message: str,
+    extra_secrets: Iterable[str] = (),
+) -> None:
     if status is None:
         return
     try:
-        status(scrub_diagnostic(message, max_chars=DIAGNOSTIC_LIMIT))
+        status(scrub_diagnostic(message, extra_secrets=extra_secrets, max_chars=DIAGNOSTIC_LIMIT))
     except Exception:
         pass
 
@@ -1343,6 +1347,507 @@ def test_cloud_connection(
         detail=detail,
         path=remote_path,
     )
+
+
+# ---------------------------------------------------------------------------
+# Task 5: cloud OAuth for Dropbox, OneDrive, and Google Drive.
+# ---------------------------------------------------------------------------
+
+
+CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+GOOGLE_CLIENT_GUIDE_URL = "https://rclone.org/drive/#making-your-own-client-id"
+CLOUD_LOGIN_MODES = frozenset({"dropbox", "onedrive", "gdrive"})
+LOCAL_CLOUD_MESSAGE = (
+    "Bạn đang chọn 'Lưu local'. Hãy chọn Dropbox / OneDrive / Google Drive "
+    "ở ô 'Nơi lưu dữ liệu' trước."
+)
+CLIENT_BOTH_MESSAGE = "Cần nhập đủ cả Client ID và Client Secret (hoặc để trống cả hai)."
+CLIENT_FORMAT_MESSAGE = "Client ID / Secret chỉ được chứa chữ, số, dấu chấm, gạch ngang và gạch dưới."
+
+
+def _chmod_private(path: Path) -> None:
+    try:
+        os.chmod(Path(path), 0o600)
+    except (OSError, ValueError):
+        pass
+
+
+def _trimmed(value: object) -> str:
+    if value is None:
+        return ""
+    return (value if isinstance(value, str) else str(value)).strip()
+
+
+def _validated_oauth_client(client_id: str, client_secret: str) -> tuple[str, str]:
+    client_id = _trimmed(client_id)
+    client_secret = _trimmed(client_secret)
+    if client_id or client_secret:
+        if not client_id or not client_secret:
+            raise ValueError(CLIENT_BOTH_MESSAGE) from None
+        if CLIENT_ID_RE.fullmatch(client_id) is None or CLIENT_ID_RE.fullmatch(client_secret) is None:
+            raise ValueError(CLIENT_FORMAT_MESSAGE) from None
+    return client_id, client_secret
+
+
+def oauth_command(
+    mode: str,
+    remote: str,
+    rclone_exe: Path,
+    rclone_conf: Path,
+    client_id: str = "",
+    client_secret: str = "",
+) -> list[str]:
+    """Build safe argv for a local-browser Rclone OAuth configuration."""
+    if mode not in CLOUD_LOGIN_MODES:
+        if mode == "local":
+            raise ValueError(LOCAL_CLOUD_MESSAGE) from None
+        raise ValueError("Chế độ cloud không hợp lệ.") from None
+
+    client_id = _trimmed(client_id)
+    client_secret = _trimmed(client_secret)
+    if mode != "gdrive" and (client_id or client_secret):
+        raise ValueError("Client ID / Secret chỉ dùng cho Google Drive.") from None
+    if mode == "gdrive":
+        client_id, client_secret = _validated_oauth_client(client_id, client_secret)
+
+    argv = [
+        str(Path(rclone_exe)),
+        "--config",
+        str(Path(rclone_conf)),
+        "config",
+        "create",
+        str(remote),
+    ]
+    if mode == "gdrive":
+        argv.extend(("drive", "scope=drive.file"))
+    elif mode == "onedrive":
+        argv.append("onedrive")
+    else:
+        argv.append("dropbox")
+    argv.append("config_is_local=true")
+    if mode == "gdrive" and client_id:
+        argv.extend((f"client_id={client_id}", f"client_secret={client_secret}"))
+    return argv
+
+
+def get_saved_oauth_client(oauth_client_file: Path) -> dict[str, str] | None:
+    """Read a saved Google client; malformed or inaccessible files are absent."""
+    try:
+        value = json.loads(Path(oauth_client_file).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, UnicodeError, TypeError):
+        return None
+    if not isinstance(value, dict):
+        return None
+
+    def field(name: str, legacy_name: str = "") -> str:
+        raw = value.get(name, value.get(legacy_name, "") if legacy_name else "")
+        return raw.strip() if isinstance(raw, str) else ""
+
+    return {
+        "client_id": field("client_id", "ClientId"),
+        "client_secret": field("client_secret", "ClientSecret"),
+    }
+
+
+def save_oauth_client(oauth_client_file: Path, client_id: str, client_secret: str) -> None:
+    """Atomically persist trimmed Google client credentials with private permissions."""
+    oauth_client_file = Path(oauth_client_file)
+    payload = {"client_id": _trimmed(client_id), "client_secret": _trimmed(client_secret)}
+    oauth_client_file.parent.mkdir(parents=True, exist_ok=True)
+
+    temporary_name = None
+    fd = None
+    try:
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=f".{oauth_client_file.name}.",
+            suffix=".tmp",
+            dir=str(oauth_client_file.parent),
+        )
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as temporary_file:
+            fd = None
+            json.dump(payload, temporary_file, ensure_ascii=False, separators=(",", ":"))
+        _chmod_private(Path(temporary_name))
+        os.replace(temporary_name, oauth_client_file)
+        temporary_name = None
+        _chmod_private(oauth_client_file)
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if temporary_name is not None:
+            try:
+                os.unlink(temporary_name)
+            except OSError:
+                pass
+
+
+def clear_saved_oauth_client(oauth_client_file: Path) -> None:
+    try:
+        Path(oauth_client_file).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def get_rclone_drive_client(rclone_conf: Path) -> dict[str, str] | None:
+    """Read reusable Google OAuth client settings from the existing `gdrive` remote."""
+    try:
+        source = Path(rclone_conf).open(encoding="utf-8-sig", errors="replace")
+    except (OSError, ValueError, UnicodeError):
+        return None
+
+    target = get_rclone_remote_name("gdrive")
+    in_drive = False
+    client_id = ""
+    client_secret = ""
+    try:
+        with source:
+            for line in source:
+                stripped = line.strip()
+                section = re.match(r"^\[(.+?)\]\s*$", stripped)
+                if section is not None:
+                    in_drive = section.group(1).strip() == target
+                    continue
+                if not in_drive or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip().lower()
+                if key == "client_id":
+                    client_id = value.strip()
+                elif key == "client_secret":
+                    client_secret = value.strip()
+    except (OSError, ValueError, UnicodeError):
+        return None
+
+    if not client_id:
+        return None
+    return {"client_id": client_id, "client_secret": client_secret}
+
+
+def show_drive_client_dialog() -> dict[str, str] | None:
+    """Cancellation fallback; the GUI supplies the real dialog in Task 7."""
+    return None
+
+
+def open_google_client_guide(open_url: Callable[[str], object] | None = None) -> None:
+    if open_url is None:
+        import webbrowser
+
+        open_url = webbrowser.open
+    open_url(GOOGLE_CLIENT_GUIDE_URL)
+
+
+def _oauth_extra_secrets(
+    oauth_client_file: Path,
+    rclone_conf: Path,
+    client_id: str = "",
+    client_secret: str = "",
+) -> list[str]:
+    found = list(_rclone_extra_secrets(Path(rclone_conf)))
+    saved = get_saved_oauth_client(oauth_client_file) or {}
+    found.extend(value for value in (saved.get("client_id", ""), saved.get("client_secret", "")) if value)
+    found.extend(value for value in (client_id.strip(), client_secret.strip()) if value)
+    return [value for value in found if value]
+
+
+def _oauth_detail(stdout: str, stderr: str, extra_secrets: Iterable[str]) -> str:
+    raw_detail = _combined_detail(stdout, stderr).strip()
+    scrubbed = scrub_diagnostic(raw_detail, extra_secrets=extra_secrets, max_chars=None)
+    return scrubbed[-DIAGNOSTIC_LIMIT:]
+
+
+def _report_oauth(
+    status: Callable[[str], None] | None,
+    message: str,
+    extra_secrets: Iterable[str] = (),
+) -> None:
+    if status is None:
+        return
+    try:
+        scrubbed = scrub_diagnostic(message, extra_secrets=extra_secrets, max_chars=None)
+        if len(scrubbed) <= DIAGNOSTIC_LIMIT:
+            status(scrubbed)
+            return
+        marker = "\n\nChi tiết từ rclone:\n"
+        if marker in scrubbed:
+            head, tail = scrubbed.rsplit(marker, 1)
+            _report(status, head.strip(), extra_secrets)
+            _report(status, "Chi tiết từ rclone:", extra_secrets)
+            _report(status, tail[-DIAGNOSTIC_LIMIT:], extra_secrets)
+        else:
+            _report(status, scrubbed[-DIAGNOSTIC_LIMIT:], extra_secrets)
+    except Exception:
+        pass
+
+
+def _process_callback(callback: Callable[[subprocess.Popen | None], None] | None, proc: subprocess.Popen | None) -> None:
+    if callback is None:
+        return
+    try:
+        callback(proc)
+    except Exception:
+        pass
+
+
+def _open_terminal(open_terminal: Callable[[list[str]], object] | None, command: list[str], cwd: Path) -> None:
+    if open_terminal is not None:
+        open_terminal(command)
+        return
+    # GUI integration may provide this; keep the fallback non-shell and non-blocking.
+    subprocess.Popen(command, cwd=cwd, shell=False, start_new_session=True)
+
+
+def _cloud_failure(
+    status: Callable[[str], None] | None,
+    message: str,
+    extra_secrets: Iterable[str] = (),
+) -> None:
+    _report(status, message, extra_secrets=extra_secrets)
+
+
+def start_cloud_login(
+    mode: str,
+    rclone_exe: Path,
+    rclone_conf: Path,
+    workdir: Path,
+    oauth_client_file: Path,
+    cancel_event: threading.Event | None = None,
+    status: Callable[[str], None] | None = None,
+    process_callback: Callable[[subprocess.Popen | None], None] | None = None,
+    show_drive_client_dialog: Callable[[], dict[str, str] | None] | None = None,
+    confirm: Callable[[str], bool] | None = None,
+    open_url: Callable[[str], object] | None = None,
+    open_terminal: Callable[[list[str]], object] | None = None,
+) -> None:
+    """Run local-browser OAuth and verify the resulting cloud remote.
+
+    `mode` is captured once. Google client dialogs, confirmations, browser/tab
+    opening and process display are injected by GUI callers; no secrets are logged.
+    `open_url` is reserved for the Google setup guide in the GUI dialog.
+    """
+    _check_cancelled(cancel_event)
+    mode = str(mode)
+    label = get_storage_label(mode)
+    rclone_exe = Path(rclone_exe)
+    rclone_conf = Path(rclone_conf)
+    workdir = Path(workdir)
+    oauth_client_file = Path(oauth_client_file)
+    extra_secrets = _oauth_extra_secrets(oauth_client_file, rclone_conf)
+
+    if mode == "local":
+        _report(status, LOCAL_CLOUD_MESSAGE)
+        return
+    if mode not in CLOUD_LOGIN_MODES:
+        _cloud_failure(status, "Bạn đang chọn chế độ không hợp lệ. Hãy chọn Dropbox / OneDrive / Google Drive.")
+        return
+
+    client_id = ""
+    client_secret = ""
+    if mode == "gdrive":
+        dialog = show_drive_client_dialog
+        if dialog is None:
+            dialog = globals()["show_drive_client_dialog"]
+        try:
+            dialog_result = dialog()
+        except OperationCancelled:
+            raise
+        except Exception as exc:
+            _cloud_failure(
+                status,
+                f"Đăng nhập {label} chưa thành công. Chi tiết: {scrub_diagnostic(exc, extra_secrets=extra_secrets)}",
+                extra_secrets=extra_secrets,
+            )
+            return
+        _check_cancelled(cancel_event)
+        if dialog_result is None:
+            return
+        if not isinstance(dialog_result, dict):
+            _cloud_failure(status, CLIENT_FORMAT_MESSAGE)
+            return
+
+        raw_client_id = dialog_result.get("client_id", dialog_result.get("ClientId", ""))
+        raw_client_secret = dialog_result.get("client_secret", dialog_result.get("ClientSecret", ""))
+        client_id = _trimmed(raw_client_id)
+        client_secret = _trimmed(raw_client_secret)
+        if client_id or client_secret:
+            if not client_id or not client_secret:
+                _cloud_failure(status, CLIENT_BOTH_MESSAGE)
+                return
+            if CLIENT_ID_RE.fullmatch(client_id) is None or CLIENT_ID_RE.fullmatch(client_secret) is None:
+                _cloud_failure(status, CLIENT_FORMAT_MESSAGE)
+                return
+
+        _check_cancelled(cancel_event)
+        if client_id:
+            save_oauth_client(oauth_client_file, client_id, client_secret)
+        else:
+            clear_saved_oauth_client(oauth_client_file)
+        extra_secrets = _oauth_extra_secrets(oauth_client_file, rclone_conf, client_id, client_secret)
+
+    _check_cancelled(cancel_event)
+
+    try:
+        workdir.mkdir(parents=True, exist_ok=True)
+        rclone_exe.parent.mkdir(parents=True, exist_ok=True)
+        rclone_conf.parent.mkdir(parents=True, exist_ok=True)
+        oauth_client_file.parent.mkdir(parents=True, exist_ok=True)
+    except Exception as exc:
+        _cloud_failure(status, f"Không thể chuẩn bị thư mục cloud: {scrub_diagnostic(exc, extra_secrets=extra_secrets)}", extra_secrets)
+        return
+    _check_cancelled(cancel_event)
+    _chmod_private(rclone_conf)
+    _chmod_private(oauth_client_file)
+
+    remote = get_rclone_remote_name(mode)
+    profile = get_storage_profile(mode)
+    try:
+        existing_type = get_config_remote_type(rclone_conf, remote).strip().lower()
+    except Exception as exc:
+        # `get_config_remote_type` is defensive, but injected/future readers may not be.
+        _cloud_failure(status, f"Không thể kiểm tra remote cloud: {scrub_diagnostic(exc, extra_secrets=extra_secrets)}", extra_secrets)
+        return
+    _check_cancelled(cancel_event)
+
+    if existing_type and existing_type != profile.remote_type.strip().lower():
+        try:
+            run_rclone_sync(
+                rclone_exe,
+                rclone_conf,
+                workdir,
+                ["config", "delete", remote],
+                cancel_event=cancel_event,
+            )
+        except OperationCancelled:
+            raise
+        except Exception as exc:
+            _cloud_failure(
+                status,
+                f"Đăng nhập {label} chưa hoàn tất. Không thể xóa remote sai loại: {scrub_diagnostic(exc, extra_secrets=extra_secrets)}",
+                extra_secrets,
+            )
+            return
+        _check_cancelled(cancel_event)
+
+    command = oauth_command(
+        mode,
+        remote,
+        rclone_exe,
+        rclone_conf,
+        client_id=client_id,
+        client_secret=client_secret,
+    )
+
+    if mode == "gdrive":
+        _report(status, "Đang mở trình duyệt... Vui lòng chọn tài khoản Google và bấm Cho phép.", extra_secrets)
+    elif mode == "onedrive":
+        _report(status, "Đang mở trình duyệt... Vui lòng chọn tài khoản Microsoft và bấm Cho phép.", extra_secrets)
+    else:
+        _report(status, "Đang mở trình duyệt... Vui lòng đăng nhập Dropbox và bấm Cho phép.", extra_secrets)
+
+    proc: subprocess.Popen | None = None
+    output_file = None
+    error_file = None
+    process_started = False
+    try:
+        output_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+        error_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
+        _check_cancelled(cancel_event)
+        proc = subprocess.Popen(
+            command,
+            cwd=workdir,
+            shell=False,
+            stdout=output_file,
+            stderr=error_file,
+            start_new_session=True,
+        )
+        process_started = True
+        _process_callback(process_callback, proc)
+        _check_cancelled(cancel_event)
+        returncode = _wait_for_process(proc, cancel_event, timeout=None)
+        _check_cancelled(cancel_event)
+        raw_stdout = _read_temporary_output(output_file)
+        raw_stderr = _read_temporary_output(error_file)
+        diagnostic_secrets = _oauth_extra_secrets(oauth_client_file, rclone_conf, client_id, client_secret) + extra_secrets
+        detail = _oauth_detail(raw_stdout, raw_stderr, diagnostic_secrets)
+
+        drive_ready = returncode == 0 and test_drive_ready(mode, rclone_exe, rclone_conf)
+        _check_cancelled(cancel_event)
+        if drive_ready:
+            if mode == "onedrive":
+                _check_cancelled(cancel_event)
+                test = test_cloud_connection(mode, rclone_exe, rclone_conf, workdir, cancel_event=cancel_event)
+                _check_cancelled(cancel_event)
+                if test.exists:
+                    _report(status, "Đăng nhập OneDrive thành công!", diagnostic_secrets)
+                elif "drive_id and drive_type" in test.detail:
+                    _report(status, "OneDrive đã đăng nhập nhưng chưa chọn drive.", diagnostic_secrets)
+                    message = (
+                        "OneDrive đã đăng nhập nhưng rclone chưa lấy được drive_id/drive_type "
+                        "(một số bản rclone cần chọn drive thủ công).\n\n"
+                        "Mở cửa sổ 'rclone config' để hoàn tất?\n"
+                        "Chọn remote tên: vactcloud, type: onedrive."
+                    )
+                    _check_cancelled(cancel_event)
+                    if confirm is not None and confirm(scrub_diagnostic(message, max_chars=DIAGNOSTIC_LIMIT)):
+                        _check_cancelled(cancel_event)
+                        terminal_command = [str(rclone_exe), "--config", str(rclone_conf), "config"]
+                        _open_terminal(open_terminal, terminal_command, workdir)
+                        _check_cancelled(cancel_event)
+                else:
+                    _report(status, "OneDrive đã đăng nhập nhưng kiểm tra kết nối lỗi.", diagnostic_secrets)
+            else:
+                _report(status, f"Đăng nhập {label} thành công!", diagnostic_secrets)
+        else:
+            failure_status = f"Đăng nhập {label} chưa hoàn tất hoặc bị hủy (mã {returncode})."
+            _report(status, failure_status, diagnostic_secrets)
+            message = (
+                f"Đăng nhập {label} chưa thành công (mã {returncode}).\n\n"
+                f"Bạn có thể bấm lại '2. Đăng nhập {label}' để thử lại."
+            )
+            if detail:
+                message += "\n\nChi tiết từ rclone:\n" + detail
+            _report_oauth(status, message, diagnostic_secrets)
+    except OperationCancelled:
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    _kill_process_tree(proc)
+                    _bounded_wait(proc)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        raise
+    except Exception as exc:
+        if proc is not None and process_started:
+            try:
+                if proc.poll() is None:
+                    _kill_process_tree(proc)
+                    _bounded_wait(proc)
+            except Exception:
+                pass
+        _check_cancelled(cancel_event)
+        _cloud_failure(
+            status,
+            f"Đăng nhập {label} chưa thành công. Chi tiết: {scrub_diagnostic(exc, extra_secrets=extra_secrets)}",
+            extra_secrets,
+        )
+    finally:
+        _chmod_private(rclone_conf)
+        _chmod_private(oauth_client_file)
+        if output_file is not None:
+            try:
+                output_file.close()
+            except Exception:
+                pass
+        if error_file is not None:
+            try:
+                error_file.close()
+            except Exception:
+                pass
+        _process_callback(process_callback, None)
 
 
 # ---------------------------------------------------------------------------
