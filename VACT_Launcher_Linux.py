@@ -1365,11 +1365,19 @@ CLIENT_BOTH_MESSAGE = "Cần nhập đủ cả Client ID và Client Secret (ho�
 CLIENT_FORMAT_MESSAGE = "Client ID / Secret chỉ được chứa chữ, số, dấu chấm, gạch ngang và gạch dưới."
 
 
-def _chmod_private(path: Path) -> None:
+def _chmod_private(path: Path, required: bool = False) -> None:
+    """Set private permissions; optionally tolerate only an absent optional file."""
+    path = Path(path)
     try:
-        os.chmod(Path(path), 0o600)
-    except (OSError, ValueError):
-        pass
+        os.chmod(path, 0o600)
+        if os.name == "posix":
+            actual_mode = stat.S_IMODE(path.stat().st_mode)
+            if actual_mode != 0o600:
+                raise OSError("Private file permissions could not be verified") from None
+    except FileNotFoundError:
+        if required or os.path.lexists(path):
+            raise
+        return
 
 
 def _trimmed(value: object) -> str:
@@ -1466,10 +1474,10 @@ def save_oauth_client(oauth_client_file: Path, client_id: str, client_secret: st
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as temporary_file:
             fd = None
             json.dump(payload, temporary_file, ensure_ascii=False, separators=(",", ":"))
-        _chmod_private(Path(temporary_name))
+        _chmod_private(Path(temporary_name), required=True)
         os.replace(temporary_name, oauth_client_file)
         temporary_name = None
-        _chmod_private(oauth_client_file)
+        _chmod_private(oauth_client_file, required=True)
     finally:
         if fd is not None:
             try:
@@ -1659,9 +1667,9 @@ def start_cloud_login(
                 extra_secrets=extra_secrets,
             )
             return
-        _check_cancelled(cancel_event)
         if dialog_result is None:
             return
+        _check_cancelled(cancel_event)
         if not isinstance(dialog_result, dict):
             _cloud_failure(status, CLIENT_FORMAT_MESSAGE)
             return
@@ -1679,10 +1687,23 @@ def start_cloud_login(
                 return
 
         _check_cancelled(cancel_event)
-        if client_id:
-            save_oauth_client(oauth_client_file, client_id, client_secret)
-        else:
-            clear_saved_oauth_client(oauth_client_file)
+        persistence_secrets = _oauth_extra_secrets(oauth_client_file, rclone_conf, client_id, client_secret) + extra_secrets
+        try:
+            if client_id:
+                save_oauth_client(oauth_client_file, client_id, client_secret)
+            else:
+                clear_saved_oauth_client(oauth_client_file)
+        except OperationCancelled:
+            raise
+        except Exception as exc:
+            _check_cancelled(cancel_event)
+            _cloud_failure(
+                status,
+                "Đăng nhập Google Drive chưa hoàn tất. Không thể lưu/xóa Client ID riêng: "
+                + scrub_diagnostic(exc, extra_secrets=persistence_secrets),
+                persistence_secrets,
+            )
+            return
         extra_secrets = _oauth_extra_secrets(oauth_client_file, rclone_conf, client_id, client_secret)
 
     _check_cancelled(cancel_event)
@@ -1696,8 +1717,20 @@ def start_cloud_login(
         _cloud_failure(status, f"Không thể chuẩn bị thư mục cloud: {scrub_diagnostic(exc, extra_secrets=extra_secrets)}", extra_secrets)
         return
     _check_cancelled(cancel_event)
-    _chmod_private(rclone_conf)
-    _chmod_private(oauth_client_file)
+    try:
+        _chmod_private(rclone_conf)
+        _chmod_private(oauth_client_file)
+    except OperationCancelled:
+        raise
+    except Exception as exc:
+        _check_cancelled(cancel_event)
+        _cloud_failure(
+            status,
+            f"Đăng nhập {label} chưa hoàn tất. Không thể bảo vệ quyền truy cập file bí mật: {scrub_diagnostic(exc, extra_secrets=extra_secrets)}",
+            extra_secrets,
+        )
+        return
+    _check_cancelled(cancel_event)
 
     remote = get_rclone_remote_name(mode)
     profile = get_storage_profile(mode)
@@ -1711,7 +1744,7 @@ def start_cloud_login(
 
     if existing_type and existing_type != profile.remote_type.strip().lower():
         try:
-            run_rclone_sync(
+            delete_rc = run_rclone_sync(
                 rclone_exe,
                 rclone_conf,
                 workdir,
@@ -1721,6 +1754,7 @@ def start_cloud_login(
         except OperationCancelled:
             raise
         except Exception as exc:
+            _check_cancelled(cancel_event)
             _cloud_failure(
                 status,
                 f"Đăng nhập {label} chưa hoàn tất. Không thể xóa remote sai loại: {scrub_diagnostic(exc, extra_secrets=extra_secrets)}",
@@ -1728,6 +1762,13 @@ def start_cloud_login(
             )
             return
         _check_cancelled(cancel_event)
+        if delete_rc != 0:
+            _cloud_failure(
+                status,
+                f"Đăng nhập {label} chưa hoàn tất. Không thể xóa remote sai loại (mã {delete_rc}).",
+                extra_secrets,
+            )
+            return
 
     command = oauth_command(
         mode,
@@ -1749,6 +1790,7 @@ def start_cloud_login(
     output_file = None
     error_file = None
     process_started = False
+    operation_cancelled = False
     try:
         output_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
         error_file = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
@@ -1789,8 +1831,13 @@ def start_cloud_login(
                         "Chọn remote tên: vactcloud, type: onedrive."
                     )
                     _check_cancelled(cancel_event)
-                    if confirm is not None and confirm(scrub_diagnostic(message, max_chars=DIAGNOSTIC_LIMIT)):
-                        _check_cancelled(cancel_event)
+                    confirmed = (
+                        confirm(scrub_diagnostic(message, max_chars=DIAGNOSTIC_LIMIT))
+                        if confirm is not None
+                        else False
+                    )
+                    _check_cancelled(cancel_event)
+                    if confirmed:
                         terminal_command = [str(rclone_exe), "--config", str(rclone_conf), "config"]
                         _open_terminal(open_terminal, terminal_command, workdir)
                         _check_cancelled(cancel_event)
@@ -1809,6 +1856,7 @@ def start_cloud_login(
                 message += "\n\nChi tiết từ rclone:\n" + detail
             _report_oauth(status, message, diagnostic_secrets)
     except OperationCancelled:
+        operation_cancelled = True
         if proc is not None:
             try:
                 if proc.poll() is None:
@@ -1835,8 +1883,20 @@ def start_cloud_login(
             extra_secrets,
         )
     finally:
-        _chmod_private(rclone_conf)
-        _chmod_private(oauth_client_file)
+        try:
+            if os.path.lexists(rclone_conf):
+                _chmod_private(rclone_conf, required=True)
+            if os.path.lexists(oauth_client_file):
+                _chmod_private(oauth_client_file, required=True)
+        except Exception as chmod_exc:
+            if not operation_cancelled and not _is_cancelled(cancel_event):
+                _check_cancelled(cancel_event)
+                _cloud_failure(
+                    status,
+                    f"Đăng nhập {label} chưa hoàn tất. Không thể bảo vệ quyền truy cập file bí mật: "
+                    + scrub_diagnostic(chmod_exc, extra_secrets=extra_secrets),
+                    extra_secrets,
+                )
         if output_file is not None:
             try:
                 output_file.close()

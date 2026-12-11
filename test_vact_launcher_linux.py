@@ -2972,7 +2972,7 @@ class CloudLoginTests(unittest.TestCase):
         rclone_exe = root / "rclone dir" / "rclone"
         rclone_conf = root / "rclone dir" / "rclone.conf"
 
-        self.assertEqual(
+        self._check_equal_safe(
             launcher.oauth_command("dropbox", "vactcloud", rclone_exe, rclone_conf),
             [
                 str(rclone_exe),
@@ -2984,8 +2984,9 @@ class CloudLoginTests(unittest.TestCase):
                 "dropbox",
                 "config_is_local=true",
             ],
+            "dropbox argv mismatch",
         )
-        self.assertEqual(
+        self._check_equal_safe(
             launcher.oauth_command("onedrive", "vactcloud", rclone_exe, rclone_conf),
             [
                 str(rclone_exe),
@@ -2997,8 +2998,9 @@ class CloudLoginTests(unittest.TestCase):
                 "onedrive",
                 "config_is_local=true",
             ],
+            "onedrive argv mismatch",
         )
-        self.assertEqual(
+        self._check_equal_safe(
             launcher.oauth_command("gdrive", "gdrive", rclone_exe, rclone_conf),
             [
                 str(rclone_exe),
@@ -3011,8 +3013,9 @@ class CloudLoginTests(unittest.TestCase):
                 "scope=drive.file",
                 "config_is_local=true",
             ],
+            "google argv mismatch",
         )
-        self.assertEqual(
+        self._check_equal_safe(
             launcher.oauth_command(
                 "gdrive",
                 "gdrive",
@@ -3034,6 +3037,7 @@ class CloudLoginTests(unittest.TestCase):
                 "client_id=1234567890-abcxyz.apps.googleusercontent.com",
                 "client_secret=secret_123-.",
             ],
+            "google custom-client argv mismatch",
         )
 
         with self.assertRaises(ValueError):
@@ -3053,8 +3057,8 @@ class CloudLoginTests(unittest.TestCase):
             client_id="  client-id_1.2  ",
             client_secret="  secret_3.4-  ",
         )
-        self.assertIn("client_id=client-id_1.2", command)
-        self.assertIn("client_secret=secret_3.4-", command)
+        self._check_in_safe("client_id=client-id_1.2", command, "trimmed client ID missing")
+        self._check_in_safe("client_secret=secret_3.4-", command, "trimmed client secret missing")
         self.assertTrue(all("\"" not in arg for arg in command))
         self.assertTrue(all("'" not in arg for arg in command))
         self.assertEqual(launcher.CLIENT_ID_RE.pattern, r"^[A-Za-z0-9._-]+$")
@@ -3072,8 +3076,8 @@ class CloudLoginTests(unittest.TestCase):
             ("client-id", "secret$value"),
             ("client-id", "secret:value"),
         ]
-        for client_id, client_secret in invalid_pairs:
-            with self.subTest(client_id=client_id, client_secret=client_secret):
+        for index, (client_id, client_secret) in enumerate(invalid_pairs):
+            with self.subTest(index=index):
                 with self.assertRaises(ValueError):
                     launcher.oauth_command(
                         "gdrive",
@@ -3094,12 +3098,17 @@ class CloudLoginTests(unittest.TestCase):
                 "  client-id_1.2  ",
                 "  secret_3.4-  ",
             )
-            self.assertEqual(
+            self._check_equal_safe(
                 launcher.get_saved_oauth_client(oauth_client_file),
                 {"client_id": "client-id_1.2", "client_secret": "secret_3.4-"},
+                "saved Google client mismatch",
             )
             raw = json.loads(oauth_client_file.read_text(encoding="utf-8"))
-            self.assertEqual(raw, {"client_id": "client-id_1.2", "client_secret": "secret_3.4-"})
+            self._check_equal_safe(
+                raw,
+                {"client_id": "client-id_1.2", "client_secret": "secret_3.4-"},
+                "saved Google JSON mismatch",
+            )
             if os.name == "posix":
                 self.assertEqual(oauth_client_file.stat().st_mode & 0o777, 0o600)
 
@@ -3136,9 +3145,10 @@ class CloudLoginTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            self.assertEqual(
+            self._check_equal_safe(
                 launcher.get_rclone_drive_client(rclone_conf),
                 {"client_id": "drive-id", "client_secret": "drive-secret"},
+                "Rclone Google client mismatch",
             )
 
     def test_local_mode_rejects_without_process_and_directs_to_cloud(self):
@@ -3154,12 +3164,12 @@ class CloudLoginTests(unittest.TestCase):
                     root / "oauth_client.json",
                     status=status.append,
                 )
-            popen.assert_not_called()
+            self._check_not_called_safe(popen)
             rendered = "\n".join(status)
-            self.assertIn("Lưu local", rendered)
-            self.assertIn("Dropbox", rendered)
-            self.assertIn("OneDrive", rendered)
-            self.assertIn("Google Drive", rendered)
+            self._check_in_safe("Lưu local", rendered)
+            self._check_in_safe("Dropbox", rendered)
+            self._check_in_safe("OneDrive", rendered)
+            self._check_in_safe("Google Drive", rendered)
 
     def _cloud_paths(self, root):
         rclone_exe = root / "rclone dir" / "rclone"
@@ -3226,9 +3236,10 @@ class CloudLoginTests(unittest.TestCase):
                     else:
                         delete_remote.assert_not_called()
                     argv, kwargs = popen_calls[0]
-                    self.assertEqual(
+                    self._check_equal_safe(
                         argv,
                         launcher.oauth_command("dropbox", "vactcloud", rclone_exe, rclone_conf),
+                        "Dropbox process argv mismatch",
                     )
                     self.assertEqual(kwargs["cwd"], workdir)
                     self.assertIs(kwargs["shell"], False)
@@ -3240,8 +3251,8 @@ class CloudLoginTests(unittest.TestCase):
                     self.assertTrue(hasattr(kwargs["stderr"], "seek"))
                     self.assertEqual(process_events[0].pid, 12345)
                     self.assertIsNone(process_events[-1])
-                    self.assertIn("Đang mở trình duyệt", "\n".join(statuses))
-                    self.assertIn("Đăng nhập Dropbox thành công!", statuses)
+                    self._check_in_safe("Đang mở trình duyệt", "\n".join(statuses))
+                    self._check_in_safe("Đăng nhập Dropbox thành công!", statuses)
 
     def test_oauth_output_and_error_are_scrubbed_and_last_500_after_scrub(self):
         secret = "google-client-secret-value"
@@ -3251,17 +3262,17 @@ class CloudLoginTests(unittest.TestCase):
         detail = launcher._oauth_detail("e" * 600, "", known_secrets)
         self.assertEqual(detail, "e" * 500)
         scrubbed_then_bounded = launcher._oauth_detail("e" * 600 + secret, "", known_secrets)
-        self.assertEqual(scrubbed_then_bounded, "e" * 490 + "[REDACTED]")
-        self.assertNotIn(secret, scrubbed_then_bounded)
+        self._check_equal_safe(scrubbed_then_bounded, "e" * 490 + "[REDACTED]", "scrubbed output boundary mismatch")
+        self._check_not_in_safe(secret, scrubbed_then_bounded)
 
         noisy = launcher._oauth_detail(
             "safe stdout client_secret=" + secret,
             "safe stderr password=stderr-secret client_secret=" + secret,
             known_secrets,
         )
-        self.assertNotIn(secret, noisy)
-        self.assertNotIn("stderr-secret", noisy)
-        self.assertIn("[REDACTED]", noisy)
+        self._check_not_in_safe(secret, noisy)
+        self._check_not_in_safe("stderr-secret", noisy)
+        self._check_in_safe("[REDACTED]", noisy)
         self.assertLessEqual(len(noisy), launcher.DIAGNOSTIC_LIMIT)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -3298,11 +3309,11 @@ class CloudLoginTests(unittest.TestCase):
 
             rendered = "\n".join(status)
             self.assertTrue(all(len(message) <= launcher.DIAGNOSTIC_LIMIT for message in status))
-            self.assertNotIn(secret, rendered)
-            self.assertNotIn("stderr-secret", rendered)
-            self.assertIn("mã 7", rendered)
-            self.assertIn("Chi tiết từ rclone", rendered)
-            self.assertIn("[REDACTED]", rendered)
+            self._check_not_in_safe(secret, rendered)
+            self._check_not_in_safe("stderr-secret", rendered)
+            self._check_in_safe("mã 7", rendered)
+            self._check_in_safe("Chi tiết từ rclone", rendered)
+            self._check_in_safe("[REDACTED]", rendered)
 
     def test_google_client_accept_blank_partial_invalid_and_cancel_without_side_effects(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3331,8 +3342,8 @@ class CloudLoginTests(unittest.TestCase):
                             show_drive_client_dialog=lambda result=dialog_result: result,
                             status=lambda _message: None,
                         )
-                    popen.assert_not_called()
-                    self.assertEqual(oauth_client_file.read_bytes(), before)
+                    self._check_not_called_safe(popen)
+                    self._check_equal_safe(oauth_client_file.read_bytes(), before, "saved Google client changed")
 
             with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=AssertionError("process launched")) as popen:
                 launcher.start_cloud_login(
@@ -3343,7 +3354,7 @@ class CloudLoginTests(unittest.TestCase):
                     oauth_client_file,
                     show_drive_client_dialog=lambda: None,
                 )
-            popen.assert_not_called()
+            self._check_not_called_safe(popen)
             self.assertTrue(oauth_client_file.exists())
 
     def test_google_blank_dialog_clears_saved_and_valid_dialog_saves_trimmed_client(self):
@@ -3374,8 +3385,8 @@ class CloudLoginTests(unittest.TestCase):
                             show_drive_client_dialog=lambda: {"client_id": "  ", "client_secret": ""},
                         )
             self.assertFalse(oauth_client_file.exists())
-            self.assertNotIn("client_id=", popen_calls[0])
-            self.assertNotIn("client_secret=", popen_calls[0])
+            self.assertTrue(all(not arg.startswith("client_id=") for arg in popen_calls[0]))
+            self.assertTrue(all(not arg.startswith("client_secret=") for arg in popen_calls[0]))
 
             with unittest.mock.patch.object(launcher, "get_config_remote_type", return_value="drive"):
                 with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=fake_popen):
@@ -3392,9 +3403,13 @@ class CloudLoginTests(unittest.TestCase):
                             },
                         )
             saved = launcher.get_saved_oauth_client(oauth_client_file)
-            self.assertEqual(saved, {"client_id": "client-id_1.2", "client_secret": "secret_3.4-"})
-            self.assertIn("client_id=client-id_1.2", popen_calls[-1])
-            self.assertIn("client_secret=secret_3.4-", popen_calls[-1])
+            self._check_equal_safe(
+                saved,
+                {"client_id": "client-id_1.2", "client_secret": "secret_3.4-"},
+                "trimmed saved Google client mismatch",
+            )
+            self._check_in_safe("client_id=client-id_1.2", popen_calls[-1], "custom client ID missing")
+            self._check_in_safe("client_secret=secret_3.4-", popen_calls[-1], "custom client secret missing")
 
     def test_cancelled_google_dialog_and_cancel_event_are_noop(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3424,7 +3439,7 @@ class CloudLoginTests(unittest.TestCase):
                         cancel_event=cancelled,
                         show_drive_client_dialog=forbidden,
                     )
-            forbidden.assert_not_called()
+            self._check_not_called_safe(forbidden)
 
     def test_cancel_kills_oauth_process_tree_and_clears_callback(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3513,9 +3528,9 @@ class CloudLoginTests(unittest.TestCase):
                         cancel_event=None,
                     )
                     if connection_result.exists:
-                        self.assertIn("Đăng nhập OneDrive thành công!", statuses)
+                        self._check_in_safe("Đăng nhập OneDrive thành công!", statuses)
                     elif expect_open:
-                        self.assertIn("OneDrive đã đăng nhập nhưng chưa chọn drive.", statuses)
+                        self._check_in_safe("OneDrive đã đăng nhập nhưng chưa chọn drive.", statuses)
                         self.assertEqual(len(opened), 1)
                         command = opened[0]
                         self.assertEqual(command[0], str(rclone_exe))
@@ -3524,7 +3539,7 @@ class CloudLoginTests(unittest.TestCase):
                         self.assertTrue(any("vactcloud" in message for message in confirm_messages))
                         self.assertTrue(any("onedrive" in message for message in confirm_messages))
                     else:
-                        self.assertIn("OneDrive đã đăng nhập nhưng kiểm tra kết nối lỗi.", statuses)
+                        self._check_in_safe("OneDrive đã đăng nhập nhưng kiểm tra kết nối lỗi.", statuses)
                         self.assertEqual(opened, [])
 
     def test_google_setup_guide_url_and_open_guide(self):
@@ -3532,6 +3547,338 @@ class CloudLoginTests(unittest.TestCase):
         launcher.open_google_client_guide(opened.append)
         self.assertEqual(opened, ["https://rclone.org/drive/#making-your-own-client-id"])
         self.assertEqual(launcher.GOOGLE_CLIENT_GUIDE_URL, opened[0])
+
+    def _check_equal_safe(self, actual, expected, message="value mismatch"):
+        if actual != expected:
+            self.fail(message)
+
+    def _check_in_safe(self, needle, haystack, message="required value missing"):
+        if needle not in haystack:
+            self.fail(message)
+
+    def _check_not_in_safe(self, needle, haystack, message="forbidden value leaked"):
+        if needle in haystack:
+            self.fail(message)
+
+    def _check_not_called_safe(self, mock_obj, message="process launched"):
+        if mock_obj.called:
+            self.fail(message)
+
+    def test_google_persistence_failures_are_scrubbed_bounded_and_stop_oauth(self):
+        injected_secret = "dialog-secret-value"
+        injected_client_id = "dialog-client-id"
+        for persistence_name, dialog_result in (
+            (
+                "save_oauth_client",
+                {"client_id": injected_client_id, "client_secret": injected_secret},
+            ),
+            ("clear_saved_oauth_client", {"client_id": "", "client_secret": ""}),
+        ):
+            with self.subTest(persistence=persistence_name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    rclone_exe, rclone_conf, workdir, oauth_client_file = self._cloud_paths(Path(tmp))
+                    status = []
+                    raw_error = OSError("client_secret=" + injected_secret + " " + "x" * 600)
+                    with unittest.mock.patch.object(launcher, persistence_name, side_effect=raw_error):
+                        with unittest.mock.patch.object(launcher, "get_config_remote_type", return_value="drive"):
+                            with unittest.mock.patch.object(
+                                launcher.subprocess,
+                                "Popen",
+                                side_effect=AssertionError("process launched"),
+                            ) as popen:
+                                try:
+                                    launcher.start_cloud_login(
+                                        "gdrive",
+                                        rclone_exe,
+                                        rclone_conf,
+                                        workdir,
+                                        oauth_client_file,
+                                        status=status.append,
+                                        show_drive_client_dialog=lambda result=dialog_result: result,
+                                    )
+                                except Exception:
+                                    self.fail("Google persistence exception was not converted to scrubbed output")
+                    self._check_not_called_safe(popen)
+                    rendered = "\n".join(status)
+                    self.assertTrue(all(len(message) <= launcher.DIAGNOSTIC_LIMIT for message in status))
+                    for leaked_index, leaked in enumerate((injected_secret, injected_client_id, "client_secret=" + injected_secret)):
+                        self._check_not_in_safe(leaked, rendered, f"forbidden value leaked at index {leaked_index}")
+
+    def test_google_persistence_cancellation_and_cancel_event_are_not_swallowed(self):
+        for persistence_name in ("save_oauth_client", "clear_saved_oauth_client"):
+            for cancellation_kind in ("operation", "event"):
+                with self.subTest(persistence=persistence_name, cancellation=cancellation_kind):
+                    with tempfile.TemporaryDirectory() as tmp:
+                        rclone_exe, rclone_conf, workdir, oauth_client_file = self._cloud_paths(Path(tmp))
+                        cancel_event = threading.Event()
+                        dialog_result = (
+                            {"client_id": "client-id", "client_secret": "client-secret"}
+                            if persistence_name == "save_oauth_client"
+                            else {"client_id": "", "client_secret": ""}
+                        )
+
+                        if cancellation_kind == "operation":
+                            failure = OperationCancelled()
+                        else:
+                            def failure(*args, **kwargs):
+                                cancel_event.set()
+                                raise OSError("persistence failed")
+
+                        with unittest.mock.patch.object(launcher, persistence_name, side_effect=failure):
+                            with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=AssertionError("process launched")) as popen:
+                                try:
+                                    launcher.start_cloud_login(
+                                        "gdrive",
+                                        rclone_exe,
+                                        rclone_conf,
+                                        workdir,
+                                        oauth_client_file,
+                                        cancel_event=cancel_event,
+                                        show_drive_client_dialog=lambda result=dialog_result: result,
+                                    )
+                                except OperationCancelled:
+                                    pass
+                                except Exception:
+                                    self.fail("cancellation was not re-raised")
+                                else:
+                                    self.fail("cancellation was swallowed")
+                        self._check_not_called_safe(popen)
+
+    def test_chmod_private_required_optional_and_posix_mode_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "missing-secret"
+            try:
+                launcher._chmod_private(missing, required=False)
+            except Exception:
+                self.fail("missing optional file was not accepted")
+            try:
+                launcher._chmod_private(missing, required=True)
+                self.fail("missing required file was accepted")
+            except OSError:
+                pass
+            except Exception:
+                self.fail("missing required file did not raise OSError")
+
+            secret_file = Path(tmp) / "oauth_client.json"
+            secret_file.write_text("{}", encoding="utf-8")
+            try:
+                launcher._chmod_private(secret_file, required=True)
+                mode = secret_file.stat().st_mode & 0o777
+                if os.name == "posix" and mode != 0o600:
+                    self.fail("private permissions were not applied")
+            except OSError:
+                self.fail("private permission setup failed")
+
+        if os.name == "posix":
+            with tempfile.TemporaryDirectory() as tmp:
+                secret_file = Path(tmp) / "oauth_client.json"
+                secret_file.write_text("{}", encoding="utf-8")
+                secret_file.chmod(0o644)
+                with unittest.mock.patch.object(launcher.os, "chmod", return_value=None):
+                    try:
+                        launcher._chmod_private(secret_file, required=True)
+                        self.fail("unverified permissions were accepted")
+                    except OSError:
+                        pass
+                    except Exception:
+                        self.fail("permission mismatch did not raise OSError")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            secret_file = Path(tmp) / "oauth_client.json"
+            secret_file.write_text("{}", encoding="utf-8")
+            with unittest.mock.patch.object(launcher.os, "chmod", side_effect=OSError("permission-secret")):
+                try:
+                    launcher._chmod_private(secret_file, required=True)
+                    self.fail("chmod failure was swallowed")
+                except OSError:
+                    pass
+                except Exception:
+                    self.fail("chmod failure did not raise OSError")
+
+    def test_save_oauth_client_required_permissions_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            oauth_client_file = Path(tmp) / "oauth_client.json"
+            with unittest.mock.patch.object(launcher.os, "chmod", side_effect=OSError("permission-secret")):
+                try:
+                    launcher.save_oauth_client(oauth_client_file, "client-id", "client-secret")
+                    self.fail("save succeeded without verified private permissions")
+                except OSError:
+                    pass
+                except Exception:
+                    self.fail("save permission failure did not raise OSError")
+
+    def test_fresh_secret_files_optional_then_chmod_after_creation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rclone_exe, rclone_conf, workdir, oauth_client_file = self._cloud_paths(Path(tmp))
+            rclone_conf.unlink()
+            if oauth_client_file.exists():
+                oauth_client_file.unlink()
+
+            class FakeProc:
+                pid = 1
+                returncode = 0
+                def poll(self): return 0
+                def wait(self, timeout=None):
+                    rclone_conf.write_text("[vactcloud]\ntype = dropbox\n", encoding="utf-8")
+                    oauth_client_file.write_text("{}", encoding="utf-8")
+                    if os.name == "posix":
+                        rclone_conf.chmod(0o644)
+                        oauth_client_file.chmod(0o644)
+                    return 0
+
+            with unittest.mock.patch.object(launcher, "get_config_remote_type", return_value="dropbox"):
+                with unittest.mock.patch.object(launcher.subprocess, "Popen", return_value=FakeProc()):
+                    with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                        launcher.start_cloud_login(
+                            "dropbox",
+                            rclone_exe,
+                            rclone_conf,
+                            workdir,
+                            oauth_client_file,
+                        )
+
+            self.assertTrue(rclone_conf.is_file())
+            self.assertTrue(oauth_client_file.is_file())
+            if os.name == "posix":
+                self.assertEqual(rclone_conf.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(oauth_client_file.stat().st_mode & 0o777, 0o600)
+
+    def test_failed_remote_type_deletion_stops_before_oauth(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rclone_exe, rclone_conf, workdir, oauth_client_file = self._cloud_paths(Path(tmp))
+            rclone_conf.write_text("[vactcloud]\ntype = drive\nclient_secret = diagnostic-secret\n", encoding="utf-8")
+            secret = "delete-diagnostic-secret"
+            status = []
+            with unittest.mock.patch.object(launcher, "get_config_remote_type", return_value="drive"):
+                with unittest.mock.patch.object(
+                    launcher,
+                    "run_rclone_sync",
+                    return_value=1,
+                ) as delete_remote:
+                    with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=AssertionError("process launched")) as popen:
+                        launcher.start_cloud_login(
+                            "dropbox",
+                            rclone_exe,
+                            rclone_conf,
+                            workdir,
+                            oauth_client_file,
+                            status=status.append,
+                        )
+            delete_remote.assert_called_once()
+            self._check_not_called_safe(popen)
+            rendered = "\n".join(status)
+            self.assertTrue(all(len(message) <= launcher.DIAGNOSTIC_LIMIT for message in status))
+            self._check_not_in_safe("diagnostic-secret", rendered)
+            self._check_not_in_safe(secret, rendered)
+
+    def test_failed_remote_type_deletion_diagnostic_is_bounded_and_scrubbed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rclone_exe, rclone_conf, workdir, oauth_client_file = self._cloud_paths(Path(tmp))
+            secret = "delete-diagnostic-secret"
+            rclone_conf.write_text("[vactcloud]\ntype = drive\nclient_secret = " + secret + "\n", encoding="utf-8")
+            status = []
+            with unittest.mock.patch.object(launcher, "get_config_remote_type", return_value="drive"):
+                with unittest.mock.patch.object(launcher, "run_rclone_sync", return_value=1):
+                    with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=AssertionError("process launched")) as popen:
+                        launcher.start_cloud_login(
+                            "dropbox",
+                            rclone_exe,
+                            rclone_conf,
+                            workdir,
+                            oauth_client_file,
+                            status=status.append,
+                        )
+            self._check_not_called_safe(popen)
+            rendered = "\n".join(status)
+            self.assertTrue(all(len(message) <= launcher.DIAGNOSTIC_LIMIT for message in status))
+            self._check_not_in_safe(secret, rendered)
+
+    def test_cancelled_google_dialog_returns_when_cancel_event_is_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rclone_exe, rclone_conf, workdir, oauth_client_file = self._cloud_paths(Path(tmp))
+            cancel_event = threading.Event()
+            original_saved = b'{"client_id":"saved","client_secret":"saved-secret"}'
+            oauth_client_file.write_bytes(original_saved)
+
+            def cancelled_dialog():
+                cancel_event.set()
+                return None
+
+            with unittest.mock.patch.object(launcher.subprocess, "Popen", side_effect=AssertionError("process launched")) as popen:
+                with unittest.mock.patch.object(launcher, "get_config_remote_type", side_effect=AssertionError("remote inspected")) as remote_type:
+                    with unittest.mock.patch.object(launcher, "clear_saved_oauth_client", side_effect=AssertionError("saved changed")) as clear_saved:
+                        launcher.start_cloud_login(
+                            "gdrive",
+                            rclone_exe,
+                            rclone_conf,
+                            workdir,
+                            oauth_client_file,
+                            cancel_event=cancel_event,
+                            show_drive_client_dialog=cancelled_dialog,
+                        )
+            self._check_not_called_safe(popen)
+            remote_type.assert_not_called()
+            clear_saved.assert_not_called()
+            self._check_equal_safe(oauth_client_file.read_bytes(), original_saved, "saved Google client changed")
+
+    def test_onedrive_confirm_false_then_cancel_event_set_is_cancelled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rclone_exe, rclone_conf, workdir, oauth_client_file = self._cloud_paths(Path(tmp))
+            cancel_event = threading.Event()
+            opened = []
+
+            class FakeProc:
+                pid = 1
+                returncode = 0
+                def poll(self): return 0
+                def wait(self, timeout=None): return 0
+
+            def confirm(_message):
+                cancel_event.set()
+                return False
+
+            recovery = launcher.RemoteFileStatus(
+                False,
+                True,
+                1,
+                "drive_id and drive_type need to be set",
+                "vactcloud:",
+            )
+            with unittest.mock.patch.object(launcher, "get_config_remote_type", return_value="onedrive"):
+                with unittest.mock.patch.object(launcher.subprocess, "Popen", return_value=FakeProc()):
+                    with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                        with unittest.mock.patch.object(launcher, "test_cloud_connection", return_value=recovery):
+                            try:
+                                launcher.start_cloud_login(
+                                    "onedrive",
+                                    rclone_exe,
+                                    rclone_conf,
+                                    workdir,
+                                    oauth_client_file,
+                                    cancel_event=cancel_event,
+                                    confirm=confirm,
+                                    open_terminal=opened.append,
+                                )
+                            except OperationCancelled:
+                                pass
+                            else:
+                                self.fail("cancelled confirmation returned normally")
+            self.assertEqual(opened, [])
+
+    def test_cloud_oauth_secret_files_are_gitignored(self):
+        git = shutil.which("git")
+        if git is None:
+            self.skipTest("git unavailable")
+        for name in ("oauth_client.json", "rclone.conf", "rclone/oauth_client.json", "rclone/rclone.conf", "VACT-Portable/rclone/oauth_client.json"):
+            with self.subTest(name=name):
+                result = subprocess.run(
+                    [git, "check-ignore", "-q", name],
+                    cwd=ROOT,
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                self.assertEqual(result.returncode, 0, name)
 
 
 def _value_for(env_text, key):

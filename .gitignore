@@ -11,3 +11,5 @@ __pycache__/
 .DS_Store
 *.bak*
 VACT-Portable/
+**/oauth_client.json
+**/rclone.conf
