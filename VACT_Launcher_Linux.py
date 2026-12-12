@@ -2,6 +2,7 @@ import base64
 import fnmatch
 import ipaddress
 import json
+import math
 import os
 import platform
 import re
@@ -637,6 +638,19 @@ def _is_cancelled(cancel_event: threading.Event | None) -> bool:
     return cancel_event is not None and cancel_event.is_set()
 
 
+def _finite_timeout(value: object, default: float = 0.0) -> float:
+    try:
+        result = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        try:
+            result = float(default)
+        except (TypeError, ValueError, OverflowError):
+            result = 0.0
+    if not math.isfinite(result):
+        return 0.0
+    return max(0.0, result)
+
+
 def sqlite_checkpoint(db_path: Path) -> bool:
     db_path = Path(db_path)
     checkpoint_ok = False
@@ -1047,16 +1061,26 @@ def _close_quietly(resource: object) -> None:
 def _server_output(output: Iterable[str], log_stream: object, extra_secrets: Iterable[str] = ()) -> None:
     secrets = [secret for secret in (extra_secrets or []) if isinstance(secret, str) and secret]
     try:
-        for raw_line in output or ():
-            try:
-                scrubbed = scrub_diagnostic(raw_line, extra_secrets=secrets, max_chars=None)
-            except Exception:
-                scrubbed = REDACTED
-            try:
-                log_stream.write(scrubbed)  # type: ignore[attr-defined]
-                log_stream.flush()  # type: ignore[attr-defined]
-            except Exception:
-                pass
+        read = getattr(output, "read", None)
+        if callable(read):
+            raw = read()
+        elif output:
+            raw = "".join(output)
+        else:
+            raw = ""
+        if raw is None:
+            raw = ""
+        elif not isinstance(raw, str):
+            raw = str(raw)
+        try:
+            scrubbed = scrub_diagnostic(raw, extra_secrets=secrets, max_chars=None)
+        except Exception:
+            scrubbed = REDACTED
+        try:
+            log_stream.write(scrubbed)  # type: ignore[attr-defined]
+            log_stream.flush()  # type: ignore[attr-defined]
+        except Exception:
+            pass
     except Exception:
         pass
     finally:
@@ -1135,7 +1159,7 @@ def test_server_responding(url: str = "http://127.0.0.1:8000/", timeout: float =
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         response = None
         try:
-            response = opener.open(request, timeout=timeout)
+            response = opener.open(request, timeout=_finite_timeout(timeout, 1.2))
             return True
         finally:
             _close_quietly(response)
@@ -1155,10 +1179,7 @@ def wait_server_ready(
     server_proc: subprocess.Popen[str] | None = None,
 ) -> str:
     started = time.monotonic()
-    try:
-        timeout_seconds = max(0.0, float(timeout_seconds))
-    except (TypeError, ValueError):
-        timeout_seconds = 60.0
+    timeout_seconds = _finite_timeout(timeout_seconds, 60.0)
     deadline = started + timeout_seconds
     next_status_at = 0.0
 
@@ -1222,6 +1243,82 @@ def _kill_process_group(proc: subprocess.Popen, sig: int) -> bool:
         return False
 
 
+def _process_group_exists(pgid: int) -> bool:
+    try:
+        pgid = int(pgid)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if pgid <= 0 or os.name != "posix":
+        return False
+
+    proc_root = Path("/proc")
+    try:
+        has_proc = proc_root.is_dir()
+    except OSError:
+        has_proc = False
+    if has_proc:
+        try:
+            entries = list(proc_root.iterdir())
+        except OSError:
+            entries = []
+        scan_complete = bool(entries)
+        for proc_dir in entries:
+            if not proc_dir.name.isdigit():
+                continue
+            try:
+                stat_text = (proc_dir / "stat").read_text(encoding="utf-8", errors="replace")
+                close_paren = stat_text.rfind(")")
+                fields = stat_text[close_paren + 1 :].split()
+                if len(fields) <= 2:
+                    continue
+                if fields[0] == "Z":
+                    continue
+                if int(fields[2]) == pgid:
+                    return True
+            except (OSError, ValueError, UnicodeError):
+                continue
+        if scan_complete:
+            return False
+
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    except Exception:
+        return False
+
+
+def _leader_running(proc: subprocess.Popen) -> bool:
+    try:
+        return proc.poll() is None
+    except Exception:
+        return False
+
+
+def _remaining_process_group(proc: subprocess.Popen, pgid: int) -> bool:
+    if _leader_running(proc):
+        return True
+    return _process_group_exists(pgid)
+
+
+def _wait_for_process_group_exit(pgid: int, timeout: float = 1.0) -> bool:
+    timeout = _finite_timeout(timeout, 1.0)
+    if not _process_group_exists(pgid):
+        return True
+    deadline = time.monotonic() + timeout
+    while True:
+        if not _process_group_exists(pgid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+
+
 def _close_after_kill(proc: subprocess.Popen) -> None:
     _close_quietly(getattr(proc, "stdout", None))
     try:
@@ -1235,60 +1332,80 @@ def _close_after_kill(proc: subprocess.Popen) -> None:
 def terminate_process_tree(proc: subprocess.Popen, timeout: float = 3) -> None:
     if proc is None:
         return
+    pid = getattr(proc, "pid", None)
+    if pid is None:
+        return
     try:
-        pid = getattr(proc, "pid", None)
-        if pid is None:
-            return
+        pid = int(pid)
+    except (TypeError, ValueError, OverflowError):
+        return
+    if pid <= 0:
+        return
+    try:
         if proc.poll() is not None:
             return
     except Exception:
-        pid = getattr(proc, "pid", None)
-        if pid is None:
-            return
+        pass
 
-    try:
-        timeout = max(0.0, float(timeout))
-    except (TypeError, ValueError):
-        timeout = 3.0
-
+    graceful_timeout = _finite_timeout(timeout, 3.0)
+    kill_wait = 1.0
     sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
-    term_sent = False
-    if os.name == "posix":
-        term_sent = _kill_process_group(proc, signal.SIGTERM)
-    if not term_sent:
-        _fallback_terminate(proc)
 
-    try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        # The process may have exited between SIGTERM and escalation. Never signal a reused PID.
+    if os.name == "posix":
+        deadline = time.monotonic() + graceful_timeout
+        if not _kill_process_group(proc, signal.SIGTERM):
+            _fallback_terminate(proc)
         try:
-            if proc.poll() is not None:
-                _close_after_kill(proc)
-                return
+            proc.wait(timeout=graceful_timeout)
         except Exception:
+            # Leader exits and kill errors are checked against remaining process-group state.
             pass
-        killed = False
-        if os.name == "posix":
+
+        if _process_group_exists(pid):
+            remaining = max(0.0, deadline - time.monotonic())
+            _wait_for_process_group_exit(pid, remaining)
+
+        # Check both leader and children; parent exit does not prove group exit.
+        if _remaining_process_group(proc, pid):
             killed = _kill_process_group(proc, sigkill)
-        if not killed:
-            _fallback_kill(proc)
+            if not killed:
+                _fallback_kill(proc)
+            _wait_for_process_group_exit(pid, kill_wait)
+            try:
+                proc.wait(timeout=kill_wait)
+            except Exception:
+                _fallback_kill(proc)
+                try:
+                    proc.wait(timeout=kill_wait)
+                except Exception:
+                    pass
+        else:
+            try:
+                proc.wait(timeout=kill_wait)
+            except Exception:
+                pass
+    else:
         try:
-            proc.wait(timeout=1)
+            proc.wait(timeout=graceful_timeout)
         except subprocess.TimeoutExpired:
             _fallback_kill(proc)
             try:
-                proc.wait(timeout=1)
+                proc.wait(timeout=kill_wait)
+            except subprocess.TimeoutExpired:
+                _fallback_kill(proc)
+                try:
+                    proc.wait(timeout=kill_wait)
+                except Exception:
+                    pass
             except Exception:
                 pass
         except Exception:
-            pass
-    except Exception:
-        _fallback_kill(proc)
-        try:
-            proc.wait(timeout=1)
-        except Exception:
-            pass
+            _fallback_kill(proc)
+            try:
+                proc.wait(timeout=kill_wait)
+            except Exception:
+                pass
+
     _close_after_kill(proc)
 
 
@@ -1298,11 +1415,13 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
         pid = getattr(proc, "pid", None)
         if pid is None:
             return
-        try:
-            if proc.poll() is not None:
+        poll = getattr(proc, "poll", None)
+        if callable(poll):
+            try:
+                if poll() is not None:
+                    return
+            except Exception:
                 return
-        except Exception:
-            pass
     except Exception:
         return
 
@@ -1319,8 +1438,9 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
 
 
 def _bounded_wait(proc: subprocess.Popen) -> None:
+    kill_wait = _finite_timeout(_PROCESS_KILL_WAIT, 5.0)
     try:
-        proc.wait(timeout=_PROCESS_KILL_WAIT)
+        proc.wait(timeout=kill_wait)
         return
     except Exception:
         try:
@@ -1328,7 +1448,7 @@ def _bounded_wait(proc: subprocess.Popen) -> None:
         except Exception:
             pass
     try:
-        proc.wait(timeout=_PROCESS_KILL_WAIT)
+        proc.wait(timeout=kill_wait)
     except Exception:
         pass
 
@@ -1339,7 +1459,7 @@ def _wait_for_process(
     timeout: float | None,
 ) -> int:
     started = time.monotonic()
-    deadline = None if timeout is None else started + max(0.0, float(timeout))
+    deadline = None if timeout is None else started + _finite_timeout(timeout, 0.0)
 
     while True:
         if _is_cancelled(cancel_event):

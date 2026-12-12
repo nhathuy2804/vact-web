@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 from dataclasses import FrozenInstanceError
@@ -3965,6 +3966,48 @@ class ServerLifecycleTests(unittest.TestCase):
             if output_reader.call_args is not None:
                 output_reader.call_args.args[1].close()
 
+    def test_server_output_scrubs_multiline_secrets_in_raw_and_returned_log(self):
+        class Sink:
+            def __init__(self):
+                self.parts = []
+
+            def write(self, text):
+                self.parts.append(text)
+
+            def flush(self):
+                pass
+
+            def close(self):
+                pass
+
+        sink = Sink()
+        launcher._server_output(iter(["alpha\n", "beta\n", "safe\n"]), sink, ["alpha\nbeta"])
+        written = "".join(sink.parts)
+        self.assertNotIn("alpha", written)
+        self.assertNotIn("beta", written)
+        self.assertIn("safe", written)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = Path(tmp) / "vact_server.log"
+            with log_file.open("w", encoding="utf-8", errors="replace") as output_log:
+                launcher._server_output(iter(["alpha\n", "beta\n", "safe\n"]), output_log, ["alpha\nbeta"])
+            raw = log_file.read_text(encoding="utf-8")
+            tail = launcher.get_log_tail(log_file)
+        self.assertNotIn("alpha", raw)
+        self.assertNotIn("beta", raw)
+        self.assertNotIn("alpha", tail)
+        self.assertNotIn("beta", tail)
+        self.assertIn("safe", raw)
+        self.assertIn("safe", tail)
+
+    def test_read_env_supplies_multiline_private_key_without_printing_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text('PRIVATE_KEY="alpha\\nbeta"\nUNRELATED=safe\n', encoding="utf-8")
+            secrets = launcher._sensitive_env_values(launcher._read_env(env_file))
+        self.assertIn("alpha\nbeta", secrets)
+        self.assertNotIn("safe", secrets)
+
     def test_server_output_scrubs_complete_lines_flushes_and_closes(self):
         class Sink:
             def __init__(self):
@@ -4002,7 +4045,7 @@ class ServerLifecycleTests(unittest.TestCase):
         self.assertNotIn("secret-token", written)
         self.assertIn(REDACTED, written)
         self.assertIn("safe tail\n", written)
-        self.assertGreaterEqual(sink.flushes, 3)
+        self.assertGreaterEqual(sink.flushes, 1)
         self.assertTrue(source.closed)
         self.assertTrue(sink.closed)
 
@@ -4097,10 +4140,11 @@ class ServerLifecycleTests(unittest.TestCase):
         proc.poll.return_value = None
         proc.wait.side_effect = [subprocess.TimeoutExpired("uvicorn", 1), 0]
         with unittest.mock.patch.object(launcher.os, "name", "posix"):
-            with unittest.mock.patch.object(killpg_target, killpg_name, create=create, return_value=None) as killpg:
-                launcher.terminate_process_tree(proc, timeout=0.01)
+            with unittest.mock.patch.object(launcher, "_process_group_exists", return_value=False):
+                with unittest.mock.patch.object(killpg_target, killpg_name, create=create, return_value=None) as killpg:
+                    launcher.terminate_process_tree(proc, timeout=0.01)
         self.assertEqual(
-            killpg.call_args_list,
+            [call for call in killpg.call_args_list if call.args[1] != 0],
             [unittest.mock.call(4242, launcher.signal.SIGTERM), unittest.mock.call(4242, sigkill)],
         )
 
@@ -4124,6 +4168,51 @@ class ServerLifecycleTests(unittest.TestCase):
         proc.terminate.assert_called()
         proc.kill.assert_called()
 
+    def test_nonfinite_readiness_timeouts_are_bounded(self):
+        proc = unittest.mock.Mock()
+        proc.poll.return_value = None
+        for bad_timeout in (float("inf"), float("nan"), float("-inf")):
+            with self.subTest(timeout=bad_timeout):
+                with unittest.mock.patch.object(launcher, "test_server_responding", return_value=False):
+                    with unittest.mock.patch.object(launcher.time, "sleep") as sleep:
+                        result = launcher.wait_server_ready(timeout_seconds=bad_timeout, server_proc=proc)
+                self.assertEqual(result, "timeout")
+                sleep.assert_not_called()
+
+    def test_nonfinite_terminate_timeouts_use_finite_graceful_and_kill_waits(self):
+        for bad_timeout in (float("inf"), float("nan"), float("-inf")):
+            with self.subTest(timeout=bad_timeout):
+                proc = unittest.mock.Mock()
+                proc.pid = 4242
+                proc.poll.return_value = None
+                proc.wait.return_value = 0
+                with unittest.mock.patch.object(launcher.os, "name", "posix"):
+                    with unittest.mock.patch.object(launcher.os, "killpg", create=True):
+                        with unittest.mock.patch.object(launcher, "_process_group_exists", return_value=False):
+                            launcher.terminate_process_tree(proc, timeout=bad_timeout)
+                wait_timeouts = [call.kwargs["timeout"] for call in proc.wait.call_args_list]
+                self.assertTrue(wait_timeouts)
+                for value in wait_timeouts:
+                    self.assertIsInstance(value, float)
+                    self.assertTrue(value == value)
+                    self.assertNotIn(value, (float("inf"), float("-inf")))
+                    self.assertGreaterEqual(value, 0.0)
+
+    def test_kill_wait_timeout_is_finite_after_nonfinite_graceful_timeout(self):
+        proc = unittest.mock.Mock()
+        proc.pid = 4242
+        proc.poll.return_value = None
+        proc.wait.side_effect = [subprocess.TimeoutExpired("uvicorn", 0), 0]
+        with unittest.mock.patch.object(launcher.os, "name", "posix"):
+            with unittest.mock.patch.object(launcher.os, "killpg", create=True) as killpg:
+                with unittest.mock.patch.object(launcher, "_wait_for_process_group_exit", return_value=True):
+                    launcher.terminate_process_tree(proc, timeout=float("nan"))
+        killpg.assert_called_with(4242, launcher._SIGKILL)
+        kill_wait = proc.wait.call_args_list[1].kwargs["timeout"]
+        self.assertTrue(kill_wait == kill_wait)
+        self.assertNotIn(kill_wait, (float("inf"), float("-inf")))
+        self.assertGreaterEqual(kill_wait, 0.0)
+
     def test_existing_cancel_kill_remains_hard_sigkill(self):
         proc = unittest.mock.Mock()
         proc.pid = 777
@@ -4134,6 +4223,70 @@ class ServerLifecycleTests(unittest.TestCase):
                     launcher._kill_process_tree(proc)
         killpg.assert_called_once_with(777, launcher._SIGKILL)
         graceful.assert_not_called()
+
+    def test_process_group_exists_reads_linux_pgrp_not_ppid(self):
+        proc_dir = Path("/proc") / "123"
+        stat_text = "123 (python child) S 1 456 456 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+        with unittest.mock.patch.object(launcher.os, "name", "posix"):
+            with unittest.mock.patch.object(Path, "is_dir", return_value=True):
+                with unittest.mock.patch.object(Path, "iterdir", return_value=[proc_dir]):
+                    with unittest.mock.patch.object(Path, "read_text", return_value=stat_text):
+                        self.assertTrue(launcher._process_group_exists(456))
+                        self.assertFalse(launcher._process_group_exists(1))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group test")
+    def test_posix_child_ignoring_sigterm_is_killed_with_process_group(self):
+        python_exe = os.sys.executable
+        child_code = """
+import signal, sys, time
+from pathlib import Path
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+Path(sys.argv[1]).write_text("ready", encoding="utf-8")
+time.sleep(30)
+"""
+        parent_code = """
+import subprocess, sys, time
+from pathlib import Path
+subprocess.Popen(
+    [sys.argv[1], "-c", sys.argv[2], sys.argv[3]],
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+)
+ready = Path(sys.argv[3])
+deadline = time.monotonic() + 5
+while time.monotonic() < deadline:
+    if ready.exists():
+        break
+    time.sleep(0.05)
+time.sleep(30)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = Path(tmp) / "ready"
+            proc = subprocess.Popen(
+                [python_exe, "-c", parent_code, python_exe, child_code, str(ready)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            try:
+                for _ in range(100):
+                    if ready.exists():
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail("POSIX test child did not start")
+
+                launcher.terminate_process_tree(proc, timeout=0.2)
+                self.assertFalse(launcher._process_group_exists(proc.pid))
+            finally:
+                try:
+                    os.killpg(proc.pid, launcher._SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+                try:
+                    proc.wait(timeout=1)
+                except Exception:
+                    pass
 
     def _stop_launcher(self, tmp, *, proc=None, cloud=False, db=True, cancelled=False):
         app_root = Path(tmp)
@@ -4310,6 +4463,31 @@ class ServerLifecycleTests(unittest.TestCase):
             instance.stop_server_and_push()
             self.assertIsNone(instance.server_proc)
             _ = db_file
+
+    def test_stop_called_twice_is_idempotent_and_no_server_does_not_reset_or_push(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = unittest.mock.Mock()
+            proc.poll.return_value = None
+            instance, db_file, status, progress, updates = self._stop_launcher(tmp, proc=proc, cloud=True)
+            kill = unittest.mock.patch.object(launcher, "terminate_process_tree")
+            checkpoint = unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=True)
+            upload = unittest.mock.patch.object(launcher, "run_rclone_sync", return_value=0)
+            address = unittest.mock.patch.object(launcher, "update_address_display")
+            with kill as kill_mock, checkpoint as checkpoint_mock, upload as upload_mock, address as address_mock:
+                with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                    instance.stop_server_and_push()
+                    first_status_len = len(status)
+                    first_progress_len = len(progress)
+                    first_updates_len = len(updates)
+                    instance.stop_server_and_push(trigger_close=True)
+            kill_mock.assert_called_once_with(proc)
+            checkpoint_mock.assert_called_once_with(db_file)
+            upload_mock.assert_called_once()
+            address_mock.assert_called_once_with(False)
+            self.assertEqual(len(status), first_status_len + 0)
+            self.assertEqual(len(progress), first_progress_len + 0)
+            self.assertEqual(len(updates), first_updates_len + 0)
+            _ = first_progress_len, first_updates_len
 
     def test_lan_urls_primary_fallback_filter_and_duplicates(self):
         class FakeSocket:
