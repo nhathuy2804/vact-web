@@ -1058,32 +1058,110 @@ def _close_quietly(resource: object) -> None:
         pass
 
 
-def _server_output(output: Iterable[str], log_stream: object, extra_secrets: Iterable[str] = ()) -> None:
-    secrets = [secret for secret in (extra_secrets or []) if isinstance(secret, str) and secret]
-    try:
-        read = getattr(output, "read", None)
-        if callable(read):
-            raw = read()
-        elif output:
-            raw = "".join(output)
-        else:
-            raw = ""
-        if raw is None:
-            raw = ""
-        elif not isinstance(raw, str):
-            raw = str(raw)
+class _StreamingScrubber:
+    """Scrub known secrets split across output chunks while bounding pending data."""
+
+    def __init__(self, extra_secrets: Iterable[str] = ()) -> None:
+        self.secrets = [secret for secret in (extra_secrets or []) if isinstance(secret, str) and secret]
+        self.forms = sorted(
+            {form for secret in self.secrets for form in _json_escaped_forms(secret) if form},
+            key=len,
+            reverse=True,
+        )
+        self.pending = ""
+
+    def _holdback_len(self, text: str) -> int:
+        longest = 0
+        if not self.forms:
+            return 0
+        max_len = max(len(form) for form in self.forms)
+        for length in range(1, min(max_len - 1, len(text)) + 1):
+            if any(len(form) > length and text.endswith(form[:length]) for form in self.forms):
+                longest = length
+        return longest
+
+    def _scrubbed(self, value: str) -> str:
         try:
-            scrubbed = scrub_diagnostic(raw, extra_secrets=secrets, max_chars=None)
+            return scrub_diagnostic(value, extra_secrets=self.secrets, max_chars=None)
         except Exception:
-            scrubbed = REDACTED
+            return REDACTED
+
+    def feed(self, chunk: object) -> str:
+        if chunk is None:
+            return ""
+        if not isinstance(chunk, str):
+            chunk = str(chunk)
+        if not chunk:
+            return ""
+        self.pending += chunk
+        safe_len = len(self.pending) - self._holdback_len(self.pending)
+        if safe_len <= 0:
+            return ""
+
+        region = self.pending[:safe_len]
+        for match in _KEY_VALUE_RE.finditer(region):
+            if not _is_sensitive_key(match.group("key")):
+                continue
+            if match.end("value") == len(region):
+                safe_len = min(safe_len, match.start())
+                break
+        region = self.pending[:safe_len]
+        trailing_key = re.search(r"[A-Za-z0-9_.-]+\Z", region)
+        if trailing_key is not None:
+            token = trailing_key.group(0).lower().replace("-", "_").replace(".", "_")
+            sensitive_names = {name.lower() for name in _SENSITIVE_KEY_NAMES}
+            could_start_key = any(name.startswith(token) or ("_" + name).startswith(token) for name in sensitive_names)
+            if could_start_key:
+                safe_len = min(safe_len, trailing_key.start())
+        if safe_len <= 0:
+            return ""
+
+        scrubbed = self._scrubbed(self.pending[:safe_len])
+        self.pending = self.pending[safe_len:]
+        return scrubbed
+
+    def flush(self) -> str:
+        if not self.pending:
+            return ""
+        scrubbed = self._scrubbed(self.pending)
+        self.pending = ""
+        return scrubbed
+
+
+def _server_output(output: Iterable[str], log_stream: object, extra_secrets: Iterable[str] = ()) -> None:
+    scrubber = _StreamingScrubber(extra_secrets)
+
+    def emit(scrubbed: str) -> None:
+        if not scrubbed:
+            return
         try:
             log_stream.write(scrubbed)  # type: ignore[attr-defined]
             log_stream.flush()  # type: ignore[attr-defined]
         except Exception:
             pass
+
+    try:
+        readline = getattr(output, "readline", None)
+        read = getattr(output, "read", None)
+        if callable(readline):
+            while True:
+                chunk = readline()
+                if not chunk:
+                    break
+                emit(scrubber.feed(chunk))
+        elif callable(read):
+            while True:
+                chunk = read(4096)
+                if not chunk:
+                    break
+                emit(scrubber.feed(chunk))
+        elif output:
+            for chunk in output or ():
+                emit(scrubber.feed(chunk))
     except Exception:
         pass
     finally:
+        emit(scrubber.flush())
         _close_quietly(output)
         _close_quietly(log_stream)
 
@@ -1232,23 +1310,52 @@ def _fallback_kill(proc: subprocess.Popen) -> None:
         pass
 
 
-def _kill_process_group(proc: subprocess.Popen, sig: int) -> bool:
+def _kill_process_group(proc: subprocess.Popen, sig: int, pid_start: int | None = None) -> bool:
     try:
         pid = getattr(proc, "pid", None)
         if pid is None:
             return False
-        os.killpg(int(pid), sig)
+        pid = int(pid)
+        if _pid_reused(pid, pid_start):
+            return False
+        os.killpg(pid, sig)
         return True
     except Exception:
         return False
 
 
-def _process_group_exists(pgid: int) -> bool:
+def _process_start_ticks(pid: int) -> int | None:
+    if os.name != "posix":
+        return None
+    try:
+        pid = int(pid)
+        stat_text = (Path("/proc") / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+        close_paren = stat_text.rfind(")")
+        fields = stat_text[close_paren + 1 :].split()
+        if len(fields) <= 19:
+            return None
+        return int(fields[19])
+    except (OSError, ValueError, UnicodeError, OverflowError):
+        return None
+    except Exception:
+        return None
+
+
+def _pid_reused(pid: int, pid_start: int | None) -> bool:
+    if pid_start is None:
+        return False
+    current_start = _process_start_ticks(pid)
+    return current_start is not None and current_start != pid_start
+
+
+def _process_group_exists(pgid: int, pid_start: int | None = None) -> bool:
     try:
         pgid = int(pgid)
     except (TypeError, ValueError, OverflowError):
         return False
     if pgid <= 0 or os.name != "posix":
+        return False
+    if _pid_reused(pgid, pid_start):
         return False
 
     proc_root = Path("/proc")
@@ -1261,7 +1368,7 @@ def _process_group_exists(pgid: int) -> bool:
             entries = list(proc_root.iterdir())
         except OSError:
             entries = []
-        scan_complete = bool(entries)
+        proc_stat_read = False
         for proc_dir in entries:
             if not proc_dir.name.isdigit():
                 continue
@@ -1271,13 +1378,15 @@ def _process_group_exists(pgid: int) -> bool:
                 fields = stat_text[close_paren + 1 :].split()
                 if len(fields) <= 2:
                     continue
+                pgrp = int(fields[2])
+                proc_stat_read = True
                 if fields[0] == "Z":
                     continue
-                if int(fields[2]) == pgid:
+                if pgrp == pgid:
                     return True
             except (OSError, ValueError, UnicodeError):
                 continue
-        if scan_complete:
+        if proc_stat_read:
             return False
 
     try:
@@ -1300,19 +1409,25 @@ def _leader_running(proc: subprocess.Popen) -> bool:
         return False
 
 
-def _remaining_process_group(proc: subprocess.Popen, pgid: int) -> bool:
+def _remaining_process_group(proc: subprocess.Popen, pgid: int, pid_start: int | None = None) -> bool:
+    if _pid_reused(pgid, pid_start):
+        return False
     if _leader_running(proc):
         return True
-    return _process_group_exists(pgid)
+    return _process_group_exists(pgid, pid_start)
 
 
-def _wait_for_process_group_exit(pgid: int, timeout: float = 1.0) -> bool:
+def _wait_for_process_group_exit(pgid: int, timeout: float = 1.0, pid_start: int | None = None) -> bool:
     timeout = _finite_timeout(timeout, 1.0)
-    if not _process_group_exists(pgid):
+    if _pid_reused(pgid, pid_start):
+        return True
+    if not _process_group_exists(pgid, pid_start):
         return True
     deadline = time.monotonic() + timeout
     while True:
-        if not _process_group_exists(pgid):
+        if _pid_reused(pgid, pid_start):
+            return True
+        if not _process_group_exists(pgid, pid_start):
             return True
         if time.monotonic() >= deadline:
             return False
@@ -1352,33 +1467,36 @@ def terminate_process_tree(proc: subprocess.Popen, timeout: float = 3) -> None:
     sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
 
     if os.name == "posix":
+        pid_start = _process_start_ticks(pid)
         deadline = time.monotonic() + graceful_timeout
-        if not _kill_process_group(proc, signal.SIGTERM):
-            _fallback_terminate(proc)
+        if not _kill_process_group(proc, signal.SIGTERM, pid_start):
+            if _remaining_process_group(proc, pid, pid_start) and not _pid_reused(pid, pid_start):
+                _fallback_terminate(proc)
         try:
             proc.wait(timeout=graceful_timeout)
         except Exception:
             # Leader exits and kill errors are checked against remaining process-group state.
             pass
 
-        if _process_group_exists(pid):
+        if _process_group_exists(pid, pid_start):
             remaining = max(0.0, deadline - time.monotonic())
-            _wait_for_process_group_exit(pid, remaining)
+            _wait_for_process_group_exit(pid, remaining, pid_start)
 
         # Check both leader and children; parent exit does not prove group exit.
-        if _remaining_process_group(proc, pid):
-            killed = _kill_process_group(proc, sigkill)
-            if not killed:
+        if _remaining_process_group(proc, pid, pid_start):
+            killed = _kill_process_group(proc, sigkill, pid_start)
+            if not killed and _remaining_process_group(proc, pid, pid_start) and not _pid_reused(pid, pid_start):
                 _fallback_kill(proc)
-            _wait_for_process_group_exit(pid, kill_wait)
+            _wait_for_process_group_exit(pid, kill_wait, pid_start)
             try:
                 proc.wait(timeout=kill_wait)
             except Exception:
-                _fallback_kill(proc)
-                try:
-                    proc.wait(timeout=kill_wait)
-                except Exception:
-                    pass
+                if _remaining_process_group(proc, pid, pid_start) and not _pid_reused(pid, pid_start):
+                    _fallback_kill(proc)
+                    try:
+                        proc.wait(timeout=kill_wait)
+                    except Exception:
+                        pass
         else:
             try:
                 proc.wait(timeout=kill_wait)
@@ -1415,6 +1533,9 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
         pid = getattr(proc, "pid", None)
         if pid is None:
             return
+        pid = int(pid)
+        if pid <= 0:
+            return
         poll = getattr(proc, "poll", None)
         if callable(poll):
             try:
@@ -1426,13 +1547,17 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
         return
 
     killed = False
+    pid_start = _process_start_ticks(pid) if os.name == "posix" else None
+    if _pid_reused(pid, pid_start):
+        return
     if os.name == "posix":
         try:
-            os.killpg(int(pid), _SIGKILL)
-            killed = True
+            if not _pid_reused(pid, pid_start):
+                os.killpg(pid, _SIGKILL)
+                killed = True
         except Exception:
             killed = False
-    if not killed:
+    if not killed and not _pid_reused(pid, pid_start):
         _fallback_kill(proc)
     _close_after_kill(proc)
 

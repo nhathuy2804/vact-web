@@ -4008,6 +4008,83 @@ class ServerLifecycleTests(unittest.TestCase):
         self.assertIn("alpha\nbeta", secrets)
         self.assertNotIn("safe", secrets)
 
+    def test_server_output_streams_safe_output_before_eof_and_flushes(self):
+        class Sink:
+            def __init__(self):
+                self.parts = []
+                self.flushes = 0
+                self.closed = False
+
+            def write(self, text):
+                self.parts.append(text)
+
+            def flush(self):
+                self.flushes += 1
+
+            def close(self):
+                self.closed = True
+
+        class Source:
+            def __init__(self, chunks, sink):
+                self.chunks = list(chunks)
+                self.sink = sink
+                self.observations = []
+                self.closed = False
+
+            def read(self, size=-1):
+                self.observations.append("".join(self.sink.parts))
+                if self.chunks:
+                    return self.chunks.pop(0)
+                return ""
+
+            def close(self):
+                self.closed = True
+
+        sink = Sink()
+        source = Source(["safe line\n", "safe tail\n"], sink)
+        launcher._server_output(source, sink, ["alpha\nbeta"])
+        written = "".join(sink.parts)
+        self.assertIn("safe line\n", source.observations)
+        self.assertIn("safe line\nsafe tail\n", source.observations[-1])
+        self.assertIn("safe line\n", written)
+        self.assertIn("safe tail\n", written)
+        self.assertGreaterEqual(sink.flushes, 2)
+        self.assertTrue(source.closed)
+        self.assertTrue(sink.closed)
+
+    def test_streaming_scrubber_multiline_known_secrets_across_chunks_and_bounded_pending(self):
+        scrubber = launcher._StreamingScrubber(["alpha\nbeta"])
+        pieces = [scrubber.feed("safe\nalp"), scrubber.feed("ha\nbe"), scrubber.feed("ta\n")]
+        pieces.append(scrubber.flush())
+        output = "".join(pieces)
+        self.assertIn("safe\n", output)
+        self.assertNotIn("alpha", output)
+        self.assertNotIn("beta", output)
+        self.assertIn(REDACTED, output)
+        self.assertLessEqual(len(scrubber.pending), len("alpha\nbeta") - 1)
+
+        bounded = launcher._StreamingScrubber(["alpha\nbeta"])
+        bounded_output = bounded.feed("x" * 10000 + "a")
+        self.assertIn("x" * 100, bounded_output)
+        self.assertLessEqual(len(bounded.pending), len("alpha\nbeta") - 1)
+        self.assertEqual(bounded.flush(), "a") if bounded.pending else None
+
+    def test_streaming_scrubber_sensitive_key_value_across_chunks(self):
+        scrubber = launcher._StreamingScrubber()
+        output = "".join(
+            [
+                scrubber.feed("SEC"),
+                scrubber.feed("RET_KEY=f"),
+                scrubber.feed("oo\n"),
+                scrubber.flush(),
+            ]
+        )
+        self.assertIn("SECRET_KEY=", output)
+        self.assertIn(REDACTED, output)
+        self.assertNotIn("foo", output)
+        self.assertNotIn("fo\n", output)
+        self.assertNotIn("oo", output)
+
     def test_server_output_scrubs_complete_lines_flushes_and_closes(self):
         class Sink:
             def __init__(self):
@@ -4213,6 +4290,27 @@ class ServerLifecycleTests(unittest.TestCase):
         self.assertNotIn(kill_wait, (float("inf"), float("-inf")))
         self.assertGreaterEqual(kill_wait, 0.0)
 
+    def test_terminate_process_tree_does_not_kill_reused_pid_after_graceful_timeout(self):
+        proc = unittest.mock.Mock()
+        proc.pid = 4242
+        proc.poll.return_value = None
+        reused = {"value": False}
+
+        def wait_then_reuse(timeout=None):
+            reused["value"] = True
+            raise subprocess.TimeoutExpired("original", timeout)
+
+        proc.wait.side_effect = wait_then_reuse
+        with unittest.mock.patch.object(launcher.os, "name", "posix"):
+            with unittest.mock.patch.object(launcher, "_pid_reused", side_effect=lambda pid, start: reused["value"]):
+                with unittest.mock.patch.object(launcher, "_process_group_exists", return_value=True):
+                    with unittest.mock.patch.object(launcher.os, "killpg", create=True, return_value=None) as killpg:
+                        launcher.terminate_process_tree(proc, timeout=0.01)
+
+        kill_calls = [call for call in killpg.call_args_list if call.args[1] != 0]
+        self.assertEqual(kill_calls, [unittest.mock.call(4242, launcher.signal.SIGTERM)])
+        proc.kill.assert_not_called()
+
     def test_existing_cancel_kill_remains_hard_sigkill(self):
         proc = unittest.mock.Mock()
         proc.pid = 777
@@ -4233,6 +4331,38 @@ class ServerLifecycleTests(unittest.TestCase):
                     with unittest.mock.patch.object(Path, "read_text", return_value=stat_text):
                         self.assertTrue(launcher._process_group_exists(456))
                         self.assertFalse(launcher._process_group_exists(1))
+
+    def test_process_group_exists_falls_back_when_proc_stats_cannot_be_read(self):
+        meminfo_dir = Path("proc") / "meminfo"
+        proc_dir = Path("proc") / "123"
+        killpg_target = launcher.os
+        with unittest.mock.patch.object(launcher.os, "name", "posix"):
+            with unittest.mock.patch.object(Path, "is_dir", return_value=True):
+                with unittest.mock.patch.object(Path, "iterdir", return_value=[meminfo_dir, proc_dir]):
+                    with unittest.mock.patch.object(Path, "read_text", side_effect=OSError("no stat")):
+                        with unittest.mock.patch.object(killpg_target, "killpg", create=True, return_value=None) as killpg:
+                            self.assertTrue(launcher._process_group_exists(456))
+        killpg.assert_called_once_with(456, 0)
+
+    def test_process_group_exists_falls_back_with_only_nonnumeric_proc_entries(self):
+        meminfo_dir = Path("proc") / "meminfo"
+        with unittest.mock.patch.object(launcher.os, "name", "posix"):
+            with unittest.mock.patch.object(Path, "is_dir", return_value=True):
+                with unittest.mock.patch.object(Path, "iterdir", return_value=[meminfo_dir]):
+                    with unittest.mock.patch.object(launcher.os, "killpg", create=True, return_value=None) as killpg:
+                        self.assertTrue(launcher._process_group_exists(456))
+        killpg.assert_called_once_with(456, 0)
+
+    def test_process_group_exists_returns_false_only_after_reading_stat_with_no_match(self):
+        proc_dir = Path("/proc") / "123"
+        stat_text = "123 (python child) S 1 456 456 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"
+        with unittest.mock.patch.object(launcher.os, "name", "posix"):
+            with unittest.mock.patch.object(Path, "is_dir", return_value=True):
+                with unittest.mock.patch.object(Path, "iterdir", return_value=[proc_dir]):
+                    with unittest.mock.patch.object(Path, "read_text", return_value=stat_text):
+                        with unittest.mock.patch.object(launcher.os, "killpg", create=True, return_value=None) as killpg:
+                            self.assertFalse(launcher._process_group_exists(999))
+        killpg.assert_not_called()
 
     @unittest.skipUnless(os.name == "posix", "POSIX process-group test")
     def test_posix_child_ignoring_sigterm_is_killed_with_process_group(self):
