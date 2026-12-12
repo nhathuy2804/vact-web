@@ -1,5 +1,6 @@
 import base64
 import fnmatch
+import ipaddress
 import json
 import os
 import platform
@@ -7,6 +8,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -14,7 +16,9 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
+import webbrowser
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -983,28 +987,335 @@ def _scrubbed_process_result(
     return ProcessResult(returncode=int(result.returncode), stdout=scrubbed_stdout, stderr=scrubbed_stderr)
 
 
-def _kill_process_tree(proc: subprocess.Popen) -> None:
-    terminate_process_tree = globals().get("terminate_process_tree")
-    if callable(terminate_process_tree):
-        try:
-            terminate_process_tree(proc)
-            return
-        except Exception:
-            pass
+def server_command(python_exe: Path) -> list[str]:
+    return [
+        os.fspath(python_exe),
+        "-m",
+        "uvicorn",
+        "app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+    ]
+
+
+def _read_env(env_file: Path) -> dict[str, str]:
+    """Read dotenv assignments without logging or exposing their values."""
+    try:
+        source = Path(env_file).read_text(encoding="utf-8-sig", errors="replace")
+    except (OSError, ValueError, UnicodeError):
+        return {}
+
+    values: dict[str, str] = {}
+    for raw_line in source.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if "=" not in line:
+            continue
+        key, raw_value = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        value = raw_value.strip()
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = value[1:-1]
+            value = (
+                value.replace("\\n", "\n")
+                .replace("\\r", "\r")
+                .replace('\\"', '"')
+                .replace("\\\\", "\\")
+            )
+        elif len(value) >= 2 and value[0] == value[-1] == "'":
+            value = value[1:-1]
+        values[key] = value
+    return values
+
+
+def _close_quietly(resource: object) -> None:
+    try:
+        close = getattr(resource, "close", None)
+        if callable(close):
+            close()
+    except Exception:
+        pass
+
+
+def _server_output(output: Iterable[str], log_stream: object, extra_secrets: Iterable[str] = ()) -> None:
+    secrets = [secret for secret in (extra_secrets or []) if isinstance(secret, str) and secret]
+    try:
+        for raw_line in output or ():
+            try:
+                scrubbed = scrub_diagnostic(raw_line, extra_secrets=secrets, max_chars=None)
+            except Exception:
+                scrubbed = REDACTED
+            try:
+                log_stream.write(scrubbed)  # type: ignore[attr-defined]
+                log_stream.flush()  # type: ignore[attr-defined]
+            except Exception:
+                pass
+    except Exception:
+        pass
+    finally:
+        _close_quietly(output)
+        _close_quietly(log_stream)
+
+
+def spawn_server(
+    python_exe: Path,
+    web_dir: Path,
+    log_file: Path,
+    extra_secrets: Iterable[str] = (),
+) -> subprocess.Popen[str]:
+    python_exe = Path(python_exe)
+    web_dir = Path(web_dir)
+    log_file = Path(log_file)
+
+    caller_secrets = [secret for secret in (extra_secrets or []) if isinstance(secret, str) and secret]
+    known_secrets = [
+        *caller_secrets,
+        *_sensitive_env_values(os.environ),
+        *_sensitive_env_values(_read_env(web_dir / ".env")),
+    ]
 
     try:
-        killpg = getattr(os, "killpg", None)
-        if killpg is None:
-            raise OSError
-        pid = getattr(proc, "pid", None)
-        if pid is None:
-            raise OSError
-        killpg(pid, _SIGKILL)
+        log_file.parent.mkdir(parents=True, exist_ok=True)
     except Exception:
+        pass
+    try:
+        log_stream = open(log_file, "w", encoding="utf-8", errors="replace")
+    except Exception as exc:
+        raise RuntimeError(_scrub(exc, known_secrets)) from None
+
+    popen_kwargs: dict[str, object] = {
+        "cwd": web_dir,
+        "shell": False,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+        "bufsize": 1,
+        "start_new_session": True,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    try:
+        proc = subprocess.Popen(server_command(python_exe), **popen_kwargs)
+    except Exception as exc:
+        _close_quietly(log_stream)
+        raise RuntimeError(_scrub(exc, known_secrets)) from None
+
+    if proc.stdout is None:
+        _close_quietly(log_stream)
+    else:
+        output_thread = threading.Thread(
+            target=_server_output,
+            args=(proc.stdout, log_stream, known_secrets),
+            name="vact-server-output",
+            daemon=True,
+        )
+        output_thread.start()
         try:
-            proc.kill()
+            proc._server_output_thread = output_thread  # type: ignore[attr-defined]
         except Exception:
             pass
+    return proc
+
+
+def test_server_responding(url: str = "http://127.0.0.1:8000/", timeout: float = 1.2) -> bool:
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": RCLONE_USER_AGENT})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        response = None
+        try:
+            response = opener.open(request, timeout=timeout)
+            return True
+        finally:
+            _close_quietly(response)
+    except urllib.error.HTTPError as exc:
+        _close_quietly(exc)
+        _close_quietly(getattr(exc, "response", None))
+        _close_quietly(getattr(exc, "fp", None))
+        return True
+    except (urllib.error.URLError, OSError, TimeoutError, ValueError, Exception):
+        return False
+
+
+def wait_server_ready(
+    timeout_seconds: float = 60,
+    cancel_event: threading.Event | None = None,
+    status: Callable[[str], None] | None = None,
+    server_proc: subprocess.Popen[str] | None = None,
+) -> str:
+    started = time.monotonic()
+    try:
+        timeout_seconds = max(0.0, float(timeout_seconds))
+    except (TypeError, ValueError):
+        timeout_seconds = 60.0
+    deadline = started + timeout_seconds
+    next_status_at = 0.0
+
+    while True:
+        if _is_cancelled(cancel_event):
+            return "cancelled"
+        if server_proc is None:
+            return "stopped"
+        try:
+            if server_proc.poll() is not None:
+                return "exited"
+        except Exception:
+            return "exited"
+
+        elapsed = max(0.0, time.monotonic() - started)
+        if elapsed >= next_status_at:
+            _report(status, "Đang đợi máy chủ Web sẵn sàng...")
+            next_status_at = elapsed + 1.0
+
+        if elapsed < timeout_seconds:
+            try:
+                responding = test_server_responding()
+            except Exception:
+                responding = False
+            if _is_cancelled(cancel_event):
+                return "cancelled"
+            if responding:
+                return "ready"
+        elif _is_cancelled(cancel_event):
+            return "cancelled"
+
+        if _is_cancelled(cancel_event):
+            return "cancelled"
+        if time.monotonic() >= deadline:
+            return "timeout"
+        time.sleep(0.25)
+
+
+def _fallback_terminate(proc: subprocess.Popen) -> None:
+    try:
+        proc.terminate()
+    except Exception:
+        _fallback_kill(proc)
+
+
+def _fallback_kill(proc: subprocess.Popen) -> None:
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
+def _kill_process_group(proc: subprocess.Popen, sig: int) -> bool:
+    try:
+        pid = getattr(proc, "pid", None)
+        if pid is None:
+            return False
+        os.killpg(int(pid), sig)
+        return True
+    except Exception:
+        return False
+
+
+def _close_after_kill(proc: subprocess.Popen) -> None:
+    _close_quietly(getattr(proc, "stdout", None))
+    try:
+        output_thread = getattr(proc, "_server_output_thread", None)
+        if output_thread is not None and output_thread.is_alive():
+            output_thread.join(timeout=1)
+    except Exception:
+        pass
+
+
+def terminate_process_tree(proc: subprocess.Popen, timeout: float = 3) -> None:
+    if proc is None:
+        return
+    try:
+        pid = getattr(proc, "pid", None)
+        if pid is None:
+            return
+        if proc.poll() is not None:
+            return
+    except Exception:
+        pid = getattr(proc, "pid", None)
+        if pid is None:
+            return
+
+    try:
+        timeout = max(0.0, float(timeout))
+    except (TypeError, ValueError):
+        timeout = 3.0
+
+    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+    term_sent = False
+    if os.name == "posix":
+        term_sent = _kill_process_group(proc, signal.SIGTERM)
+    if not term_sent:
+        _fallback_terminate(proc)
+
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # The process may have exited between SIGTERM and escalation. Never signal a reused PID.
+        try:
+            if proc.poll() is not None:
+                _close_after_kill(proc)
+                return
+        except Exception:
+            pass
+        killed = False
+        if os.name == "posix":
+            killed = _kill_process_group(proc, sigkill)
+        if not killed:
+            _fallback_kill(proc)
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            _fallback_kill(proc)
+            try:
+                proc.wait(timeout=1)
+            except Exception:
+                pass
+        except Exception:
+            pass
+    except Exception:
+        _fallback_kill(proc)
+        try:
+            proc.wait(timeout=1)
+        except Exception:
+            pass
+    _close_after_kill(proc)
+
+
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    """Cancel-path kill: hard SIGKILL, independently of graceful shutdown."""
+    try:
+        pid = getattr(proc, "pid", None)
+        if pid is None:
+            return
+        try:
+            if proc.poll() is not None:
+                return
+        except Exception:
+            pass
+    except Exception:
+        return
+
+    killed = False
+    if os.name == "posix":
+        try:
+            os.killpg(int(pid), _SIGKILL)
+            killed = True
+        except Exception:
+            killed = False
+    if not killed:
+        _fallback_kill(proc)
+    _close_after_kill(proc)
 
 
 def _bounded_wait(proc: subprocess.Popen) -> None:
@@ -1195,6 +1506,311 @@ def test_drive_ready(mode: str, rclone_exe: Path, rclone_conf: Path) -> bool:
     except OSError:
         return False
     return remote_type == profile.remote_type.lower()
+
+
+def get_log_tail(log_file: Path, max_chars: int = 2200) -> str:
+    log_file = Path(log_file)
+    try:
+        raw = log_file.read_text(encoding="utf-8", errors="replace").strip()
+    except Exception:
+        return ""
+    if not raw:
+        return ""
+    try:
+        max_chars = int(max_chars)
+    except (TypeError, ValueError):
+        max_chars = 2200
+    if max_chars <= 0:
+        return ""
+
+    extra_secrets = _sensitive_env_values(os.environ)
+    extra_secrets.extend(_sensitive_env_values(_read_env(log_file.parent / "vact-web" / ".env")))
+    scrubbed = scrub_diagnostic(raw, extra_secrets=extra_secrets, max_chars=None).strip()
+    if not scrubbed:
+        return ""
+    if len(scrubbed) > max_chars:
+        return "..." + scrubbed[-max_chars:]
+    return scrubbed
+
+
+def show_server_failure(
+    code: int,
+    log_file: Path | None = None,
+    show_message: Callable[[str], None] | None = None,
+) -> None:
+    if log_file is None:
+        log_file = _default_paths().log_file or _default_paths().app_root / "vact_server.log"
+    log_file = Path(log_file)
+    title = "Máy chủ Web không khởi động được"
+    tail = get_log_tail(log_file, max_chars=2200)
+    message = f"Máy chủ Web thoát ngay sau khi khởi động (mã {int(code)}).\r\n\r\n"
+    if tail:
+        message += f"Chi tiết cuối file log:\r\n{tail}\r\n\r\n"
+    else:
+        message += "Không đọc được nội dung log.\r\n\r\n"
+    message += f"File log đầy đủ: {log_file}"
+    safe_message = scrub_diagnostic(
+        message,
+        extra_secrets=_sensitive_env_values(os.environ),
+        max_chars=None,
+    )
+
+    if show_message is not None:
+        try:
+            show_message(safe_message)
+        except Exception:
+            pass
+        return
+    try:
+        from tkinter import messagebox
+
+        messagebox.showerror(title, safe_message)
+    except Exception:
+        pass
+
+
+def _safe_progress(progress: Callable[[int], None] | None, value: int) -> None:
+    if progress is None:
+        return
+    try:
+        progress(value)
+    except Exception:
+        pass
+
+
+def _safe_update(update: Callable[[bool], None] | None, running: bool) -> None:
+    if update is None:
+        return
+    try:
+        update(running)
+    except Exception:
+        pass
+
+
+def _path_exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except Exception:
+        return False
+
+
+class Launcher:
+    """Minimal shutdown launcher; Task 7 supplies the GUI and async shell."""
+
+    def __init__(
+        self,
+        app_root: Path | None = None,
+        paths: Paths | None = None,
+        storage_mode: str = DEFAULT_STORAGE_MODE,
+        rclone_exe: Path | None = None,
+        rclone_conf: Path | None = None,
+        workdir: Path | None = None,
+        db_file: Path | None = None,
+        status: Callable[[str], None] | None = None,
+        progress: Callable[[int], None] | None = None,
+        update: Callable[[bool], None] | None = None,
+        cancel_event: threading.Event | None = None,
+        server_proc: subprocess.Popen[str] | None = None,
+    ) -> None:
+        if paths is None:
+            root = Path(app_root) if app_root is not None else _default_paths().app_root
+            paths = Paths(app_root=root)
+        else:
+            root = Path(app_root) if app_root is not None else Path(paths.app_root)
+        self.app_root = root
+        self.paths = paths
+        self.storage_mode = storage_mode
+        self.rclone_exe = Path(rclone_exe if rclone_exe is not None else paths.rclone_exe or root / "rclone" / "rclone")
+        self.rclone_conf = Path(
+            rclone_conf if rclone_conf is not None else paths.rclone_conf or root / "rclone" / "rclone.conf"
+        )
+        self.workdir = Path(workdir if workdir is not None else root)
+        self.db_file = Path(db_file if db_file is not None else paths.db_file or root / "vact-web" / "vact.db")
+        self.status = status
+        self.progress = progress
+        self.update = update
+        self.cancel_event = cancel_event if cancel_event is not None else threading.Event()
+        self.server_proc = server_proc
+
+    def _report(self, message: str) -> None:
+        _report(
+            self.status,
+            message,
+            extra_secrets=_sensitive_env_values(os.environ),
+        )
+
+    def stop_server_and_push(self, trigger_close: bool = False) -> None:
+        # Deliberately independent of cancel_event and all other operation state.
+        _ = trigger_close
+        proc = self.server_proc
+        if proc is None:
+            return
+
+        try:
+            server_was_running = proc.poll() is None
+        except Exception:
+            server_was_running = True
+        if not server_was_running:
+            self.server_proc = None
+            return
+
+        self._report("Đang dừng máy chủ Web...")
+        try:
+            terminate_process_tree(proc)
+        except Exception:
+            pass
+        self.server_proc = None
+
+        db_file = self.db_file
+        try:
+            label = get_storage_label(self.storage_mode)
+        except Exception:
+            label = "Cloud"
+        has_cloud = False
+        try:
+            has_cloud = bool(test_drive_ready(self.storage_mode, self.rclone_exe, self.rclone_conf))
+        except Exception:
+            has_cloud = False
+
+        cloud_attempted = has_cloud and _path_exists(db_file)
+        if cloud_attempted:
+            self._report(f"Đang gộp dữ liệu (SQLite WAL) trước khi tải lên {label}...")
+            checkpoint_ok = False
+            try:
+                checkpoint_ok = bool(sqlite_checkpoint(db_file))
+            except Exception:
+                checkpoint_ok = False
+            try:
+                wal_left_snapshot = bool(wal_left(db_file))
+            except Exception:
+                wal_left_snapshot = False
+
+            self._report(f"Đang đẩy vact.db lên {label}...")
+            rc = 1
+            try:
+                remote_db = cloud_remote_path("vact.db", self.storage_mode)
+                rc = run_rclone_sync(
+                    self.rclone_exe,
+                    self.rclone_conf,
+                    self.workdir,
+                    ["copyto", str(db_file), remote_db],
+                    cancel_event=None,
+                )
+            except Exception:
+                rc = 1
+
+            if rc != 0:
+                message = (
+                    f"Đã tắt máy chủ nhưng đồng bộ {label} gặp lỗi (mã {rc}). "
+                    "Dữ liệu vẫn còn trên máy."
+                )
+            elif wal_left_snapshot:
+                message = (
+                    f"Đã đẩy vact.db lên {label}, nhưng WAL còn dữ liệu chưa gộp - "
+                    "nên kiểm tra lại."
+                )
+            elif not checkpoint_ok:
+                message = (
+                    f"Đã đẩy vact.db lên {label}, nhưng không gộp được WAL - "
+                    "hãy kiểm tra lại dữ liệu."
+                )
+            else:
+                message = f"Đã tắt máy chủ và đồng bộ vact.db lên {label}!"
+            self._report(message)
+        else:
+            self._report("Đã tắt máy chủ Web.")
+
+        _safe_progress(self.progress, 0)
+        _safe_update(self.update, False)
+        try:
+            update_address_display(False)
+        except Exception:
+            pass
+
+
+_DEFAULT_LAUNCHER: Launcher | None = None
+
+
+def stop_server_and_push(trigger_close: bool = False) -> None:
+    global _DEFAULT_LAUNCHER
+    if _DEFAULT_LAUNCHER is None:
+        paths = _default_paths()
+        _DEFAULT_LAUNCHER = Launcher(app_root=paths.app_root, paths=paths)
+    _DEFAULT_LAUNCHER.stop_server_and_push(trigger_close=trigger_close)
+
+
+def _valid_lan_ip(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    ip = value.strip()
+    if not ip or ip.startswith("127.") or ip.startswith("169.254.") or ip in {"0.0.0.0", "8.8.8.8"}:
+        return None
+    try:
+        address = ipaddress.IPv4Address(ip)
+    except (ValueError, ipaddress.AddressValueError):
+        return None
+    if address.is_loopback or address.is_link_local or address.is_unspecified or ip == "8.8.8.8":
+        return None
+    return ip
+
+
+def _fallback_lan_ips() -> list[str]:
+    try:
+        hostname = socket.gethostname()
+        infos = socket.getaddrinfo(hostname, None, socket.AF_INET)
+    except Exception:
+        return []
+    found: list[str] = []
+    for info in infos or []:
+        try:
+            ip = info[4][0]
+        except Exception:
+            continue
+        valid = _valid_lan_ip(ip)
+        if valid is not None and valid not in found:
+            found.append(valid)
+    return found
+
+
+LOCAL_URL = "http://127.0.0.1:8000"
+
+
+def lan_urls() -> list[str]:
+    urls = [LOCAL_URL]
+    ip = None
+    sock = None
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("8.8.8.8", 65530))
+        sockname = sock.getsockname()
+        ip = _valid_lan_ip(sockname[0] if sockname else None)
+    except Exception:
+        ip = None
+    finally:
+        _close_quietly(sock)
+
+    candidates = [ip] if ip else _fallback_lan_ips()
+    for candidate_ip in candidates:
+        if not candidate_ip:
+            continue
+        candidate = f"http://{candidate_ip}:8000"
+        if candidate not in urls:
+            urls.append(candidate)
+    return urls
+
+
+def _first_lan_url() -> str | None:
+    return next((url for url in lan_urls() if url != LOCAL_URL), None)
+
+
+def update_address_display(running: bool) -> tuple[str, str]:
+    _ = running
+    return (LOCAL_URL, _first_lan_url() or "Chưa có kết nối LAN")
+
+
+def open_browser(url: str = LOCAL_URL) -> None:
+    webbrowser.open(url)
+    return
 
 
 def _combined_detail(stdout: str, stderr: str) -> str:

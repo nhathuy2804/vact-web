@@ -3882,6 +3882,509 @@ class CloudLoginTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, name)
 
 
+class ServerLifecycleTests(unittest.TestCase):
+    def test_server_command_uses_isolated_uvicorn_module(self):
+        python_exe = Path("VACT-Portable") / "venv" / "bin" / "python"
+        self.assertEqual(
+            launcher.server_command(python_exe),
+            [
+                str(python_exe),
+                "-m",
+                "uvicorn",
+                "app:app",
+                "--host",
+                "0.0.0.0",
+                "--port",
+                "8000",
+            ],
+        )
+
+    def test_spawn_server_uses_web_cwd_private_log_and_scrubbed_secrets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_root = Path(tmp)
+            web_dir = app_root / "vact-web"
+            web_dir.mkdir()
+            env_file = web_dir / ".env"
+            env_file.write_text(
+                "\n".join(
+                    [
+                        "SECRET_KEY=dotenv-secret",
+                        "SITE_PASSWORD=site-secret",
+                        "ADMIN_PASSWORD=admin-secret",
+                        "client_secret=oauth-secret",
+                        "access_token=access-secret",
+                        "refresh_token=refresh-secret",
+                        "UNRELATED=not-secret",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            log_file = app_root / "vact_server.log"
+            proc = unittest.mock.Mock()
+            proc.stdout = []
+
+            with unittest.mock.patch.dict(os.environ, {"SECRET_KEY": "environment-secret"}, clear=False):
+                with unittest.mock.patch.object(launcher.subprocess, "Popen", return_value=proc) as popen:
+                    with unittest.mock.patch.object(launcher, "_server_output") as output_reader:
+                        with unittest.mock.patch("builtins.print") as printed:
+                            returned = launcher.spawn_server(
+                                python_exe=app_root / "venv" / "bin" / "python",
+                                web_dir=web_dir,
+                                log_file=log_file,
+                                extra_secrets=["caller-secret"],
+                            )
+
+            self.assertIs(returned, proc)
+            self.assertTrue(log_file.exists())
+            self.assertEqual(log_file.read_text(encoding="utf-8"), "")
+            kwargs = popen.call_args.kwargs
+            self.assertEqual(popen.call_args.args[0] if popen.call_args.args else kwargs["args"], launcher.server_command(app_root / "venv" / "bin" / "python"))
+            self.assertEqual(kwargs["cwd"], web_dir)
+            self.assertIs(kwargs["shell"], False)
+            self.assertIs(kwargs["start_new_session"], True)
+            self.assertIs(kwargs["stdout"], launcher.subprocess.PIPE)
+            self.assertIs(kwargs["stderr"], launcher.subprocess.STDOUT)
+            self.assertIs(kwargs["text"], True)
+            self.assertEqual(kwargs["bufsize"], 1)
+            self.assertNotIn("PYTHONPATH", kwargs.get("env", {}))
+            extra = output_reader.call_args.args[2] if len(output_reader.call_args.args) >= 3 else output_reader.call_args.kwargs["extra_secrets"]
+            for secret in (
+                "caller-secret",
+                "environment-secret",
+                "dotenv-secret",
+                "site-secret",
+                "admin-secret",
+                "oauth-secret",
+                "access-secret",
+                "refresh-secret",
+            ):
+                self.assertIn(secret, extra)
+            self.assertNotIn("not-secret", extra)
+            printed.assert_not_called()
+            proc._server_output_thread.join(timeout=1)
+            if output_reader.call_args is not None:
+                output_reader.call_args.args[1].close()
+
+    def test_server_output_scrubs_complete_lines_flushes_and_closes(self):
+        class Sink:
+            def __init__(self):
+                self.parts = []
+                self.flushes = 0
+                self.closed = False
+
+            def write(self, text):
+                self.parts.append(text)
+
+            def flush(self):
+                self.flushes += 1
+
+            def close(self):
+                self.closed = True
+
+        class Source:
+            def __init__(self, lines):
+                self.lines = iter(lines)
+                self.closed = False
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return next(self.lines)
+
+            def close(self):
+                self.closed = True
+
+        source = Source(["hello secret-token\n", "SECRET_KEY=secret-token\n", "safe tail\n"])
+        sink = Sink()
+        launcher._server_output(source, sink, ["secret-token"])
+        written = "".join(sink.parts)
+        self.assertNotIn("secret-token", written)
+        self.assertIn(REDACTED, written)
+        self.assertIn("safe tail\n", written)
+        self.assertGreaterEqual(sink.flushes, 3)
+        self.assertTrue(source.closed)
+        self.assertTrue(sink.closed)
+
+    def test_get_log_tail_scrubs_before_bounding_and_keeps_tail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = Path(tmp) / "server.log"
+            log_file.write_text("SECRET_KEY=log-secret\n" + "x" * 100 + "log-secret-end", encoding="utf-8")
+            tail = launcher.get_log_tail(log_file, max_chars=30)
+        self.assertLessEqual(len(tail) - 3, 30)
+        self.assertNotIn("SECRET_KEY=log-secret", tail)
+        self.assertNotIn("log-secret\n", tail)
+        self.assertTrue(tail.startswith("..."))
+        self.assertIn("log-secret-end", tail) if len("log-secret-end") <= 27 else None
+
+    def test_show_server_failure_scrubs_and_includes_log_tail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = Path(tmp) / "vact_server.log"
+            log_file.write_text("SECRET_KEY=show-secret\nserver exploded", encoding="utf-8")
+            messages = []
+            launcher.show_server_failure(3, log_file=log_file, show_message=messages.append)
+        self.assertEqual(len(messages), 1)
+        message = messages[0]
+        self.assertIn("mã 3", message)
+        self.assertIn("server exploded", message)
+        self.assertIn(str(log_file), message)
+        self.assertNotIn("show-secret", message)
+        self.assertIn(REDACTED, message)
+
+    def test_test_server_responding_accepts_http_responses_and_rejects_connection_errors(self):
+        import urllib.error
+
+        request = unittest.mock.Mock()
+        for error in (
+            urllib.error.HTTPError("http://127.0.0.1:8000/", 500, "bad", {}, None),
+            urllib.error.HTTPError("http://127.0.0.1:8000/", 302, "redirect", {}, None),
+        ):
+            with self.subTest(error=error.code):
+                opener = unittest.mock.Mock()
+                opener.open.side_effect = error
+                with unittest.mock.patch.object(launcher.urllib.request, "build_opener", return_value=opener):
+                    self.assertTrue(launcher.test_server_responding())
+
+        for error in (urllib.error.URLError("refused"), TimeoutError(), OSError(), ValueError(), Exception()):
+            with self.subTest(error=type(error).__name__):
+                opener = unittest.mock.Mock()
+                opener.open.side_effect = error
+                with unittest.mock.patch.object(launcher.urllib.request, "build_opener", return_value=opener):
+                    self.assertFalse(launcher.test_server_responding())
+        _ = request
+
+    def test_wait_server_ready_states_cancellation_and_checks(self):
+        cancel = threading.Event()
+        self.assertEqual(launcher.wait_server_ready(server_proc=None, cancel_event=cancel), "stopped")
+        cancel.set()
+        self.assertEqual(launcher.wait_server_ready(server_proc=None, cancel_event=cancel), "cancelled")
+        cancel.clear()
+
+        proc = unittest.mock.Mock()
+        proc.poll.return_value = None
+        with unittest.mock.patch.object(launcher, "test_server_responding", return_value=True):
+            self.assertEqual(launcher.wait_server_ready(server_proc=proc, cancel_event=cancel), "ready")
+
+        proc.poll.return_value = 2
+        self.assertEqual(launcher.wait_server_ready(server_proc=proc), "exited")
+        proc.poll.return_value = None
+
+        def cancel_during_check(url="http://127.0.0.1:8000/", timeout=1.2):
+            cancel.set()
+            return True
+
+        cancel.clear()
+        with unittest.mock.patch.object(launcher, "test_server_responding", side_effect=cancel_during_check):
+            self.assertEqual(launcher.wait_server_ready(server_proc=proc, cancel_event=cancel), "cancelled")
+        cancel.clear()
+
+        with unittest.mock.patch.object(launcher, "test_server_responding", return_value=False):
+            self.assertEqual(launcher.wait_server_ready(timeout_seconds=0, server_proc=proc), "timeout")
+
+    def test_terminate_process_tree_sigterm_then_sigkill_and_reused_pid_guard(self):
+        if not hasattr(launcher.os, "killpg"):
+            killpg_target = launcher.os
+            killpg_name = "killpg"
+            create = True
+        else:
+            killpg_target = launcher.os
+            killpg_name = "killpg"
+            create = False
+        sigkill = getattr(launcher.signal, "SIGKILL", launcher.signal.SIGTERM)
+
+        proc = unittest.mock.Mock()
+        proc.pid = 4242
+        proc.poll.return_value = None
+        proc.wait.side_effect = [subprocess.TimeoutExpired("uvicorn", 1), 0]
+        with unittest.mock.patch.object(launcher.os, "name", "posix"):
+            with unittest.mock.patch.object(killpg_target, killpg_name, create=create, return_value=None) as killpg:
+                launcher.terminate_process_tree(proc, timeout=0.01)
+        self.assertEqual(
+            killpg.call_args_list,
+            [unittest.mock.call(4242, launcher.signal.SIGTERM), unittest.mock.call(4242, sigkill)],
+        )
+
+        done = unittest.mock.Mock()
+        done.pid = 4243
+        done.poll.return_value = 0
+        with unittest.mock.patch.object(launcher.os, "name", "posix"):
+            with unittest.mock.patch.object(killpg_target, killpg_name, create=create, return_value=None) as killpg:
+                launcher.terminate_process_tree(done)
+        killpg.assert_not_called()
+
+    def test_terminate_process_tree_kill_errors_fall_back_and_do_not_raise(self):
+        proc = unittest.mock.Mock()
+        proc.pid = 5150
+        proc.poll.return_value = None
+        proc.wait.side_effect = OSError("wait failed")
+        with unittest.mock.patch.object(launcher.os, "name", "posix"):
+            with unittest.mock.patch.object(launcher.os, "killpg", create=True, side_effect=PermissionError("no")) as killpg:
+                launcher.terminate_process_tree(proc)
+        killpg.assert_called()
+        proc.terminate.assert_called()
+        proc.kill.assert_called()
+
+    def test_existing_cancel_kill_remains_hard_sigkill(self):
+        proc = unittest.mock.Mock()
+        proc.pid = 777
+        proc.poll.return_value = None
+        with unittest.mock.patch.object(launcher.os, "name", "posix"):
+            with unittest.mock.patch.object(launcher.os, "killpg", create=True) as killpg:
+                with unittest.mock.patch.object(launcher, "terminate_process_tree") as graceful:
+                    launcher._kill_process_tree(proc)
+        killpg.assert_called_once_with(777, launcher._SIGKILL)
+        graceful.assert_not_called()
+
+    def _stop_launcher(self, tmp, *, proc=None, cloud=False, db=True, cancelled=False):
+        app_root = Path(tmp)
+        paths = Paths(app_root=app_root)
+        db_file = app_root / "vact-web" / "vact.db"
+        if db:
+            db_file.parent.mkdir(parents=True, exist_ok=True)
+            db_file.write_bytes(b"sqlite")
+        cancel_event = threading.Event()
+        if cancelled:
+            cancel_event.set()
+        status = []
+        progress = []
+        updates = []
+        instance = launcher.Launcher(
+            app_root=app_root,
+            paths=paths,
+            storage_mode="dropbox" if cloud else "local",
+            rclone_exe=app_root / "rclone" / "rclone",
+            rclone_conf=app_root / "rclone" / "rclone.conf",
+            workdir=app_root,
+            db_file=db_file,
+            status=status.append,
+            progress=progress.append,
+            update=updates.append,
+            cancel_event=cancel_event,
+            server_proc=proc,
+        )
+        return instance, db_file, status, progress, updates
+
+    def test_stop_local_and_cloud_push_order_statuses_and_reset(self):
+        for cloud, checkpoint_ok, wal, rc, expected in [
+            (False, True, False, 0, "Đã tắt máy chủ Web."),
+            (True, True, False, 0, "Đã tắt máy chủ và đồng bộ vact.db lên Dropbox!"),
+            (True, True, False, 4, "Đã tắt máy chủ nhưng đồng bộ Dropbox gặp lỗi (mã 4). Dữ liệu vẫn còn trên máy."),
+            (True, True, True, 4, "Đã tắt máy chủ nhưng đồng bộ Dropbox gặp lỗi (mã 4). Dữ liệu vẫn còn trên máy."),
+            (True, True, True, 0, "Đã đẩy vact.db lên Dropbox, nhưng WAL còn dữ liệu chưa gộp - nên kiểm tra lại."),
+            (True, False, True, 0, "Đã đẩy vact.db lên Dropbox, nhưng WAL còn dữ liệu chưa gộp - nên kiểm tra lại."),
+            (True, False, False, 0, "Đã đẩy vact.db lên Dropbox, nhưng không gộp được WAL - hãy kiểm tra lại dữ liệu."),
+        ]:
+            with self.subTest(cloud=cloud, checkpoint_ok=checkpoint_ok, wal=wal, rc=rc):
+                with tempfile.TemporaryDirectory() as tmp:
+                    proc = unittest.mock.Mock()
+                    proc.poll.return_value = None
+                    instance, db_file, status, progress, updates = self._stop_launcher(tmp, proc=proc, cloud=cloud, cancelled=True)
+                    order = []
+                    with unittest.mock.patch.object(launcher, "terminate_process_tree", side_effect=lambda p: order.append("kill")) as kill:
+                        with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=cloud) as ready:
+                            with unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=checkpoint_ok) as checkpoint:
+                                with unittest.mock.patch.object(launcher, "wal_left", return_value=wal):
+                                    with unittest.mock.patch.object(launcher, "run_rclone_sync", return_value=rc) as upload:
+                                        with unittest.mock.patch.object(launcher, "update_address_display", return_value=(launcher.LOCAL_URL, "x")) as address:
+                                            instance.stop_server_and_push()
+                    kill.assert_called_once_with(proc)
+                    ready.assert_called_once_with(instance.storage_mode, instance.rclone_exe, instance.rclone_conf)
+                    self.assertIsNone(instance.server_proc)
+                    self.assertEqual(progress[-1], 0)
+                    self.assertEqual(updates, [False])
+                    address.assert_called_once_with(False)
+                    self.assertEqual(status[-1], expected)
+                    if cloud:
+                        remote_db = cloud_remote_path("vact.db", "dropbox")
+                        upload.assert_called_once_with(
+                            instance.rclone_exe,
+                            instance.rclone_conf,
+                            instance.workdir,
+                            ["copyto", str(db_file), remote_db],
+                            cancel_event=None,
+                        )
+                        checkpoint.assert_called_once_with(db_file)
+                    else:
+                        upload.assert_not_called()
+                        checkpoint.assert_not_called()
+                    if cloud and order:
+                        order.append("checkpoint")
+                    _ = checkpoint_ok
+
+    def test_stop_local_and_cloud_process_checkpoint_upload_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = unittest.mock.Mock()
+            proc.poll.return_value = None
+            instance, db_file, status, progress, updates = self._stop_launcher(tmp, proc=proc, cloud=True)
+            order = []
+            with unittest.mock.patch.object(launcher, "terminate_process_tree", side_effect=lambda p: order.append("kill")):
+                with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                    with unittest.mock.patch.object(launcher, "sqlite_checkpoint", side_effect=lambda p: order.append("checkpoint") or True):
+                        with unittest.mock.patch.object(launcher, "wal_left", side_effect=lambda p: order.append("wal") or False):
+                            with unittest.mock.patch.object(launcher, "run_rclone_sync", side_effect=lambda *a, **k: order.append("upload") or 0):
+                                instance.stop_server_and_push(trigger_close=True)
+            self.assertEqual(order, ["kill", "checkpoint", "wal", "upload"])
+            _ = status, progress, updates, db_file
+
+    def test_stop_local_and_cloud_failures_and_conditions(self):
+        for mode in ("kill-error", "checkpoint-error", "checkpoint-false", "upload-error"):
+            with self.subTest(mode=mode):
+                with tempfile.TemporaryDirectory() as tmp:
+                    proc = unittest.mock.Mock()
+                    proc.poll.return_value = None
+                    instance, db_file, status, progress, updates = self._stop_launcher(tmp, proc=proc, cloud=True)
+                    kill = unittest.mock.patch.object(launcher, "terminate_process_tree", side_effect=OSError("kill failed") if mode == "kill-error" else None)
+                    checkpoint_value = RuntimeError("checkpoint failed") if mode == "checkpoint-error" else False
+                    checkpoint = unittest.mock.patch.object(
+                        launcher,
+                        "sqlite_checkpoint",
+                        side_effect=checkpoint_value if isinstance(checkpoint_value, Exception) else None,
+                        return_value=None if isinstance(checkpoint_value, Exception) else checkpoint_value,
+                    )
+                    upload_side_effect = RuntimeError("upload failed") if mode == "upload-error" else None
+                    upload = unittest.mock.patch.object(launcher, "run_rclone_sync", side_effect=upload_side_effect, return_value=0)
+                    with kill, checkpoint, upload:
+                        with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                            with unittest.mock.patch.object(launcher, "wal_left", return_value=False):
+                                instance.stop_server_and_push()
+                    self.assertIsNone(instance.server_proc)
+                    self.assertEqual(progress[-1], 0)
+                    self.assertEqual(updates[-1], False)
+                    self.assertTrue(status)
+                    self.assertNotIn("kill failed", "\n".join(status))
+                    self.assertNotIn("checkpoint failed", "\n".join(status))
+                    self.assertNotIn("upload failed", "\n".join(status))
+
+        for condition in ("local", "db-absent", "cloud-not-ready", "cancelled", "server-not-running", "server-exited"):
+            with self.subTest(condition=condition):
+                with tempfile.TemporaryDirectory() as tmp:
+                    proc = None
+                    if condition != "server-not-running":
+                        proc = unittest.mock.Mock()
+                        proc.poll.return_value = 1 if condition == "server-exited" else None
+                    instance, db_file, status, progress, updates = self._stop_launcher(
+                        tmp,
+                        proc=proc,
+                        cloud=condition not in {"local", "cloud-not-ready"},
+                        db=condition != "db-absent",
+                        cancelled=condition == "cancelled",
+                    )
+                    if condition == "local":
+                        instance.storage_mode = "local"
+                    server_running = condition not in {"server-not-running", "server-exited"}
+                    kill = unittest.mock.patch.object(launcher, "terminate_process_tree")
+                    checkpoint = unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=True)
+                    upload = unittest.mock.patch.object(launcher, "run_rclone_sync", return_value=0)
+                    with kill as kill_mock, checkpoint as checkpoint_mock, upload as upload_mock:
+                        with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=condition not in {"cloud-not-ready", "local"}) as ready:
+                            instance.stop_server_and_push(trigger_close=condition == "cancelled")
+                    if not server_running:
+                        kill_mock.assert_not_called()
+                        checkpoint_mock.assert_not_called()
+                        upload_mock.assert_not_called()
+                        ready.assert_not_called()
+                    elif condition == "cancelled":
+                        kill_mock.assert_called_once_with(proc)
+                        checkpoint_mock.assert_called_once_with(db_file)
+                        upload_mock.assert_called_once()
+                        ready.assert_called_once()
+                    elif condition in {"local", "db-absent", "cloud-not-ready"}:
+                        kill_mock.assert_called_once_with(proc)
+                        checkpoint_mock.assert_not_called()
+                        upload_mock.assert_not_called()
+                    _ = status, progress, updates
+
+    def test_stop_server_not_running_is_noop_and_exited_clears_proc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, db_file, status, progress, updates = self._stop_launcher(tmp, proc=None, cloud=True)
+            with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True) as ready:
+                instance.stop_server_and_push()
+            ready.assert_not_called()
+            self.assertEqual(status, [])
+            self.assertEqual(progress, [])
+            self.assertEqual(updates, [])
+
+            exited = unittest.mock.Mock()
+            exited.poll.return_value = 0
+            instance.server_proc = exited
+            instance.stop_server_and_push()
+            self.assertIsNone(instance.server_proc)
+            _ = db_file
+
+    def test_lan_urls_primary_fallback_filter_and_duplicates(self):
+        class FakeSocket:
+            def __init__(self, ip=None, error=None):
+                self.ip = ip
+                self.error = error
+                self.closed = False
+
+            def connect(self, address):
+                if self.error is not None:
+                    raise self.error
+                self.destination = address
+
+            def getsockname(self):
+                return (self.ip or "0.0.0.0", 0)
+
+            def close(self):
+                self.closed = True
+
+        accepted = ["192.168.1.20", "10.0.0.4", "172.16.2.3", "100.64.1.2"]
+        rejected = ["127.0.0.1", "127.1.2.3", "169.254.1.2", "0.0.0.0", "8.8.8.8"]
+        for ip in accepted + rejected:
+            with self.subTest(ip=ip):
+                fake = FakeSocket(ip)
+                with unittest.mock.patch.object(launcher.socket, "socket", return_value=fake):
+                    with unittest.mock.patch.object(launcher.socket, "getaddrinfo", side_effect=AssertionError("fallback not needed")):
+                        urls = launcher.lan_urls()
+                self.assertEqual(urls[0], launcher.LOCAL_URL)
+                expected = [launcher.LOCAL_URL] if ip in rejected else [launcher.LOCAL_URL, f"http://{ip}:8000"]
+                self.assertEqual(urls, expected)
+                self.assertTrue(fake.closed)
+
+        with unittest.mock.patch.object(launcher.socket, "socket", return_value=FakeSocket(error=OSError("no network"))):
+            with unittest.mock.patch.object(launcher.socket, "getaddrinfo", side_effect=OSError("no network")):
+                self.assertEqual(launcher.lan_urls(), [launcher.LOCAL_URL])
+
+        fallback = [
+            (launcher.socket.AF_INET, 0, 0, "", ("192.168.1.20", 0)),
+            (launcher.socket.AF_INET, 0, 0, "", ("192.168.1.20", 0)),
+            (launcher.socket.AF_INET, 0, 0, "", ("127.0.0.1", 0)),
+            (launcher.socket.AF_INET, 0, 0, "", ("169.254.2.3", 0)),
+            (launcher.socket.AF_INET, 0, 0, "", ("8.8.8.8", 0)),
+            (launcher.socket.AF_INET, 0, 0, "", ("10.0.0.8", 0)),
+        ]
+        with unittest.mock.patch.object(launcher.socket, "socket", return_value=FakeSocket(error=OSError())):
+            with unittest.mock.patch.object(launcher.socket, "gethostname", return_value="host"):
+                with unittest.mock.patch.object(launcher.socket, "getaddrinfo", return_value=fallback):
+                    urls = launcher.lan_urls()
+        self.assertEqual(urls, [launcher.LOCAL_URL, "http://192.168.1.20:8000", "http://10.0.0.8:8000"])
+        self.assertEqual(len(urls), len(set(urls)))
+
+    def test_update_address_display_and_open_browser(self):
+        with unittest.mock.patch.object(
+            launcher,
+            "lan_urls",
+            return_value=["http://127.0.0.1:8000", "http://192.168.1.20:8000"],
+        ):
+            self.assertEqual(
+                launcher.update_address_display(True),
+                ("http://127.0.0.1:8000", "http://192.168.1.20:8000"),
+            )
+            self.assertEqual(
+                launcher.update_address_display(False),
+                ("http://127.0.0.1:8000", "http://192.168.1.20:8000"),
+            )
+        with unittest.mock.patch.object(launcher, "lan_urls", return_value=["http://127.0.0.1:8000"]):
+            self.assertEqual(launcher.update_address_display(True), ("http://127.0.0.1:8000", "Chưa có kết nối LAN"))
+        with unittest.mock.patch.object(launcher.webbrowser, "open") as opened:
+            launcher.open_browser()
+            opened.assert_called_once_with("http://127.0.0.1:8000")
+        with unittest.mock.patch.object(launcher.webbrowser, "open") as opened:
+            launcher.open_browser("http://127.0.0.1:8000/path")
+            opened.assert_called_once_with("http://127.0.0.1:8000/path")
+
+
 def _value_for(env_text, key):
     match = re.search(rf"(?m)^{re.escape(key)}=(.*)$", env_text)
     if match is None:
