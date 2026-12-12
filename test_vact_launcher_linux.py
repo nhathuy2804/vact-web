@@ -3120,9 +3120,10 @@ class CloudLoginTests(unittest.TestCase):
             oauth_client_file.write_text("{not-json", encoding="utf-8")
             self.assertIsNone(launcher.get_saved_oauth_client(oauth_client_file))
             oauth_client_file.write_text(json.dumps({"client_id": " id ", "client_secret": None}), encoding="utf-8")
-            self.assertEqual(
+            self._check_equal_safe(
                 launcher.get_saved_oauth_client(oauth_client_file),
                 {"client_id": "id", "client_secret": ""},
+                "saved Google client mismatch",
             )
 
     def test_rclone_gdrive_client_fallback_reads_only_drive_remote(self):
