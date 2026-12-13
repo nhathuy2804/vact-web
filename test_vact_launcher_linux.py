@@ -2688,6 +2688,19 @@ class InstallTests(unittest.TestCase):
             self.assertTrue((app_root / "VACT_Launcher_Linux.sh").is_file()); self.assertTrue((app_root / "VACT_Launcher_Linux.py").is_file())
             if os.name == "posix": self.assertTrue(os.access(app_root / "VACT_Launcher_Linux.sh", os.X_OK))
 
+    def test_copy_launcher_accepts_renamed_linux_siblings_but_installs_canonical_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            app_root = base / "app"
+            app_root.mkdir()
+            launcher_dir = base / "src"
+            launcher_dir.mkdir()
+            (launcher_dir / "VACT Launcher Linux.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            (launcher_dir / "VACT Launcher Linux.py").write_text("# launcher\n", encoding="utf-8")
+            launcher._copy_launcher_files(launcher_dir, app_root, None)
+            self.assertTrue((app_root / "VACT_Launcher_Linux.sh").is_file())
+            self.assertTrue((app_root / "VACT_Launcher_Linux.py").is_file())
+
     @unittest.skipUnless(os.name == "posix", "symlink rejection requires POSIX symlinks")
     def test_copy_launcher_rejects_source_and_destination_symlinks_before_chmod_or_copy(self):
         import stat

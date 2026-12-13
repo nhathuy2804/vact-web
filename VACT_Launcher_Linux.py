@@ -2121,6 +2121,13 @@ def _pack_widget(widget, **kwargs) -> None:
             pass
 
 
+def _dialog_add(window, kind: str, **kwargs):
+    """Create a dialog widget and lay it out; Tk widgets are invisible until packed."""
+    widget = _make_tk_widget(window, kind, **kwargs)
+    _pack_widget(widget, fill="x", padx=14, pady=4)
+    return widget
+
+
 class Launcher:
     """Tkinter GUI launcher with async operations and cloud orchestration."""
 
@@ -2713,6 +2720,9 @@ class Launcher:
         if mode == "local":
             drive_text = "Local (không đồng bộ Cloud)"
             drive_button_text = "2. Đăng nhập Cloud (không cần)"
+        elif not rclone_ok:
+            drive_text = "Chưa có Rclone - bấm bước 1 để cài"
+            drive_button_text = f"2. Đăng nhập {label}"
         elif drive_ok:
             drive_text = f"Đã kết nối {label}"
             drive_button_text = "2. Đổi tài khoản / Đăng nhập lại"
@@ -3077,7 +3087,29 @@ class Launcher:
     # -- Button handlers --------------------------------------------------------
 
     def _on_install_button(self):
-        self.run_async("install", lambda: self.start_install())
+        def done(result, error):
+            if self.cancel_requested.is_set():
+                return
+            if error is not None or result is False:
+                message = "Cài đặt chưa hoàn tất."
+                try:
+                    message = self.status_var.get() or message
+                except Exception:
+                    pass
+                self._show_error("Cài đặt chưa hoàn tất", message)
+
+        self.run_async("install", lambda: self.start_install(), on_done=done)
+
+    def _show_error(self, title: str, message: str) -> None:
+        """Show a scrubbed, bounded error dialog on real Tk roots only."""
+        if messagebox is None or self.root is None or tk is None:
+            return
+        try:
+            if not isinstance(self.root, tk.Misc):
+                return
+            messagebox.showerror(title, self._scrub_message(message), parent=self.root)
+        except Exception:
+            pass
 
     def _on_drive_button(self):
         mode = self.storage_mode
@@ -3651,14 +3683,14 @@ class PasswordDialog:
                     self.window.title("Thiết lập mật khẩu (.env)")
                 except Exception:
                     pass
-                _make_tk_widget(self.window, "Label", text="Đặt mật khẩu truy cập Web")
-                _make_tk_widget(self.window, "Label", text="Thông tin được lưu vào file .env, dùng để đăng nhập web trên máy này.")
-                _make_tk_widget(self.window, "Label", text="Mật khẩu cổng Web (tối thiểu 5 ký tự)")
-                self.site_entry = _make_tk_widget(self.window, "Entry", show="*")
-                _make_tk_widget(self.window, "Label", text="Mật khẩu Admin (tối thiểu 5 ký tự)")
-                self.admin_entry = _make_tk_widget(self.window, "Entry", show="*")
-                _make_tk_widget(self.window, "Button", text="Lưu cấu hình", command=self.accept)
-                _make_tk_widget(self.window, "Button", text="Hủy", command=self.cancel)
+                _dialog_add(self.window, "Label", text="Đặt mật khẩu truy cập Web")
+                _dialog_add(self.window, "Label", text="Thông tin được lưu vào file .env, dùng để đăng nhập web trên máy này.")
+                _dialog_add(self.window, "Label", text="Mật khẩu cổng Web (tối thiểu 5 ký tự)")
+                self.site_entry = _dialog_add(self.window, "Entry", show="*")
+                _dialog_add(self.window, "Label", text="Mật khẩu Admin (tối thiểu 5 ký tự)")
+                self.admin_entry = _dialog_add(self.window, "Entry", show="*")
+                _dialog_add(self.window, "Button", text="Lưu cấu hình", command=self.accept)
+                _dialog_add(self.window, "Button", text="Hủy", command=self.cancel)
             except Exception:
                 self.window = None
                 self.site_entry = None
@@ -3739,22 +3771,22 @@ class DriveClientDialog:
                     self.window.title("Đăng nhập Google Drive - Client ID riêng")
                 except Exception:
                     pass
-                _make_tk_widget(self.window, "Label", text="Đăng nhập Google Drive bằng Client ID riêng")
-                _make_tk_widget(
+                _dialog_add(self.window, "Label", text="Đăng nhập Google Drive bằng Client ID riêng")
+                _dialog_add(
                     self.window,
                     "Label",
                     text="Client ID dùng chung của rclone sắp bị gỡ. Hãy tạo Client ID riêng rồi dán vào đây.\nĐể trống cả 2 ô nếu vẫn muốn dùng Client ID mặc định của rclone (có thể sắp hết hạn).",
                 )
-                _make_tk_widget(self.window, "Label", text="Client ID:")
-                self.client_id_entry = _make_tk_widget(self.window, "Entry")
+                _dialog_add(self.window, "Label", text="Client ID:")
+                self.client_id_entry = _dialog_add(self.window, "Entry")
                 _entry_set_text(self.client_id_entry, self.client_id)
-                _make_tk_widget(self.window, "Label", text="Client Secret:")
-                self.client_secret_entry = _make_tk_widget(self.window, "Entry")
+                _dialog_add(self.window, "Label", text="Client Secret:")
+                self.client_secret_entry = _dialog_add(self.window, "Entry")
                 _entry_set_text(self.client_secret_entry, self.client_secret)
-                _make_tk_widget(self.window, "Label", text="Tạo tại Google Cloud Console > APIs & Services > Credentials > OAuth client ID (loại Desktop app).")
-                _make_tk_widget(self.window, "Button", text="Mở hướng dẫn tạo Client ID", command=self.open_guide)
-                _make_tk_widget(self.window, "Button", text="Lưu & Đăng nhập", command=self.accept)
-                _make_tk_widget(self.window, "Button", text="Hủy", command=self.cancel)
+                _dialog_add(self.window, "Label", text="Tạo tại Google Cloud Console > APIs & Services > Credentials > OAuth client ID (loại Desktop app).")
+                _dialog_add(self.window, "Button", text="Mở hướng dẫn tạo Client ID", command=self.open_guide)
+                _dialog_add(self.window, "Button", text="Lưu & Đăng nhập", command=self.accept)
+                _dialog_add(self.window, "Button", text="Hủy", command=self.cancel)
             except Exception:
                 self.window = None
                 self.client_id_entry = None
@@ -3843,7 +3875,7 @@ class RemoteDataDialog:
                 except Exception:
                     pass
                 heading = "Không kiểm tra được dữ liệu Cloud" if self.is_error else "Chưa có dữ liệu trên Cloud"
-                _make_tk_widget(self.window, "Label", text=heading)
+                _dialog_add(self.window, "Label", text=heading)
                 if self.is_error:
                     body = (
                         f"Không thể kiểm tra file vact.db trên {self.label}.\n\n"
@@ -3855,11 +3887,11 @@ class RemoteDataDialog:
                         "Chạy tiếp: web khởi động và tự tạo database mới nếu chưa có.\n"
                         "Dừng lại: để kiểm tra Cloud."
                     )
-                _make_tk_widget(self.window, "Label", text=body)
+                _dialog_add(self.window, "Label", text=body)
                 if self.detail:
-                    _make_tk_widget(self.window, "Label", text=f"Chi tiết: {self.detail}")
-                _make_tk_widget(self.window, "Button", text="Chạy tiếp (dùng/tạo DB trên máy)", command=self.choose_continue)
-                _make_tk_widget(self.window, "Button", text="Dừng lại để kiểm tra", command=self.choose_stop)
+                    _dialog_add(self.window, "Label", text=f"Chi tiết: {self.detail}")
+                _dialog_add(self.window, "Button", text="Chạy tiếp (dùng/tạo DB trên máy)", command=self.choose_continue)
+                _dialog_add(self.window, "Button", text="Dừng lại để kiểm tra", command=self.choose_stop)
             except Exception:
                 self.window = None
 
@@ -5534,6 +5566,31 @@ def create_desktop_shortcut(app_root: Path) -> Path:
     return destination
 
 
+def _resolve_launcher_source(source_root: Path, name: str) -> Path:
+    """Prefer the canonical launcher name; accept one renamed Linux sibling.
+
+    Users sometimes rename the downloaded files (for example to names with
+    spaces). The installed copy still uses the canonical name because the
+    desktop shortcut and shell entrypoint depend on it.
+    """
+    source = source_root / name
+    if source.is_file():
+        return source
+    suffix = Path(name).suffix
+    try:
+        candidates = sorted(
+            candidate
+            for candidate in source_root.iterdir()
+            if candidate.is_file()
+            and candidate.suffix == suffix
+            and "launcher" in candidate.name.lower()
+            and "linux" in candidate.name.lower()
+        )
+    except OSError:
+        return source
+    return candidates[0] if len(candidates) == 1 else source
+
+
 def _copy_launcher_files(launcher_dir: Path, app_root: Path, cancel_event: threading.Event | None) -> None:
     source_root = Path(launcher_dir)
     destination_root = Path(app_root)
@@ -5543,7 +5600,7 @@ def _copy_launcher_files(launcher_dir: Path, app_root: Path, cancel_event: threa
 
     for name in ("VACT_Launcher_Linux.sh", "VACT_Launcher_Linux.py"):
         _check_cancelled(cancel_event)
-        source = source_root / name
+        source = _resolve_launcher_source(source_root, name)
         destination = destination_root / name
 
         # Reject symlinks before _is_same_file/os.chmod can touch a target outside app_root.
