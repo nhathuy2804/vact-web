@@ -4881,6 +4881,45 @@ class _FakeWidget:
     def wait_window(self):
         return None
 
+    # Nested widgets are created under their parent frame but recorded on the
+    # single root so tests can inspect every widget the launcher builds.
+    def _top_root(self):
+        node = self
+        while getattr(node, "parent", None) is not None:
+            node = node.parent
+        return node
+
+    def _child(self, **kwargs):
+        widget = _FakeWidget(self, **kwargs)
+        created = getattr(self._top_root(), "created", None)
+        if created is not None:
+            created.append(widget)
+        return widget
+
+    def Button(self, parent=None, **kwargs):
+        return self._child(**kwargs)
+
+    def Label(self, parent=None, **kwargs):
+        return self._child(**kwargs)
+
+    def Frame(self, parent=None, **kwargs):
+        return self._child(**kwargs)
+
+    def Entry(self, parent=None, **kwargs):
+        return self._child(**kwargs)
+
+    def Progressbar(self, parent=None, **kwargs):
+        return self._child(**kwargs)
+
+    def Toplevel(self, parent=None, **kwargs):
+        return self._child(**kwargs)
+
+    def Canvas(self, parent=None, **kwargs):
+        return self._child(**kwargs)
+
+    def Scrollbar(self, parent=None, **kwargs):
+        return self._child(**kwargs)
+
 
 class _FakeRoot(_FakeWidget):
     def __init__(self):

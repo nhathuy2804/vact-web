@@ -2403,98 +2403,258 @@ class Launcher:
 
     # -- UI construction -----------------------------------------------------
 
+    # Muted, accessible palette used by the Tk/ttk theme below.
+    COLORS = {
+        "bg": "#eef3ef",
+        "card": "#ffffff",
+        "ink": "#1c2a22",
+        "muted": "#5c6b62",
+        "accent": "#1f7a4d",
+        "accent_dark": "#14532f",
+        "danger": "#9f2f27",
+        "line": "#d5e0d9",
+    }
+
+    def _configure_styles(self) -> None:
+        """Apply a calm, readable ttk theme; no-op for fake/headless roots."""
+        if tk is None or self.root is None:
+            return
+        try:
+            if not isinstance(self.root, tk.Misc):
+                return
+            style = ttk.Style(self.root)
+        except Exception:
+            return
+        try:
+            try:
+                style.theme_use("clam")
+            except Exception:
+                pass
+            colors = self.COLORS
+            base = ("TkDefaultFont", 10)
+            style.configure("TFrame", background=colors["bg"])
+            style.configure("Card.TFrame", background=colors["card"])
+            style.configure("TLabel", background=colors["bg"], foreground=colors["ink"], font=base)
+            style.configure("Card.TLabel", background=colors["card"], foreground=colors["ink"], font=base)
+            style.configure("Title.TLabel", background=colors["card"], foreground=colors["ink"], font=("TkDefaultFont", 20, "bold"))
+            style.configure("Subtitle.TLabel", background=colors["card"], foreground=colors["muted"], font=("TkDefaultFont", 10))
+            style.configure("Section.TLabel", background=colors["card"], foreground=colors["accent_dark"], font=("TkDefaultFont", 11, "bold"))
+            style.configure("Muted.TLabel", background=colors["card"], foreground=colors["muted"], font=("TkDefaultFont", 9))
+            style.configure("Url.TLabel", background=colors["card"], foreground=colors["ink"], font=("TkFixedFont", 10))
+            style.configure("Badge.TLabel", background=colors["accent"], foreground="#ffffff", padding=(6, 2), font=("TkDefaultFont", 9, "bold"))
+            style.configure("TButton", padding=(10, 6))
+            style.configure("Accent.TButton", background=colors["accent"], foreground="#ffffff")
+            style.map("Accent.TButton", background=[("active", colors["accent_dark"]), ("disabled", "#9db8a8")])
+            style.configure("Danger.TButton", foreground=colors["danger"])
+            style.configure("Selected.TButton", background=colors["accent"], foreground="#ffffff")
+            style.configure("Chip.TButton", padding=(8, 4))
+            style.configure("TProgressbar", troughcolor=colors["line"], background=colors["accent"])
+        except Exception:
+            pass
+
+    def _build_scroll_area(self, make):
+        """Create a vertically scrollable body: Canvas + Scrollbar + inner Frame.
+
+        Works with real Tk, fake roots, and headless stand-ins; scrolling only
+        activates when the widgets expose the Tk canvas API.
+        """
+        outer = make("Frame")
+        canvas = make("Canvas", _parent=outer, highlightthickness=0, borderwidth=0)
+        scrollbar = make("Scrollbar", _parent=outer, orient="vertical", command=getattr(canvas, "yview", None))
+        body = make("Frame", _parent=canvas)
+        try:
+            canvas.configure(yscrollcommand=scrollbar.set)
+        except Exception:
+            pass
+        try:
+            scrollbar.pack(side="right", fill="y")
+            canvas.pack(side="left", fill="both", expand=True)
+        except Exception:
+            pass
+
+        window_id = None
+        try:
+            window_id = canvas.create_window((0, 0), window=body, anchor="nw")
+        except Exception:
+            window_id = None
+
+        def on_body_configure(_event=None):
+            try:
+                canvas.configure(scrollregion=canvas.bbox("all"))
+            except Exception:
+                pass
+
+        def on_canvas_configure(event):
+            if window_id is None:
+                return
+            try:
+                canvas.itemconfigure(window_id, width=event.width)
+            except Exception:
+                pass
+
+        def on_wheel(event):
+            try:
+                num = getattr(event, "num", None)
+                if num == 4:
+                    canvas.yview_scroll(-3, "units")
+                elif num == 5:
+                    canvas.yview_scroll(3, "units")
+                elif getattr(event, "delta", 0):
+                    canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+            except Exception:
+                pass
+
+        try:
+            body.bind("<Configure>", on_body_configure)
+            canvas.bind("<Configure>", on_canvas_configure)
+        except Exception:
+            pass
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            try:
+                canvas.bind_all(sequence, on_wheel)
+            except Exception:
+                pass
+        self.scroll_canvas = canvas
+        self.scroll_body = body
+        return outer, body
+
     def build_ui(self):
-        """Build all widgets under ``self.root`` (or headless stand-ins)."""
+        """Build the launcher window: header, status, setup, controls, footer."""
         parent = self.root
         if parent is not None:
             try:
                 parent.title("V-ACT Portable Launcher")
             except Exception:
                 pass
+        self._configure_styles()
 
-        def make(kind, **kwargs):
-            return _make_tk_widget(parent, kind, **kwargs)
+        content = parent
 
-        header = make("Frame")
+        def make(kind, _parent=None, **kwargs):
+            target = _parent if _parent is not None else content
+            return _make_tk_widget(target, kind, **kwargs)
+
+        outer, body = self._build_scroll_area(make)
+        content = body
+        _pack_widget(outer, fill="both", expand=True)
+
+        # -- Header card ------------------------------------------------------
+        header = make("Frame", style="Card.TFrame", padding=(16, 14))
         self.widgets["header"] = header
-        for text in ("V-ACT Web", "Máy chủ web & đồng bộ dữ liệu Cloud", "PORTABLE", f"Thư mục cài đặt: {self.app_root}"):
-            _pack_widget(make("Label", text=text))
-        _pack_widget(header)
+        title_row = make("Frame", _parent=header, style="Card.TFrame")
+        _pack_widget(make("Label", _parent=title_row, text="V-ACT Web", style="Title.TLabel"), side="left")
+        _pack_widget(make("Label", _parent=title_row, text="PORTABLE", style="Badge.TLabel"), side="left", padx=(10, 0))
+        _pack_widget(title_row, anchor="w")
+        _pack_widget(make("Label", _parent=header, text="Máy chủ web & đồng bộ dữ liệu Cloud", style="Subtitle.TLabel"), anchor="w", pady=(2, 6))
+        _pack_widget(
+            make("Label", _parent=header, text=f"Thư mục cài đặt: {self.app_root}", style="Muted.TLabel", wraplength=520, justify="left"),
+            anchor="w",
+        )
+        _pack_widget(header, fill="x", padx=16, pady=(16, 8))
 
-        status_frame = make("Frame")
+        # -- Status card ------------------------------------------------------
+        status_frame = make("Frame", style="Card.TFrame", padding=(16, 14))
         self.widgets["statusFrame"] = status_frame
-        _pack_widget(make("Label", text="Trạng thái hệ thống"))
-        self.env_label = make("Label", text="Đang kiểm tra...")
-        self.drive_label = make("Label", text="Đang kiểm tra...")
-        self.pass_label = make("Label", text="Đang kiểm tra...")
-        for row_name, value_label in (("Môi trường", self.env_label), ("Nơi lưu dữ liệu", self.drive_label), ("Mật khẩu Web", self.pass_label)):
-            _pack_widget(make("Label", text=row_name))
-            _pack_widget(value_label)
+        _pack_widget(make("Label", _parent=status_frame, text="Trạng thái hệ thống", style="Section.TLabel"), anchor="w", pady=(0, 8))
+        self.env_label = make("Label", _parent=status_frame, text="Đang kiểm tra...", style="Card.TLabel")
+        self.drive_label = make("Label", _parent=status_frame, text="Đang kiểm tra...", style="Card.TLabel")
+        self.pass_label = make("Label", _parent=status_frame, text="Đang kiểm tra...", style="Card.TLabel")
+        for row_index, (row_name, value_label) in enumerate(
+            (("Môi trường", self.env_label), ("Nơi lưu dữ liệu", self.drive_label), ("Mật khẩu Web", self.pass_label))
+        ):
+            row = make("Frame", _parent=status_frame, style="Card.TFrame")
+            _pack_widget(make("Label", _parent=row, text=row_name, style="Muted.TLabel"), side="left")
+            _pack_widget(value_label, side="right")
+            _pack_widget(row, fill="x", pady=2)
         self.widgets["lblEnvStat"] = self.env_label
         self.widgets["lblDriveStat"] = self.drive_label
         self.widgets["lblPassStat"] = self.pass_label
-        _pack_widget(status_frame)
+        _pack_widget(status_frame, fill="x", padx=16, pady=8)
 
-        setup_frame = make("Frame")
+        # -- Setup card -------------------------------------------------------
+        setup_frame = make("Frame", style="Card.TFrame", padding=(16, 14))
         self.widgets["setupFrame"] = setup_frame
-        _pack_widget(make("Label", text="Thiết lập lần đầu"))
-        _pack_widget(make("Label", text="Nơi lưu dữ liệu"))
-        _pack_widget(make("Label", text="Bấm chọn nơi lưu dữ liệu trước khi đăng nhập Cloud"))
-        self.store_note_label = make("Label", text="")
-        self.widgets["storeNote"] = self.store_note_label
+        _pack_widget(make("Label", _parent=setup_frame, text="Thiết lập lần đầu", style="Section.TLabel"), anchor="w")
+        _pack_widget(make("Label", _parent=setup_frame, text="Nơi lưu dữ liệu", style="Card.TLabel"), anchor="w", pady=(8, 0))
+        _pack_widget(
+            make("Label", _parent=setup_frame, text="Bấm chọn nơi lưu dữ liệu trước khi đăng nhập Cloud", style="Muted.TLabel"),
+            anchor="w",
+        )
+        chip_row = make("Frame", _parent=setup_frame, style="Card.TFrame")
         chip_labels = {"local": "Local", "dropbox": "Dropbox", "onedrive": "OneDrive", "gdrive": "Google Drive"}
         for profile in storage_profiles():
             mode = profile.key
-            chip = make("Button", text=chip_labels.get(mode, get_storage_label(mode)), command=lambda selected=mode: self.set_storage_mode(selected))
+            chip = make(
+                "Button",
+                _parent=chip_row,
+                text=chip_labels.get(mode, get_storage_label(mode)),
+                style="Chip.TButton",
+                command=lambda selected=mode: self.set_storage_mode(selected),
+            )
             try:
                 chip.mode = mode  # type: ignore[attr-defined]
             except Exception:
                 pass
             self.storage_buttons[mode] = chip
             self.widgets[f"storage_{mode}"] = chip
-            _pack_widget(chip)
-        _pack_widget(setup_frame)
+            _pack_widget(chip, side="left", padx=(0, 6), pady=6)
+        _pack_widget(chip_row, anchor="w")
+        self.store_note_label = make("Label", _parent=setup_frame, text="", style="Muted.TLabel", wraplength=520, justify="left")
+        self.widgets["storeNote"] = self.store_note_label
+        _pack_widget(self.store_note_label, anchor="w", pady=(0, 8))
 
-        self.btnInstall = make("Button", text="1. Tải Python, Web & Rclone", command=self._on_install_button)
-        self.btnDrive = make("Button", text="2. Đăng nhập Cloud", command=self._on_drive_button)
-        self.btnPass = make("Button", text="3. Đặt mật khẩu Web (.env)", command=self._on_pass_button)
+        self.btnInstall = make("Button", _parent=setup_frame, text="1. Tải Python, Web & Rclone", style="Accent.TButton", command=self._on_install_button)
+        self.btnDrive = make("Button", _parent=setup_frame, text="2. Đăng nhập Cloud", command=self._on_drive_button)
+        self.btnPass = make("Button", _parent=setup_frame, text="3. Đặt mật khẩu Web (.env)", command=self._on_pass_button)
         for button in (self.btnInstall, self.btnDrive, self.btnPass):
-            _pack_widget(button)
-        _pack_widget(setup_frame)
+            _pack_widget(button, fill="x", pady=3)
+        _pack_widget(setup_frame, fill="x", padx=16, pady=8)
 
-        run_frame = make("Frame")
+        # -- Controls card ----------------------------------------------------
+        run_frame = make("Frame", style="Card.TFrame", padding=(16, 14))
         self.widgets["runFrame"] = run_frame
-        self.run_title_label = make("Label", text="Điều khiển Web & đồng bộ dữ liệu")
-        _pack_widget(self.run_title_label)
-        self.btnStart = make("Button", text="Bật Web", command=self._on_start_button)
-        self.btnStop = make("Button", text="Tắt Web", command=self._on_stop_button)
-        self.btnOpenBrowser = make("Button", text="Mở Web", command=self._on_open_browser_button)
+        self.run_title_label = make("Label", _parent=run_frame, text="Điều khiển Web & đồng bộ dữ liệu", style="Section.TLabel")
+        _pack_widget(self.run_title_label, anchor="w", pady=(0, 8))
+        button_row = make("Frame", _parent=run_frame, style="Card.TFrame")
+        self.btnStart = make("Button", _parent=button_row, text="Bật Web", style="Accent.TButton", command=self._on_start_button)
+        self.btnStop = make("Button", _parent=button_row, text="Tắt Web", style="Danger.TButton", command=self._on_stop_button)
+        self.btnOpenBrowser = make("Button", _parent=button_row, text="Mở Web", command=self._on_open_browser_button)
         for button in (self.btnStart, self.btnStop, self.btnOpenBrowser):
-            _pack_widget(button)
-        _pack_widget(make("Label", text="LOCAL"))
-        self.local_url_label = make("Label", text=LOCAL_URL)
-        _pack_widget(self.local_url_label)
-        _pack_widget(make("Label", text="Chỉ mở trên máy này"))
-        _pack_widget(make("Label", text="LAN"))
-        self.lan_url_label = make("Label", text="Chưa có kết nối LAN")
-        _pack_widget(self.lan_url_label)
-        _pack_widget(make("Label", text="Điện thoại / máy khác cùng mạng"))
-        self.btnUpload = make("Button", text="Đẩy vact.db lên Cloud", command=self._on_upload_button)
-        _pack_widget(self.btnUpload)
-        _pack_widget(make("Label", text="Dùng khi cần thay dữ liệu vact.db cho Web."))
-        _pack_widget(run_frame)
+            _pack_widget(button, side="left", padx=(0, 6))
+        _pack_widget(button_row, anchor="w")
 
-        self.progress_widget = make("Progressbar", mode="determinate", maximum=100, value=0)
+        address_row = make("Frame", _parent=run_frame, style="Card.TFrame")
+        _pack_widget(make("Label", _parent=address_row, text="LOCAL", style="Muted.TLabel"), anchor="w")
+        self.local_url_label = make("Label", _parent=address_row, text=LOCAL_URL, style="Url.TLabel")
+        _pack_widget(self.local_url_label, anchor="w")
+        _pack_widget(make("Label", _parent=address_row, text="Chỉ mở trên máy này", style="Muted.TLabel"), anchor="w")
+        _pack_widget(make("Label", _parent=address_row, text="LAN", style="Muted.TLabel"), anchor="w", pady=(6, 0))
+        self.lan_url_label = make("Label", _parent=address_row, text="Chưa có kết nối LAN", style="Url.TLabel")
+        _pack_widget(self.lan_url_label, anchor="w")
+        _pack_widget(make("Label", _parent=address_row, text="Điện thoại / máy khác cùng mạng", style="Muted.TLabel"), anchor="w")
+        _pack_widget(address_row, anchor="w", pady=10)
+
+        self.btnUpload = make("Button", _parent=run_frame, text="Đẩy vact.db lên Cloud", command=self._on_upload_button)
+        _pack_widget(self.btnUpload, fill="x")
+        _pack_widget(make("Label", _parent=run_frame, text="Dùng khi cần thay dữ liệu vact.db cho Web.", style="Muted.TLabel"), anchor="w", pady=(4, 0))
+        _pack_widget(run_frame, fill="x", padx=16, pady=8)
+
+        # -- Footer -----------------------------------------------------------
+        footer = make("Frame", padding=(16, 10))
+        self.progress_widget = make("Progressbar", _parent=footer, mode="determinate", maximum=100, value=0)
         self.widgets["progress"] = self.progress_widget
-        _pack_widget(self.progress_widget)
-        self.btnAbort = make("Button", text="Ngắt (Esc)", command=self._on_abort_button)
+        _pack_widget(self.progress_widget, fill="x")
+        abort_row = make("Frame", _parent=footer)
+        self.btnAbort = make("Button", _parent=abort_row, text="Ngắt (Esc)", style="Danger.TButton", command=self._on_abort_button)
         try:
             self.btnAbort.accessible_name = "Ngắt quá trình"  # type: ignore[attr-defined]
         except Exception:
             pass
-        _pack_widget(self.btnAbort)
-        self.status_label = make("Label", text="Sẵn sàng.")
-        _pack_widget(self.status_label)
+        _pack_widget(self.btnAbort, side="left", pady=6)
+        self.status_label = make("Label", _parent=abort_row, text="Sẵn sàng.", wraplength=440, justify="left", anchor="w")
+        _pack_widget(self.status_label, side="left", padx=(10, 0))
+        _pack_widget(abort_row, fill="x")
+        _pack_widget(footer, fill="x")
 
         self.widgets.update(
             {
@@ -2613,6 +2773,7 @@ class Launcher:
             _widget_set_state(chip, not busy and not running)
             try:
                 chip.selected = chip_mode == mode  # type: ignore[attr-defined]
+                chip.configure(style="Selected.TButton" if chip_mode == mode else "Chip.TButton")
             except Exception:
                 pass
         try:
@@ -5547,6 +5708,12 @@ def main() -> None:
         raise RuntimeError("Tkinter is not available; install python3-tk (or distro tk/tcl) first.")
     paths = _default_paths()
     root = tk.Tk()
+    try:
+        root.geometry("640x800")
+        root.minsize(520, 560)
+        root.configure(background=Launcher.COLORS["bg"])
+    except Exception:
+        pass
     launcher = Launcher(
         root=root,
         app_root=paths.app_root,
