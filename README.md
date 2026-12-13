@@ -488,7 +488,57 @@ Quy trình kiểm thử đã áp dụng qua các phiên bản:
 
 ---
 
-## 13. Tài liệu liên quan
+## 13. Chạy trên Linux (VACT Portable Launcher)
+
+Bản Linux là launcher riêng `VACT_Launcher_Linux.sh` + `VACT_Launcher_Linux.py` (Python/Tkinter), **không thay đổi** `VACT_Launcher.bat` hay ứng dụng web.
+
+### Tải về & chạy lần đầu
+
+Tải `VACT_Launcher_Linux.sh` cùng kho lưu trữ, rồi chạy:
+
+```bash
+chmod +x VACT_Launcher_Linux.sh
+./VACT_Launcher_Linux.sh
+```
+
+Lần đầu cần mạng để `curl`/`wget` tải `uv`, sau đó launcher tự động:
+- Cung cấp **Python nhúng/portable CPython 3.12.x** bên trong thư mục `VACT-Portable` (qua `uv` + `python-build-standalone`), **không yêu cầu Python hệ thống**.
+- Tải mã web, tạo `venv`, cài `requirements.txt`.
+- Tải **Rclone** Linux (`linux-amd64` hoặc `linux-arm64`) vào `VACT-Portable/rclone/`.
+- Tạo biểu tượng `V-ACT Web.desktop` để mở nhanh lần sau.
+
+### Yêu cầu hệ thống
+
+- Linux amd64 hoặc Linux arm64 (`amd64 + arm64`; kiến trúc khác báo lỗi rõ ràng).
+- Không dùng `sudo`/`apt`, không cài gói hệ thống, **không cần cài Python hệ thống** và không thay thế `python3` hệ thống.
+- Thứ tự chọn Python: `python3.12` ưu tiên; `python3` chỉ chấp nhận nếu `python3.12 -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) else 1)'` thành công; nếu không có, launcher tự cài CPython 3.12.x vào `VACT-Portable/python` qua `uv` + `python-build-standalone`.
+- Tk/Tcl dùng thư viện chia sẻ hệ thống (`python3-tk` trên Debian/Ubuntu, hoặc `tk`/`tcl` tương đương trên distro khác), `xdg-open` để mở trình duyệt, và một màn hình hiển thị (X11/Wayland). Đây là điều kiện tiên quyết của hệ điều hành, không phải yêu cầu cài Python.
+- Gói Python Embedded Windows (`python-3.14.10-embed-amd64`) không được dùng trên Linux; Linux dùng CPython 3.12 riêng biệt trong `VACT-Portable/python`, không tận dụng gói nhúng Windows.
+
+### Các chế độ lưu dữ liệu
+
+`Local`, `Dropbox` (mặc định), `OneDrive`, `Google Drive`. Lựa chọn lưu tại `VACT-Portable/storage_mode.txt`; chế độ `Local` không cần đăng nhập Cloud.
+
+- **Cloud:** Dropbox/OneDrive dùng remote `vactcloud`; Google Drive dùng remote `gdrive` với quyền `scope=drive.file` (chỉ đọc/ghi file ứng dụng tạo trong `VACT-Data/vact.db`, không xem dữ liệu cá nhân khác).
+- Người dùng tự tạo Client ID/Secret cho Google Drive nếu muốn.
+
+### Sử dụng hằng ngày
+
+1. Bấm **`1. Tải Python, Web & Rclone`** (nút duy nhất) để cài Python, web, Rclone.
+2. (Cloud) Bấm **`2. Đăng nhập Cloud`**, trình duyệt bật để chọn tài khoản và bấm **Cho phép (Allow)**.
+3. Bấm **`3. Đặt mật khẩu Web (.env)`** — mật khẩu cổng và mật khẩu admin, tối thiểu 5 ký tự.
+4. Bấm **`Bật Web`** (Local) hoặc **`Bật Web & Kéo dữ liệu`** (Cloud): launcher kéo `vact.db` mới nhất từ `<remote>:VACT-Data/vact.db`, rồi mở trình duyệt `http://127.0.0.1:8000` và hiển thị link LAN.
+5. Khi dùng xong: bấm **`Tắt Web & Lưu lên Cloud`** (Cloud) hoặc **`Tắt Web`** (Local), hoặc đóng cửa sổ launcher — server tắt an toàn và đẩy `vact.db` mới nhất lên Cloud.
+6. Trong lúc tải/cài đặt/đăng nhập, bấm **`Ngắt (Esc)`** để hủy.
+
+### Tệp sinh ra & giữ nguyên dữ liệu
+
+- `VACT-Portable/vact-web/vact.db` (dữ liệu làm bài), `VACT-Portable/rclone/rclone.conf`, `oauth_client.json`, `storage_mode.txt`, log launcher.
+- Không commit `.env`, `vact.db`, `vact.db.prev`, `vact.db.pull`, `vact.db-wal`, `vact.db-shm`, `rclone.conf`, `oauth_client.json`.
+- `.env` chỉ chỉnh sửa khi server đã dừng. `DATABASE_URL` giữ nguyên `sqlite:///./vact.db`.
+- Khi dừng/đóng, launcher gộp WAL (`vact.db-wal`, `vact.db-shm`), kiểm tra, sao lưu `.prev` trước khi thay thế, và giữ `vact.db.pull`/`vact.db.prev` an toàn nếu thao tác không thành công. Không khôi phục `.prev` tự động.
+
+### Tài liệu liên quan
 
 - [`DESIGN.md`](DESIGN.md) — design system, màu sắc, typography, component.
 - [`docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md`](docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md) — quy trình chuẩn hóa PDF và prompt.

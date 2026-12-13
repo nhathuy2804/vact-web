@@ -5744,6 +5744,68 @@ class LauncherGuiTests(unittest.TestCase):
             self.assertTrue(fake_root.created)
 
 
+class DocumentationTests(unittest.TestCase):
+    """README.md must document the Linux launcher completely and safely."""
+
+    @classmethod
+    def _readme(cls) -> str:
+        with open("README.md", encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_readme_documents_linux_launcher(self):
+        readme = self._readme()
+        required = (
+            "VACT_Launcher_Linux.sh",
+            "./VACT_Launcher_Linux.sh",
+            "Linux amd64",
+            "Linux arm64",
+            "amd64 + arm64",
+            "1. Tải Python, Web & Rclone",
+            "không cần cài đặt Python",
+            "không cần cài Python",
+            "python3-tk",
+            "xdg-open",
+            "curl",
+            "wget",
+            "Rclone",
+            "VACT-Portable",
+            "Local",
+            "Dropbox",
+            "OneDrive",
+            "Google Drive",
+            "VACT-Data/vact.db",
+            "Tắt Web & Lưu lên Cloud",
+            ".prev",
+            ".pull",
+            "WAL",
+            "Ngắt (Esc)",
+            ".desktop",
+            "DATABASE_URL",
+            "sudo",
+            "python-3.14.10-embed-amd64",
+            "Windows",
+        )
+        for token in required:
+            with self.subTest(token=token):
+                self.assertIn(token, readme, f"README.md thiếu nội dung: {token!r}")
+
+    def test_readme_linux_uses_embedded_python_not_windows_package(self):
+        readme = self._readme()
+        # Embedded portable Python 3.12 for Linux is provided by the single download button.
+        self.assertIn("python3.12", readme)
+        self.assertIn("3.12", readme)
+        self.assertIn("VACT-Portable", readme)
+        # The Linux section explicitly states the Windows embedded package is not reused on Linux.
+        self.assertIn("không được dùng trên Linux", readme)
+
+    def test_gitignore_ignores_linux_generated_artifacts(self):
+        with open(".gitignore", encoding="utf-8") as fh:
+            gitignore = fh.read()
+        for artifact in ("VACT-Portable/", "oauth_client.json", "rclone.conf", "*.desktop"):
+            with self.subTest(artifact=artifact):
+                self.assertIn(artifact, gitignore)
+
+
 def _value_for(env_text, key):
     match = re.search(rf"(?m)^{re.escape(key)}=(.*)$", env_text)
     if match is None:

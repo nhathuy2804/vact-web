@@ -13,3 +13,4 @@ __pycache__/
 VACT-Portable/
 **/oauth_client.json
 **/rclone.conf
+*.desktop
