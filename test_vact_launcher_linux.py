@@ -2187,7 +2187,12 @@ class RepoSafetyTests(unittest.TestCase):
 
 class ShellEntrypointTests(unittest.TestCase):
     def test_main_skeleton_and_operation_cancelled(self):
-        self.assertIsNone(main())
+        # Task 7: main() builds the GUI; drive it with a fake Tk root (no display).
+        fake_root = _FakeRoot()
+        with unittest.mock.patch.object(launcher.tk, "Tk", return_value=fake_root):
+            with unittest.mock.patch.object(launcher, "update_address_display", return_value=(launcher.LOCAL_URL, "Chưa có kết nối LAN")):
+                self.assertIsNone(main())
+        self.assertEqual(fake_root.title_text, "V-ACT Portable Launcher")
         self.assertTrue(issubclass(OperationCancelled, Exception))
         with self.assertRaises(OperationCancelled):
             raise OperationCancelled()
@@ -4814,6 +4819,929 @@ time.sleep(30)
         with unittest.mock.patch.object(launcher.webbrowser, "open") as opened:
             launcher.open_browser("http://127.0.0.1:8000/path")
             opened.assert_called_once_with("http://127.0.0.1:8000/path")
+
+
+class _FakeVar:
+    def __init__(self, value=None):
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = value
+
+
+class _FakeWidget:
+    def __init__(self, parent=None, text="", command=None, **kwargs):
+        self.parent = parent
+        self.text = text
+        self.command = command
+        self.state = kwargs.pop("state", "normal")
+        self.value = kwargs.pop("value", None)
+        self.kwargs = dict(kwargs)
+        self.destroyed = False
+        self.layout = None
+        self.bindings = {}
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+
+    def configure(self, **kwargs):
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+            if key == "text":
+                self.text = value
+            elif key == "state":
+                self.state = value
+            elif key == "value":
+                self.value = value
+        return self
+
+    def __setitem__(self, key, value):
+        self.configure(**{key: value})
+
+    def pack(self, **kwargs):
+        self.layout = ("pack", kwargs)
+
+    def grid(self, **kwargs):
+        self.layout = ("grid", kwargs)
+
+    def place(self, **kwargs):
+        self.layout = ("place", kwargs)
+
+    def bind(self, sequence, callback):
+        self.bindings[sequence] = callback
+
+    def destroy(self):
+        self.destroyed = True
+
+    def get(self):
+        return self.text
+
+    def wait_window(self):
+        return None
+
+
+class _FakeRoot(_FakeWidget):
+    def __init__(self):
+        super().__init__(None)
+        self.title_text = ""
+        self.protocol_callbacks = {}
+        self.bindings = {}
+        self.destroy_calls = 0
+        self.after_calls = []
+        self.created = []
+
+    def _factory(self, **kwargs):
+        widget = _FakeWidget(self, **kwargs)
+        self.created.append(widget)
+        return widget
+
+    def Button(self, parent=None, **kwargs):
+        return self._factory(**kwargs)
+
+    def Label(self, parent=None, **kwargs):
+        return self._factory(**kwargs)
+
+    def Frame(self, parent=None, **kwargs):
+        return self._factory(**kwargs)
+
+    def Entry(self, parent=None, **kwargs):
+        return self._factory(**kwargs)
+
+    def Progressbar(self, parent=None, **kwargs):
+        return self._factory(**kwargs)
+
+    def Toplevel(self, parent=None, **kwargs):
+        return self._factory(**kwargs)
+
+    def StringVar(self, value=None):
+        return _FakeVar(value)
+
+    def IntVar(self, value=None):
+        return _FakeVar(value)
+
+    def after(self, delay, callback, *args):
+        self.after_calls.append((delay, callback, args))
+        if callable(callback):
+            callback(*args)
+        return len(self.after_calls)
+
+    def title(self, text=None):
+        if text is not None:
+            self.title_text = text
+        return self.title_text
+
+    def protocol(self, name, callback):
+        self.protocol_callbacks[name] = callback
+
+    def mainloop(self):
+        return None
+
+    def destroy(self):
+        self.destroy_calls += 1
+        self.destroyed = True
+
+
+class LauncherGuiTests(unittest.TestCase):
+    def _make_launcher(self, tmp, mode="local", *, env_ready=True, pass_ready=True, rclone=True):
+        app_root = Path(tmp)
+        paths = Paths(app_root=app_root)
+        paths.web_dir.mkdir(parents=True, exist_ok=True)
+        if env_ready:
+            (paths.web_dir / "app.py").write_text("", encoding="utf-8")
+            paths.python_exe.parent.mkdir(parents=True, exist_ok=True)
+            paths.python_exe.write_text("", encoding="utf-8")
+            try:
+                os.chmod(paths.python_exe, 0o755)
+            except OSError:
+                pass
+        if pass_ready:
+            paths.env_file.write_text(
+                "SECRET_KEY=env-secret-should-not-echo\nSITE_PASSWORD=site-secret-value\n",
+                encoding="utf-8",
+            )
+        if rclone:
+            paths.rclone_exe.parent.mkdir(parents=True, exist_ok=True)
+            paths.rclone_exe.write_text("", encoding="utf-8")
+        root = _FakeRoot()
+        statuses, progresses, updates = [], [], []
+        instance = launcher.Launcher(
+            root=root,
+            app_root=app_root,
+            paths=paths,
+            storage_mode=mode,
+            status=statuses.append,
+            progress=progresses.append,
+            update=updates.append,
+        )
+        instance.async_runner = lambda target: target()
+        instance.build_ui()
+        return instance, root, statuses, progresses, updates
+
+    def _fake_running_proc(self, poll_value=None):
+        proc = unittest.mock.Mock()
+        proc.poll.return_value = poll_value
+        proc.pid = 4242
+        return proc
+
+    def test_launcher_init_state_and_run_async_serializes_and_clears_busy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, root, statuses, progresses, _updates = self._make_launcher(tmp)
+            self.assertIs(instance.root, root)
+            self.assertFalse(instance.is_busy)
+            self.assertFalse(instance.shutdown_requested)
+            self.assertIs(instance.cancel_requested, instance.cancel_event)
+            self.assertIsNone(instance.oauth_proc)
+            self.assertIsNone(instance.oauth_mode)
+            self.assertEqual(instance.operation_token, 0)
+            self.assertEqual(instance.active_token, 0)
+            for key in ("btnInstall", "btnDrive", "btnPass", "btnStart", "btnStop", "btnOpenBrowser", "btnUpload", "btnAbort"):
+                self.assertIn(key, instance.widgets)
+            results = []
+            token = instance.run_async("op", lambda: 42, on_done=lambda result, error: results.append((result, error)))
+            self.assertTrue(token)
+            self.assertEqual(results, [(42, None)])
+            self.assertFalse(instance.is_busy)
+            self.assertEqual(progresses[-1], 0)
+
+            called = []
+            instance.is_busy = True
+            self.assertFalse(instance.run_async("second", lambda: called.append(True)))
+            self.assertEqual(called, [])
+            instance.is_busy = False
+            instance.shutdown_requested = True
+            self.assertFalse(instance.run_async("after-close", lambda: called.append(True)))
+            self.assertEqual(called, [])
+
+    def test_run_async_cancelled_error_scrubbed_and_stale_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, statuses, progresses, _updates = self._make_launcher(tmp)
+
+            def raise_cancelled():
+                raise OperationCancelled()
+
+            instance.run_async("cancelled", raise_cancelled)
+            self.assertFalse(instance.is_busy)
+            self.assertEqual(progresses[-1], 0)
+            self.assertIn("Đã ngắt quá trình.", statuses)
+
+            statuses.clear()
+
+            def raise_secret():
+                raise RuntimeError("password=super-secret-value")
+
+            instance.run_async("error", raise_secret)
+            rendered = "\n".join(statuses)
+            self.assertNotIn("super-secret-value", rendered)
+            self.assertIn(REDACTED, rendered)
+            self.assertFalse(instance.is_busy)
+
+            targets = []
+            instance.async_runner = targets.append
+            stale_done = []
+            token_a = instance.run_async("a", lambda: "a", on_done=lambda r, e: stale_done.append(r))
+            self.assertTrue(instance.is_busy)
+            self.assertTrue(instance.stop_current_operation())
+            self.assertFalse(instance.is_busy)
+            token_b = instance.run_async("b", lambda: "b", on_done=lambda r, e: None)
+            self.assertGreater(token_b, token_a)
+            self.assertTrue(instance.is_busy)
+            statuses.clear()
+            targets[0]()
+            self.assertTrue(instance.is_busy)
+            self.assertEqual(stale_done, [])
+            self.assertNotIn("Đã ngắt quá trình.", statuses)
+            targets[1]()
+            self.assertFalse(instance.is_busy)
+
+    def test_post_call_ui_and_escape_only_when_busy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, statuses, progresses, _updates = self._make_launcher(tmp)
+            instance.post(status="Xin chào password=abc-secret", progress=42)
+            self.assertEqual(instance.progress_var.get(), 42)
+            self.assertEqual(progresses[-1], 42)
+            self.assertNotIn("abc-secret", statuses[-1])
+            self.assertNotIn("abc-secret", str(instance.status_var.get()))
+            self.assertEqual(instance.call_ui(lambda value: value + 1, 1), 2)
+            self.assertEqual(instance.ui_call(lambda value: value + 2, 1), 3)
+
+            self.assertIsNone(instance._on_escape())
+            self.assertFalse(instance.cancel_requested.is_set())
+            oauth = self._fake_running_proc()
+            instance.oauth_proc = oauth
+            instance.is_busy = True
+            with unittest.mock.patch.object(launcher, "_kill_process_tree") as kill_tree:
+                instance._on_escape()
+            self.assertTrue(instance.cancel_requested.is_set())
+            self.assertIsNone(instance.oauth_proc)
+            kill_tree.assert_called_once_with(oauth)
+
+    def test_refresh_ui_local_ready_matrix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, _s, _p, _u = self._make_launcher(tmp, mode="local")
+            with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=False):
+                instance.refresh_ui()
+            widgets = instance.widgets
+            self.assertEqual(widgets["btnInstall"].state, "normal")
+            self.assertEqual(widgets["btnInstall"].text, "1. Cập nhật / Tải lại từ Repo")
+            self.assertEqual(widgets["btnDrive"].state, "disabled")
+            self.assertEqual(widgets["btnDrive"].text, "2. Đăng nhập Cloud (không cần)")
+            self.assertEqual(widgets["btnPass"].state, "normal")
+            self.assertEqual(widgets["btnPass"].text, "3. Đổi mật khẩu Web (.env)")
+            self.assertEqual(widgets["btnStart"].state, "normal")
+            self.assertEqual(widgets["btnStart"].text, "Bật Web (Local)")
+            self.assertEqual(widgets["btnStop"].state, "disabled")
+            self.assertEqual(widgets["btnStop"].text, "Tắt Web")
+            self.assertEqual(widgets["btnOpenBrowser"].state, "disabled")
+            self.assertEqual(widgets["btnUpload"].state, "normal")
+            self.assertEqual(widgets["btnUpload"].text, "Nạp vact.db vào local")
+            self.assertEqual(widgets["btnAbort"].state, "disabled")
+            self.assertNotIn("env-secret-should-not-echo", instance.env_label.text)
+            self.assertNotIn("site-secret-value", instance.pass_label.text)
+
+    def test_refresh_ui_cloud_ready_not_ready_running_and_busy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, _s, _p, _u = self._make_launcher(Path(tmp) / "cloud-not-ready", mode="dropbox")
+            with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=False):
+                instance.refresh_ui()
+            widgets = instance.widgets
+            self.assertEqual(widgets["btnStart"].state, "disabled")
+            self.assertEqual(widgets["btnStart"].text, "Bật Web & Kéo dữ liệu")
+            self.assertEqual(widgets["btnUpload"].state, "disabled")
+            self.assertEqual(widgets["btnDrive"].state, "normal")
+            self.assertEqual(widgets["btnDrive"].text, "2. Đăng nhập Dropbox")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, _s, _p, _u = self._make_launcher(Path(tmp) / "cloud-ready", mode="dropbox")
+            with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                instance.refresh_ui()
+            self.assertEqual(instance.widgets["btnStart"].state, "normal")
+            self.assertEqual(instance.widgets["btnUpload"].state, "normal")
+            self.assertEqual(instance.widgets["btnDrive"].text, "2. Đổi tài khoản / Đăng nhập lại")
+            self.assertEqual(instance.widgets["btnStop"].text, "Tắt Web & Lưu lên Cloud")
+
+            instance.server_proc = self._fake_running_proc()
+            instance.refresh_ui()
+            self.assertEqual(instance.widgets["btnStop"].state, "normal")
+            self.assertEqual(instance.widgets["btnOpenBrowser"].state, "normal")
+            self.assertEqual(instance.widgets["btnStart"].state, "disabled")
+            self.assertEqual(instance.widgets["btnInstall"].state, "disabled")
+
+            instance.server_proc = None
+            instance.is_busy = True
+            instance.refresh_ui()
+            self.assertEqual(instance.widgets["btnAbort"].state, "normal")
+            self.assertEqual(instance.widgets["btnStart"].state, "disabled")
+            self.assertEqual(instance.widgets["btnOpenBrowser"].state, "disabled")
+
+    def test_set_storage_mode_persists_rejects_invalid_and_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, _s, _p, _u = self._make_launcher(tmp, mode="dropbox")
+            mode_file = instance.paths.storage_mode_file
+            self.assertTrue(instance.set_storage_mode("gdrive"))
+            self.assertEqual(instance.storage_mode, "gdrive")
+            self.assertEqual(load_storage_mode(mode_file), "gdrive")
+            self.assertFalse(instance.set_storage_mode("bogus"))
+            self.assertEqual(instance.storage_mode, "gdrive")
+            self.assertEqual(load_storage_mode(mode_file), "gdrive")
+            instance.is_busy = True
+            self.assertFalse(instance.set_storage_mode("local"))
+            instance.is_busy = False
+            instance.server_proc = self._fake_running_proc()
+            self.assertFalse(instance.set_storage_mode("local"))
+            self.assertEqual(instance.storage_mode, "gdrive")
+
+    def test_password_dialog_validation_cancel_masking_and_launcher_flow(self):
+        self.assertTrue(launcher.PasswordDialog.validate_passwords("abc", "12345"))
+        self.assertTrue(launcher.PasswordDialog.validate_passwords("abcde", "1234"))
+        self.assertIsNone(launcher.PasswordDialog.validate_passwords("abcde", "12345"))
+        fake_root = _FakeRoot()
+        dialog = launcher.PasswordDialog(fake_root)
+        self.assertEqual(dialog.site_entry.kwargs.get("show"), "*")
+        self.assertEqual(dialog.admin_entry.kwargs.get("show"), "*")
+        dialog.site_entry.text = "abcde"
+        dialog.admin_entry.text = "12345"
+        self.assertTrue(dialog.accept())
+        self.assertEqual(dialog.result, ("abcde", "12345"))
+        dialog2 = launcher.PasswordDialog(fake_root)
+        dialog2.cancel()
+        self.assertIsNone(dialog2.result)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, statuses, _p, _u = self._make_launcher(tmp, mode="local", pass_ready=False)
+            instance.password_dialog_hook = lambda: None
+            instance.start_password_setup()
+            self.assertFalse(instance.paths.env_file.exists())
+            instance.password_dialog_hook = lambda: ("site-pass", "admin-pass")
+            instance.start_password_setup()
+            self.assertTrue(instance.paths.env_file.exists())
+            self.assertIn("Đã lưu cấu hình bảo mật vào .env.", statuses)
+
+    def test_drive_client_dialog_validation_trim_cancel_and_guide(self):
+        self.assertIsNone(launcher.DriveClientDialog.validate_client("", ""))
+        self.assertTrue(launcher.DriveClientDialog.validate_client("only-id", ""))
+        self.assertTrue(launcher.DriveClientDialog.validate_client("bad id!", "secret-1"))
+        self.assertIsNone(launcher.DriveClientDialog.validate_client("id-1.2_3", "secret-1"))
+
+        opened = []
+        dialog = launcher.DriveClientDialog(_FakeRoot(), open_url=opened.append)
+        dialog.client_id_entry.text = "  id-1  "
+        dialog.client_secret_entry.text = "  secret-1  "
+        self.assertTrue(dialog.accept())
+        self.assertEqual(dialog.result, {"client_id": "id-1", "client_secret": "secret-1"})
+        dialog.open_guide()
+        self.assertEqual(opened, [launcher.GOOGLE_CLIENT_GUIDE_URL])
+
+        cancelled = launcher.DriveClientDialog(_FakeRoot())
+        cancelled.client_id_entry.text = "id-1"
+        cancelled.cancel()
+        self.assertIsNone(cancelled.result)
+
+    def test_remote_data_dialog_and_show_helpers(self):
+        dialog = launcher.RemoteDataDialog(
+            _FakeRoot(),
+            is_error=True,
+            detail="failed token=leak-secret-value",
+            remote_path="vactcloud:VACT-Data/vact.db",
+            label="Dropbox",
+        )
+        self.assertNotIn("leak-secret-value", dialog.detail)
+        self.assertTrue(dialog.is_error)
+        dialog.choose_continue()
+        self.assertTrue(dialog.result)
+        stopped = launcher.RemoteDataDialog(_FakeRoot(), is_error=False, detail="", remote_path="x")
+        stopped.choose_stop()
+        self.assertFalse(stopped.result)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, _s, _p, _u = self._make_launcher(tmp)
+            seen = {}
+
+            def fake_remote(is_error=False, detail="", **kwargs):
+                seen.update(is_error=is_error, detail=detail, kwargs=kwargs)
+                return True
+
+            instance.show_drive_data_dialog_hook = fake_remote
+            self.assertTrue(instance.show_drive_data_dialog(is_error=True, detail="token=leak-secret"))
+            self.assertTrue(seen["is_error"])
+            self.assertNotIn("leak-secret", seen["detail"])
+
+            messages = []
+            instance.show_message_hook = lambda message, title=None: messages.append((message, title))
+            instance.show_message("hello token=leak-secret", title="T")
+            self.assertNotIn("leak-secret", messages[-1][0])
+
+            instance.ask_yes_no_hook = lambda message, title=None: True
+            self.assertTrue(instance.ask_yes_no("continue?"))
+            instance.ask_open_file_hook = lambda title="", initial_dir=None, filetypes=None: "/some/vact.db"
+            self.assertEqual(instance.ask_open_file(initial_dir=Path(tmp)), "/some/vact.db")
+
+    def test_start_web_local_ready_spawns_and_opens_browser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, statuses, progresses, _u = self._make_launcher(tmp, mode="local")
+            proc = self._fake_running_proc()
+            with unittest.mock.patch.object(launcher, "test_drive_data_present", side_effect=AssertionError("local must not check cloud")) as drive_data:
+                with unittest.mock.patch.object(launcher, "pull_cloud_db", side_effect=AssertionError("local must not pull")) as pull:
+                    with unittest.mock.patch.object(launcher, "spawn_server", return_value=proc) as spawn:
+                        with unittest.mock.patch.object(launcher, "wait_server_ready", return_value="ready") as wait:
+                            with unittest.mock.patch.object(launcher, "open_browser") as opened:
+                                with unittest.mock.patch.object(launcher, "update_address_display", return_value=(launcher.LOCAL_URL, "Chưa có kết nối LAN")):
+                                    self.assertTrue(instance.start_web())
+            drive_data.assert_not_called()
+            pull.assert_not_called()
+            spawn.assert_called_once_with(instance.paths.python_exe, instance.paths.web_dir, instance.paths.log_file, extra_secrets=[])
+            self.assertEqual(wait.call_args.kwargs["timeout_seconds"], 60)
+            self.assertIs(wait.call_args.kwargs["cancel_event"], instance.cancel_requested)
+            self.assertIs(wait.call_args.kwargs["server_proc"], proc)
+            opened.assert_called_once_with(launcher.LOCAL_URL)
+            self.assertIn(100, progresses)
+            self.assertIs(instance.server_proc, proc)
+            self.assertFalse(instance._server_starting)
+            self.assertTrue(any("đang chạy (Local)" in message for message in statuses))
+
+    def test_start_web_cloud_not_ready_yes_local_and_no_cancels(self):
+        for answer, expected in ((True, True), (False, False)):
+            with self.subTest(answer=answer):
+                with tempfile.TemporaryDirectory() as tmp:
+                    instance, _root, statuses, _p, _u = self._make_launcher(Path(tmp) / ("yes" if answer else "no"), mode="dropbox")
+                    prompts = []
+                    instance.ask_yes_no_hook = lambda message, title=None: prompts.append(message) or answer
+                    proc = self._fake_running_proc()
+                    with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=False):
+                        with unittest.mock.patch.object(launcher, "test_drive_data_present", side_effect=AssertionError("must not check when not ready")) as drive_data:
+                            with unittest.mock.patch.object(launcher, "spawn_server", return_value=proc) as spawn:
+                                with unittest.mock.patch.object(launcher, "wait_server_ready", return_value="ready"):
+                                    with unittest.mock.patch.object(launcher, "open_browser") as opened:
+                                        with unittest.mock.patch.object(launcher, "update_address_display", return_value=(launcher.LOCAL_URL, "x")):
+                                            self.assertIs(instance.start_web(), expected)
+                    self.assertEqual(instance.storage_mode, "dropbox")
+                    self.assertTrue(prompts)
+                    self.assertNotIn("qwerty", "\n".join(prompts))
+                    drive_data.assert_not_called()
+                    if answer:
+                        spawn.assert_called_once()
+                        opened.assert_called_once()
+                    else:
+                        spawn.assert_not_called()
+                        opened.assert_not_called()
+                        self.assertTrue(any("Đã hủy khởi động" in message for message in statuses))
+
+    def test_start_web_cloud_absent_and_error_dialogs(self):
+        remote_db = launcher.cloud_remote_path("vact.db", "dropbox")
+        scenarios = [
+            (launcher.RemoteFileStatus(False, False, 4, "not found", remote_db), False),
+            (launcher.RemoteFileStatus(False, False, 4, "not found", remote_db), True),
+            (launcher.RemoteFileStatus(False, True, 1, "token=leak-secret", remote_db), True),
+        ]
+        for index, (remote, answer) in enumerate(scenarios):
+            with self.subTest(index=index):
+                with tempfile.TemporaryDirectory() as tmp:
+                    instance, _root, _s, _p, _u = self._make_launcher(Path(tmp) / str(index), mode="dropbox")
+                    seen = {}
+
+                    def fake_dialog(is_error=False, detail="", **kwargs):
+                        seen.update(is_error=is_error, detail=detail, kwargs=kwargs)
+                        return answer
+
+                    instance.show_drive_data_dialog_hook = fake_dialog
+                    proc = self._fake_running_proc()
+                    with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                        with unittest.mock.patch.object(launcher, "test_drive_data_present", return_value=remote) as drive_data:
+                            with unittest.mock.patch.object(launcher, "pull_cloud_db", side_effect=AssertionError("no pull when absent")) as pull:
+                                with unittest.mock.patch.object(launcher, "spawn_server", return_value=proc) as spawn:
+                                    with unittest.mock.patch.object(launcher, "wait_server_ready", return_value="ready"):
+                                        with unittest.mock.patch.object(launcher, "open_browser"):
+                                            with unittest.mock.patch.object(launcher, "update_address_display", return_value=(launcher.LOCAL_URL, "x")):
+                                                self.assertIs(instance.start_web(), answer)
+                    drive_data.assert_called_once()
+                    pull.assert_not_called()
+                    self.assertIs(seen["is_error"], remote.is_error)
+                    self.assertNotIn("leak-secret", seen["detail"])
+                    if answer:
+                        spawn.assert_called_once()
+                    else:
+                        spawn.assert_not_called()
+
+    def test_start_web_cloud_exists_pull_sources_failure_and_cancel(self):
+        primary = launcher.cloud_remote_path("vact.db", "dropbox")
+        legacy = "vactcloud:vact.db"
+        scenarios = [
+            ("primary-ok", launcher.RemoteFileStatus(True, False, 0, "", primary), True, True),
+            ("legacy-ok", launcher.RemoteFileStatus(True, False, 0, "old", legacy), True, True),
+            ("pull-failed", launcher.RemoteFileStatus(True, False, 0, "", primary), False, True),
+        ]
+        for name, remote, pull_result, expected in scenarios:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    instance, _root, statuses, _p, _u = self._make_launcher(Path(tmp) / name, mode="dropbox")
+                    order = []
+                    captured = {}
+
+                    def fake_pull(db_file, remote_source, remote_db, run_rclone, cancel_event=None, status=None):
+                        order.append("pull")
+                        captured.update(db_file=db_file, source=remote_source, remote_db=remote_db, cancel_event=cancel_event, status=status)
+                        self.assertEqual(run_rclone(["copyto", remote_source, "dest"]), 0)
+                        return pull_result
+
+                    proc = self._fake_running_proc()
+                    with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                        with unittest.mock.patch.object(launcher, "test_drive_data_present", return_value=remote):
+                            dialog_calls = []
+                            instance.show_drive_data_dialog_hook = lambda **kwargs: dialog_calls.append(kwargs) or True
+                            with unittest.mock.patch.object(launcher, "pull_cloud_db", side_effect=fake_pull):
+                                with unittest.mock.patch.object(launcher, "run_rclone_sync", return_value=0) as sync:
+                                    with unittest.mock.patch.object(launcher, "spawn_server", side_effect=lambda *a, **k: order.append("spawn") or proc):
+                                        with unittest.mock.patch.object(launcher, "wait_server_ready", return_value="ready"):
+                                            with unittest.mock.patch.object(launcher, "open_browser"):
+                                                with unittest.mock.patch.object(launcher, "update_address_display", return_value=(launcher.LOCAL_URL, "x")):
+                                                    self.assertIs(instance.start_web(), expected)
+                    self.assertEqual(dialog_calls, [])
+                    self.assertEqual(captured["db_file"], instance.db_file)
+                    self.assertEqual(captured["source"], remote.path)
+                    self.assertEqual(captured["remote_db"], primary)
+                    self.assertIs(captured["cancel_event"], instance.cancel_requested)
+                    self.assertEqual(order, ["pull", "spawn"])
+                    sync.assert_called_once_with(instance.rclone_exe, instance.rclone_conf, instance.workdir, ["copyto", remote.path, "dest"], cancel_event=instance.cancel_requested)
+                    rendered = "\n".join(statuses)
+                    if remote.path == legacy:
+                        self.assertIn(legacy, rendered)
+                    if not pull_result:
+                        self.assertIn("vẫn tiếp tục khởi động", rendered)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, _s, _p, _u = self._make_launcher(Path(tmp) / "cancel-pull", mode="dropbox")
+
+            def cancelling_pull(*args, **kwargs):
+                instance.cancel_requested.set()
+                raise OperationCancelled()
+
+            with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                with unittest.mock.patch.object(launcher, "test_drive_data_present", return_value=launcher.RemoteFileStatus(True, False, 0, "", primary)):
+                    with unittest.mock.patch.object(launcher, "pull_cloud_db", side_effect=cancelling_pull):
+                        with unittest.mock.patch.object(launcher, "spawn_server", side_effect=AssertionError("no spawn after cancel")) as spawn:
+                            with unittest.mock.patch.object(launcher, "open_browser") as opened:
+                                self.assertFalse(instance.start_web())
+            spawn.assert_not_called()
+            opened.assert_not_called()
+
+    def test_start_web_cancel_exited_and_timeout_after_spawn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, _s, _p, _u = self._make_launcher(Path(tmp) / "cancel", mode="local")
+            instance.cancel_requested.set()
+            with unittest.mock.patch.object(launcher, "spawn_server", side_effect=AssertionError("no spawn when cancelled")) as spawn:
+                self.assertFalse(instance.start_web())
+            spawn.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, _s, _p, _u = self._make_launcher(Path(tmp) / "cancelled-wait", mode="local")
+            proc = self._fake_running_proc()
+
+            def cancelling_wait(**kwargs):
+                instance.cancel_requested.set()
+                return "cancelled"
+
+            with unittest.mock.patch.object(launcher, "spawn_server", return_value=proc):
+                with unittest.mock.patch.object(launcher, "wait_server_ready", side_effect=cancelling_wait):
+                    with unittest.mock.patch.object(launcher, "_kill_process_tree") as kill_tree:
+                        with unittest.mock.patch.object(launcher, "show_server_failure") as failure:
+                            with unittest.mock.patch.object(launcher, "open_browser") as opened:
+                                self.assertFalse(instance.start_web())
+            kill_tree.assert_called_once_with(proc)
+            failure.assert_not_called()
+            opened.assert_not_called()
+            self.assertIsNone(instance.server_proc)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, _s, _p, _u = self._make_launcher(Path(tmp) / "exited", mode="local")
+            proc = self._fake_running_proc(poll_value=7)
+            messages = []
+            instance.show_message_hook = lambda message, title=None: messages.append(message)
+            with unittest.mock.patch.object(launcher, "spawn_server", return_value=proc):
+                with unittest.mock.patch.object(launcher, "wait_server_ready", return_value="exited"):
+                    with unittest.mock.patch.object(launcher, "show_server_failure") as failure:
+                        with unittest.mock.patch.object(launcher, "open_browser") as opened:
+                            self.assertFalse(instance.start_web())
+            failure.assert_called_once()
+            self.assertEqual(failure.call_args.args[0], 7)
+            opened.assert_not_called()
+            self.assertIsNone(instance.server_proc)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, statuses, _p, _u = self._make_launcher(Path(tmp) / "timeout", mode="local")
+            proc = self._fake_running_proc()
+            messages = []
+            instance.show_message_hook = lambda message, title=None: messages.append(message)
+            with unittest.mock.patch.object(launcher, "spawn_server", return_value=proc):
+                with unittest.mock.patch.object(launcher, "wait_server_ready", return_value="timeout"):
+                    with unittest.mock.patch.object(launcher, "open_browser") as opened:
+                        self.assertFalse(instance.start_web())
+            opened.assert_not_called()
+            self.assertIs(instance.server_proc, proc)
+            self.assertTrue(messages)
+            self.assertTrue(any("60 giây" in message for message in statuses))
+
+    def test_push_db_to_drive_local_import(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            instance, _root, statuses, _p, _u = self._make_launcher(base / "app", mode="local")
+            docs = base / "Documents"
+            docs.mkdir()
+            source = docs / "chosen.db"
+            source.write_bytes(b"chosen-db")
+            dest = instance.db_file
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"old-db")
+            prompts = []
+            instance.ask_open_file_hook = lambda title="", initial_dir=None, filetypes=None: prompts.append((title, initial_dir)) or str(source)
+            instance.ask_yes_no_hook = lambda message, title=None: True
+            messages = []
+            instance.show_message_hook = lambda message, title=None: messages.append(message)
+            self.assertTrue(instance.push_db_to_drive())
+            self.assertEqual(dest.read_bytes(), b"chosen-db")
+            self.assertFalse(Path(str(dest) + ".prev").exists())
+            self.assertTrue(prompts)
+            self.assertEqual(prompts[0][1], Path.home() / "Documents")
+            self.assertTrue(messages)
+
+            instance.ask_open_file_hook = lambda **kwargs: str(dest)
+            messages.clear()
+            with unittest.mock.patch.object(launcher.shutil, "copy2") as copy2:
+                self.assertFalse(instance.push_db_to_drive())
+            copy2.assert_not_called()
+            self.assertTrue(any("đúng thư mục" in message for message in messages))
+
+            instance.ask_yes_no_hook = lambda message, title=None: False
+            instance.ask_open_file_hook = lambda **kwargs: str(source)
+            self.assertFalse(instance.push_db_to_drive())
+            self.assertEqual(dest.read_bytes(), b"chosen-db")
+
+            def cancelling_open(**kwargs):
+                instance.cancel_requested.set()
+                return str(source)
+
+            instance.ask_open_file_hook = cancelling_open
+            instance.ask_yes_no_hook = lambda message, title=None: True
+            source.write_bytes(b"newer-db")
+            with unittest.mock.patch.object(launcher.shutil, "copy2") as copy2:
+                self.assertFalse(instance.push_db_to_drive())
+            copy2.assert_not_called()
+            self.assertEqual(dest.read_bytes(), b"chosen-db")
+            self.assertTrue(any("Đã ngắt" in message for message in statuses))
+
+    def test_push_db_to_drive_cloud_upload_verify_errors_and_cancel(self):
+        remote_db = launcher.cloud_remote_path("vact.db", "dropbox")
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            instance, _root, statuses, _p, _u = self._make_launcher(base / "app", mode="dropbox")
+            source = instance.paths.web_dir / "manual.db"
+            source.write_bytes(b"manual-db")
+            instance.ask_open_file_hook = lambda title="", initial_dir=None, filetypes=None: str(source)
+            instance.ask_yes_no_hook = lambda message, title=None: True
+            messages = []
+            instance.show_message_hook = lambda message, title=None: messages.append(message)
+            with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                with unittest.mock.patch.object(launcher, "run_rclone_capture", return_value=launcher.ProcessResult(0, "", "")) as capture:
+                    with unittest.mock.patch.object(launcher, "test_remote_file_present", return_value=launcher.RemoteFileStatus(True, False, 0, "", remote_db)) as verify:
+                        self.assertTrue(instance.push_db_to_drive())
+            capture.assert_called_once_with(instance.rclone_exe, instance.rclone_conf, instance.workdir, ["copyto", str(source), remote_db], cancel_event=instance.cancel_requested)
+            verify.assert_called_once_with(instance.rclone_exe, instance.rclone_conf, instance.workdir, remote_db, cancel_event=instance.cancel_requested)
+            self.assertFalse(Path(str(instance.db_file) + ".prev").exists())
+
+            leak_detail = "token=leak-secret-value " + ("x" * 900)
+            messages.clear()
+            statuses.clear()
+            with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                with unittest.mock.patch.object(launcher, "run_rclone_capture", return_value=launcher.ProcessResult(3, "", leak_detail)):
+                    with unittest.mock.patch.object(launcher, "test_remote_file_present") as verify:
+                        self.assertFalse(instance.push_db_to_drive())
+            verify.assert_not_called()
+            rendered = "\n".join(statuses + messages)
+            self.assertNotIn("leak-secret-value", rendered)
+            self.assertLessEqual(max(len(message) for message in messages), 900)
+
+            messages.clear()
+            with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                with unittest.mock.patch.object(launcher, "run_rclone_capture", return_value=launcher.ProcessResult(0, "", "")):
+                    with unittest.mock.patch.object(launcher, "test_remote_file_present", return_value=launcher.RemoteFileStatus(False, True, 1, "verify detail", remote_db)):
+                        self.assertFalse(instance.push_db_to_drive())
+            self.assertTrue(any("chưa xác minh" in message for message in messages))
+
+            opened = []
+            instance.ask_open_file_hook = lambda **kwargs: opened.append(True) or str(source)
+            with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=False):
+                self.assertFalse(instance.push_db_to_drive())
+            self.assertEqual(opened, [])
+
+    def test_start_install_downloads_installs_progress_and_cancel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, _s, progresses, _u = self._make_launcher(Path(tmp) / "app")
+            calls = []
+            installed = {}
+
+            def fake_download(url, dest, cancel_event=None, progress_cb=None, progress_base=0, progress_span=100):
+                calls.append((url, Path(dest)))
+                if progress_cb is not None:
+                    progress_cb(100)
+                Path(dest).write_bytes(b"zip")
+                return None
+
+            def fake_install(repo_zip, rclone_zip, app_root, launcher_dir, cancel_event=None, progress=None, status=None):
+                installed.update(repo=Path(repo_zip), rclone=Path(rclone_zip), app_root=Path(app_root), launcher_dir=Path(launcher_dir), cancel_event=cancel_event)
+                self.assertTrue(Path(repo_zip).exists())
+                self.assertTrue(Path(rclone_zip).exists())
+                if progress is not None:
+                    progress(100)
+                if status is not None:
+                    status("installed")
+
+            with unittest.mock.patch.object(launcher, "download_file", side_effect=fake_download):
+                with unittest.mock.patch.object(launcher, "rclone_download_url", return_value="https://example/rclone.zip"):
+                    with unittest.mock.patch.object(launcher, "install_from_downloaded", side_effect=fake_install):
+                        self.assertTrue(instance.start_install())
+            self.assertEqual(calls[0][0], launcher.REPO_ZIP_URL)
+            self.assertEqual(calls[1][0], "https://example/rclone.zip")
+            self.assertIn(70, progresses)
+            self.assertIn(90, progresses)
+            self.assertEqual(installed["app_root"], instance.app_root)
+            self.assertIs(installed["cancel_event"], instance.cancel_requested)
+            self.assertFalse(installed["repo"].exists())
+
+            instance.cancel_requested.clear()
+
+            def cancelling_download(*args, **kwargs):
+                instance.cancel_requested.set()
+                raise OperationCancelled()
+
+            with unittest.mock.patch.object(launcher, "download_file", side_effect=cancelling_download):
+                with unittest.mock.patch.object(launcher, "install_from_downloaded") as install:
+                    self.assertFalse(instance.start_install())
+            install.assert_not_called()
+
+    def test_start_cloud_login_wrapper_mode_callback_google_cancel_and_local(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, statuses, _p, _u = self._make_launcher(Path(tmp) / "app", mode="onedrive")
+            captured = {}
+            oauth_proc = self._fake_running_proc()
+
+            def fake_login(mode, rclone_exe, rclone_conf, workdir, oauth_client_file, **kwargs):
+                captured.update(mode=mode, kwargs=kwargs)
+                kwargs["process_callback"](oauth_proc)
+                captured["during"] = instance.oauth_proc
+                kwargs["process_callback"](None)
+
+            with unittest.mock.patch.object(launcher, "start_cloud_login", side_effect=fake_login) as login:
+                self.assertTrue(instance.start_cloud_login())
+            login.assert_called_once()
+            self.assertEqual(captured["mode"], "onedrive")
+            self.assertIs(captured["during"], oauth_proc)
+            self.assertIsNone(instance.oauth_proc)
+            self.assertIsNone(instance.oauth_mode)
+            self.assertIs(captured["kwargs"]["cancel_event"], instance.cancel_requested)
+
+            with unittest.mock.patch.object(launcher, "start_cloud_login", side_effect=fake_login):
+                self.assertFalse(instance.start_cloud_login("local"))
+            self.assertTrue(any("Hãy chọn Dropbox" in message for message in statuses))
+
+            instance.drive_client_dialog_hook = None
+            self.assertIsNone(instance.show_drive_client_dialog())
+            instance.drive_client_dialog_hook = lambda: {"client_id": "id-1", "client_secret": "secret-1"}
+            self.assertEqual(instance.show_drive_client_dialog()["client_id"], "id-1")
+
+    def test_stop_current_operation_kills_oauth_active_but_not_ready_server(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, _root, statuses, progresses, _u = self._make_launcher(tmp)
+            self.assertFalse(instance.stop_current_operation())
+            oauth = self._fake_running_proc()
+            active = self._fake_running_proc()
+            server = self._fake_running_proc()
+            instance.oauth_proc = oauth
+            instance.oauth_mode = "dropbox"
+            instance.active_proc = active
+            instance.server_proc = server
+            instance.is_busy = True
+            with unittest.mock.patch.object(launcher, "_kill_process_tree") as kill_tree:
+                self.assertTrue(instance.stop_current_operation())
+            self.assertEqual({call.args[0] for call in kill_tree.call_args_list}, {oauth, active})
+            self.assertIsNone(instance.oauth_proc)
+            self.assertIsNone(instance.active_proc)
+            self.assertIsNone(instance.oauth_mode)
+            self.assertIs(instance.server_proc, server)
+            self.assertTrue(instance.cancel_requested.is_set())
+            self.assertFalse(instance.is_busy)
+            self.assertEqual(progresses[-1], 0)
+            self.assertIn("Đã ngắt quá trình.", statuses)
+
+            instance.cancel_requested.clear()
+            instance.is_busy = True
+            instance._server_starting = True
+            with unittest.mock.patch.object(launcher, "_kill_process_tree") as kill_tree:
+                self.assertTrue(instance.stop_current_operation())
+            kill_tree.assert_called_once_with(server)
+            self.assertIsNone(instance.server_proc)
+
+    def test_on_close_pushes_running_server_is_idempotent_and_no_server_no_push(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, root, _s, _p, _u = self._make_launcher(Path(tmp) / "running", mode="dropbox")
+            proc = self._fake_running_proc()
+            instance.server_proc = proc
+            instance.db_file.parent.mkdir(parents=True, exist_ok=True)
+            instance.db_file.write_bytes(b"sqlite")
+            instance.cancel_requested.set()
+            with unittest.mock.patch.object(launcher, "terminate_process_tree") as kill:
+                with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                    with unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=True) as checkpoint:
+                        with unittest.mock.patch.object(launcher, "wal_left", return_value=False):
+                            with unittest.mock.patch.object(launcher, "run_rclone_sync", return_value=0) as upload:
+                                with unittest.mock.patch.object(launcher, "update_address_display", return_value=(launcher.LOCAL_URL, "x")):
+                                    instance.on_close()
+                                    instance.on_close()
+            kill.assert_called_once_with(proc)
+            checkpoint.assert_called_once_with(instance.db_file)
+            upload.assert_called_once()
+            self.assertEqual(root.destroy_calls, 1)
+            self.assertTrue(instance.shutdown_requested)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, root, _s, _p, _u = self._make_launcher(Path(tmp) / "no-server", mode="dropbox")
+            with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                with unittest.mock.patch.object(launcher, "run_rclone_sync") as upload:
+                    instance.on_close()
+            upload.assert_not_called()
+            self.assertEqual(root.destroy_calls, 1)
+
+    def test_on_close_busy_cancelled_other_op_still_pushes_but_cancelled_startup_does_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, root, _s, _p, _u = self._make_launcher(Path(tmp) / "busy-other", mode="dropbox")
+            server = self._fake_running_proc()
+            oauth = self._fake_running_proc()
+            instance.server_proc = server
+            instance.oauth_proc = oauth
+            instance.is_busy = True
+            instance.db_file.parent.mkdir(parents=True, exist_ok=True)
+            instance.db_file.write_bytes(b"sqlite")
+            with unittest.mock.patch.object(launcher, "_kill_process_tree") as kill_tree:
+                with unittest.mock.patch.object(launcher, "terminate_process_tree") as kill_server:
+                    with unittest.mock.patch.object(launcher, "test_drive_ready", return_value=True):
+                        with unittest.mock.patch.object(launcher, "sqlite_checkpoint", return_value=True):
+                            with unittest.mock.patch.object(launcher, "wal_left", return_value=False):
+                                with unittest.mock.patch.object(launcher, "run_rclone_sync", return_value=0) as upload:
+                                    with unittest.mock.patch.object(launcher, "update_address_display", return_value=(launcher.LOCAL_URL, "x")):
+                                        instance.on_close()
+            kill_tree.assert_called_with(oauth)
+            kill_server.assert_called_once_with(server)
+            upload.assert_called_once()
+            self.assertEqual(root.destroy_calls, 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, root, _s, _p, _u = self._make_launcher(Path(tmp) / "starting", mode="dropbox")
+            server = self._fake_running_proc()
+            instance.server_proc = server
+            instance.is_busy = True
+            instance._server_starting = True
+            instance.db_file.parent.mkdir(parents=True, exist_ok=True)
+            instance.db_file.write_bytes(b"sqlite")
+            with unittest.mock.patch.object(launcher, "_kill_process_tree") as kill_tree:
+                with unittest.mock.patch.object(launcher, "terminate_process_tree") as kill_server:
+                    with unittest.mock.patch.object(launcher, "run_rclone_sync") as upload:
+                        instance.on_close()
+            kill_tree.assert_called_once_with(server)
+            kill_server.assert_not_called()
+            upload.assert_not_called()
+            self.assertEqual(root.destroy_calls, 1)
+
+    def test_build_ui_labels_bindings_and_main_with_fake_tk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance, root, _s, _p, _u = self._make_launcher(tmp)
+            texts = [widget.text for widget in root.created]
+            self.assertEqual(root.title_text, "V-ACT Portable Launcher")
+            for expected in (
+                "V-ACT Web",
+                "Máy chủ web & đồng bộ dữ liệu Cloud",
+                "PORTABLE",
+                "Thiết lập lần đầu",
+                "Môi trường",
+                "Nơi lưu dữ liệu",
+                "Mật khẩu Web",
+                "LOCAL",
+                "LAN",
+                "Local",
+                "Dropbox",
+                "OneDrive",
+                "Google Drive",
+                "Ngắt (Esc)",
+            ):
+                self.assertIn(expected, texts)
+            self.assertEqual(root.bindings["<Escape>"](), None)
+            self.assertFalse(instance.cancel_requested.is_set())
+
+            fake_root = _FakeRoot()
+            with unittest.mock.patch.object(launcher.tk, "Tk", return_value=fake_root):
+                with unittest.mock.patch.object(launcher, "update_address_display", return_value=(launcher.LOCAL_URL, "Chưa có kết nối LAN")):
+                    launcher.main()
+            self.assertEqual(fake_root.title_text, "V-ACT Portable Launcher")
+            self.assertIn("WM_DELETE_WINDOW", fake_root.protocol_callbacks)
+            self.assertTrue(fake_root.created)
 
 
 def _value_for(env_text, key):

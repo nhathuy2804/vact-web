@@ -5,6 +5,7 @@ import json
 import math
 import os
 import platform
+import queue
 import re
 import secrets
 import shutil
@@ -24,6 +25,16 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable, Iterable, Mapping, Sequence
+
+try:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, simpledialog, ttk
+except Exception:  # pragma: no cover - Tk is optional at import time
+    tk = None  # type: ignore[assignment]
+    filedialog = None  # type: ignore[assignment]
+    messagebox = None  # type: ignore[assignment]
+    simpledialog = None  # type: ignore[assignment]
+    ttk = None  # type: ignore[assignment]
 
 
 CLOUD_FOLDER_NAME = "VACT-Data"
@@ -1920,14 +1931,206 @@ def _path_exists(path: Path) -> bool:
         return False
 
 
+class _SimpleVar:
+    """Headless variable used when no Tk root is available."""
+
+    def __init__(self, value=None) -> None:
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value) -> None:
+        self._value = value
+
+
+class _HeadlessWidget:
+    """Minimal widget stand-in so GUI state logic works without a display."""
+
+    def __init__(self, parent=None, text="", command=None, **kwargs) -> None:
+        self.parent = parent
+        self.text = text
+        self.command = command
+        self.state = kwargs.pop("state", "normal")
+        self.value = kwargs.pop("value", None)
+        self.kwargs = dict(kwargs)
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+        self.destroyed = False
+        self.bindings: dict[str, object] = {}
+
+    def configure(self, **kwargs):
+        for key, value in kwargs.items():
+            setattr(self, key, value)
+        return self
+
+    def __setitem__(self, key, value):
+        self.configure(**{key: value})
+
+    def pack(self, **kwargs):
+        return None
+
+    def grid(self, **kwargs):
+        return None
+
+    def place(self, **kwargs):
+        return None
+
+    def bind(self, sequence, callback):
+        self.bindings[sequence] = callback
+
+    def destroy(self):
+        self.destroyed = True
+
+    def title(self, text=None):
+        if text is not None:
+            self.text = text
+        return self.text
+
+    def get(self):
+        return self.text
+
+    def wait_window(self):
+        return None
+
+
+def _make_tk_widget(parent, kind: str, **kwargs):
+    """Create a Tk/ttk widget, a fake-root widget, or a headless stand-in."""
+    if parent is None:
+        return _HeadlessWidget(None, **kwargs)
+    if tk is not None:
+        try:
+            if isinstance(parent, tk.Misc):
+                widget_class = getattr(ttk, kind, None) or getattr(tk, kind, None)
+                if widget_class is not None:
+                    return widget_class(parent, **kwargs)
+        except Exception:
+            pass
+    factory = getattr(parent, kind, None)
+    if callable(factory):
+        try:
+            return factory(parent, **kwargs)
+        except TypeError:
+            try:
+                widget = factory(parent)
+                try:
+                    widget.configure(**kwargs)
+                except Exception:
+                    for key, value in kwargs.items():
+                        try:
+                            setattr(widget, key, value)
+                        except Exception:
+                            pass
+                return widget
+            except Exception:
+                pass
+    ttk_factory = getattr(getattr(parent, "ttk", None), kind, None)
+    if callable(ttk_factory):
+        try:
+            return ttk_factory(parent, **kwargs)
+        except Exception:
+            pass
+    return _HeadlessWidget(parent, **kwargs)
+
+
+def _widget_set_text(widget, text) -> None:
+    if widget is None:
+        return
+    try:
+        widget.configure(text=text)
+        return
+    except Exception:
+        pass
+    try:
+        widget["text"] = text
+        return
+    except Exception:
+        pass
+    try:
+        widget.text = text  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
+def _widget_set_state(widget, enabled: bool) -> None:
+    if widget is None:
+        return
+    state = "normal" if enabled else "disabled"
+    try:
+        widget.configure(state=state)
+    except Exception:
+        try:
+            widget.state = state  # type: ignore[attr-defined]
+        except Exception:
+            pass
+    try:
+        widget.enabled = enabled  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
+def _widget_set_value(widget, value) -> None:
+    if widget is None:
+        return
+    try:
+        widget.configure(value=value)
+    except Exception:
+        try:
+            widget.value = value  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
+def _entry_set_text(entry, value: str) -> None:
+    if entry is None:
+        return
+    try:
+        entry.delete(0, "end")
+        entry.insert(0, value)
+        return
+    except Exception:
+        pass
+    try:
+        entry.text = value  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
+def _entry_get_text(entry, fallback: str = "") -> str:
+    if entry is None:
+        return fallback
+    text = getattr(entry, "text", None)
+    if isinstance(text, str) and text:
+        return text
+    try:
+        value = entry.get()
+        return value if isinstance(value, str) else ("" if value is None else str(value))
+    except Exception:
+        return text if isinstance(text, str) else fallback
+
+
+def _pack_widget(widget, **kwargs) -> None:
+    if widget is None:
+        return
+    try:
+        widget.pack(**kwargs)
+    except Exception:
+        try:
+            widget.pack()
+        except Exception:
+            pass
+
+
 class Launcher:
-    """Minimal shutdown launcher; Task 7 supplies the GUI and async shell."""
+    """Tkinter GUI launcher with async operations and cloud orchestration."""
 
     def __init__(
         self,
+        root=None,
         app_root: Path | None = None,
         paths: Paths | None = None,
-        storage_mode: str = DEFAULT_STORAGE_MODE,
+        script_dir: Path | None = None,
+        storage_mode: str | None = None,
         rclone_exe: Path | None = None,
         rclone_conf: Path | None = None,
         workdir: Path | None = None,
@@ -1936,34 +2139,1248 @@ class Launcher:
         progress: Callable[[int], None] | None = None,
         update: Callable[[bool], None] | None = None,
         cancel_event: threading.Event | None = None,
+        cancel_requested: threading.Event | None = None,
         server_proc: subprocess.Popen[str] | None = None,
+        oauth_proc: subprocess.Popen[str] | None = None,
+        async_runner: Callable[[Callable[[], None]], object] | None = None,
     ) -> None:
         if paths is None:
-            root = Path(app_root) if app_root is not None else _default_paths().app_root
-            paths = Paths(app_root=root)
+            app_root_path = Path(app_root) if app_root is not None else _default_paths().app_root
+            paths = Paths(app_root=app_root_path)
         else:
-            root = Path(app_root) if app_root is not None else Path(paths.app_root)
-        self.app_root = root
+            app_root_path = Path(app_root) if app_root is not None else Path(paths.app_root)
+        self.root = root
+        self.app_root = app_root_path
         self.paths = paths
-        self.storage_mode = storage_mode
-        self.rclone_exe = Path(rclone_exe if rclone_exe is not None else paths.rclone_exe or root / "rclone" / "rclone")
-        self.rclone_conf = Path(
-            rclone_conf if rclone_conf is not None else paths.rclone_conf or root / "rclone" / "rclone.conf"
+        self.script_dir = (
+            Path(script_dir).resolve(strict=False)
+            if script_dir is not None
+            else Path(__file__).resolve().parent
         )
-        self.workdir = Path(workdir if workdir is not None else root)
-        self.db_file = Path(db_file if db_file is not None else paths.db_file or root / "vact-web" / "vact.db")
-        self.status = status
-        self.progress = progress
-        self.update = update
-        self.cancel_event = cancel_event if cancel_event is not None else threading.Event()
+        if storage_mode is None:
+            resolved_mode = load_storage_mode(paths.storage_mode_file)
+        elif storage_mode in STORAGE_MODES:
+            resolved_mode = storage_mode
+        else:
+            resolved_mode = get_storage_profile(storage_mode).key
+        self.storage_mode = resolved_mode
+        self.rclone_exe = Path(rclone_exe if rclone_exe is not None else paths.rclone_exe or app_root_path / "rclone" / "rclone")
+        self.rclone_conf = Path(
+            rclone_conf if rclone_conf is not None else paths.rclone_conf or app_root_path / "rclone" / "rclone.conf"
+        )
+        self.workdir = Path(workdir if workdir is not None else app_root_path)
+        self.db_file = Path(db_file if db_file is not None else paths.db_file or app_root_path / "vact-web" / "vact.db")
+        self.cancel_event = cancel_event or cancel_requested or threading.Event()
+        self.cancel_requested = self.cancel_event
         self.server_proc = server_proc
+        self.oauth_proc = oauth_proc
+        self.oauth_mode: str | None = None
+        self.active_proc = None
+        self._server_starting = False
+        self.is_busy = False
+        self.shutdown_requested = False
+        self.operation_token = 0
+        self.active_token = 0
+        self._token_lock = threading.Lock()
+        self.async_runner = async_runner
+        self._temp_paths: list[Path] = []
+        self._log_stream = None
+
+        self.status_var = self._make_var("StringVar", "Sẵn sàng.")
+        self.progress_var = self._make_var("IntVar", 0)
+        self.env_status_var = self._make_var("StringVar", "Đang kiểm tra...")
+        self.drive_status_var = self._make_var("StringVar", "Đang kiểm tra...")
+        self.pass_status_var = self._make_var("StringVar", "Đang kiểm tra...")
+        self.local_url_var = self._make_var("StringVar", LOCAL_URL)
+        self.lan_url_var = self._make_var("StringVar", "Chưa có kết nối LAN")
+        self.run_title_var = self._make_var("StringVar", "Điều khiển Web & đồng bộ dữ liệu")
+        self.store_note_var = self._make_var("StringVar", "")
+
+        self._external_status = status
+        self._external_progress = progress
+        self._external_update = update
+        self._gui_status_setter: Callable[[str], None] = lambda message: self.post(status=message)
+        self._gui_progress_setter: Callable[[int], None] = lambda value: self.post(progress=value)
+        self._gui_update_setter: Callable[[bool], None] = lambda running: self.post(update=running)
+        self.status = status if status is not None else self._gui_status_setter
+        self.progress = progress if progress is not None else self._gui_progress_setter
+        self.update = update if update is not None else self._gui_update_setter
+
+        self.widgets: dict[str, object] = {}
+        self.storage_buttons: dict[str, object] = {}
+        self.btnInstall = None
+        self.btnDrive = None
+        self.btnPass = None
+        self.btnStart = None
+        self.btnStop = None
+        self.btnOpenBrowser = None
+        self.btnUpload = None
+        self.btnAbort = None
+        self.env_label = None
+        self.drive_label = None
+        self.pass_label = None
+        self.run_title_label = None
+        self.store_note_label = None
+        self.local_url_label = None
+        self.lan_url_label = None
+        self.status_label = None
+        self.progress_widget = None
+
+        self.password_dialog_hook = None
+        self.drive_client_dialog_hook = None
+        self.show_drive_data_dialog_hook = None
+        self.show_message_hook = None
+        self.ask_yes_no_hook = None
+        self.ask_open_file_hook = None
+
+    def _make_var(self, kind: str, value):
+        if self.root is not None:
+            factory = getattr(self.root, kind, None)
+            if callable(factory):
+                try:
+                    return factory(value=value)
+                except TypeError:
+                    try:
+                        var = factory()
+                        var.set(value)
+                        return var
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+        return _SimpleVar(value)
 
     def _report(self, message: str) -> None:
         _report(
             self.status,
             message,
-            extra_secrets=_sensitive_env_values(os.environ),
+            extra_secrets=self._extra_secrets(),
         )
+
+    def _extra_secrets(self) -> list[str]:
+        found = _sensitive_env_values(os.environ)
+        try:
+            found.extend(_sensitive_env_values(_read_env(self.paths.env_file)))
+        except Exception:
+            pass
+        try:
+            found.extend(_rclone_extra_secrets(self.rclone_conf))
+        except Exception:
+            pass
+        return [secret for secret in found if secret]
+
+    def _scrub_message(self, message: object, max_chars: int | None = DIAGNOSTIC_LIMIT) -> str:
+        return scrub_diagnostic(message, extra_secrets=self._extra_secrets(), max_chars=max_chars)
+
+    def _on_main_thread(self) -> bool:
+        return threading.current_thread() is threading.main_thread()
+
+    def _worker_status(self, message: str) -> None:
+        self.post(status=message)
+
+    def call_ui(self, fn, *args, **kwargs):
+        """Run ``fn`` on the Tk main thread; execute directly when already there."""
+        if self.root is None or self._on_main_thread():
+            return fn(*args, **kwargs)
+        try:
+            self.root.after(0, lambda: fn(*args, **kwargs))
+        except Exception:
+            return fn(*args, **kwargs)
+        return None
+
+    def ui_call(self, fn, *args, **kwargs):
+        return self.call_ui(fn, *args, **kwargs)
+
+    def _call_blocking(self, fn, *args, **kwargs):
+        """Run ``fn`` on the main thread and wait for its result from a worker."""
+        if self.root is None or self._on_main_thread():
+            return fn(*args, **kwargs)
+        result_queue: queue.Queue = queue.Queue()
+
+        def runner() -> None:
+            try:
+                result_queue.put((True, fn(*args, **kwargs)))
+            except BaseException as exc:  # propagate dialog errors to the worker
+                result_queue.put((False, exc))
+
+        try:
+            self.root.after(0, runner)
+        except Exception:
+            return fn(*args, **kwargs)
+        ok, value = result_queue.get()
+        if ok:
+            return value
+        raise value
+
+    def post(self, status=None, progress=None, update=None, message=None, text=None, value=None, running=None, **_ignored):
+        """Marshal a status/progress/running update to the UI thread."""
+        if message is not None and status is None:
+            status = message
+        if text is not None and status is None:
+            status = text
+        if value is not None and progress is None:
+            progress = value
+        if running is not None and update is None:
+            update = running
+        if status is not None:
+            status = self._scrub_message(status)
+
+        def apply() -> None:
+            self._apply_post(status=status, progress=progress, update=update)
+
+        if self.root is None or self._on_main_thread():
+            apply()
+        else:
+            try:
+                self.root.after(0, apply)
+            except Exception:
+                apply()
+        return None
+
+    def _apply_post(self, status=None, progress=None, update=None) -> None:
+        if status is not None:
+            try:
+                self.status_var.set(status)
+            except Exception:
+                pass
+            if self.status_label is not None:
+                _widget_set_text(self.status_label, status)
+            callback = self.status
+            if callback is not None and callback is not self._gui_status_setter:
+                try:
+                    callback(status)
+                except Exception:
+                    pass
+        if progress is not None:
+            numeric = _clamp_int(progress)
+            try:
+                self.progress_var.set(numeric)
+            except Exception:
+                pass
+            _widget_set_value(self.progress_widget, numeric)
+            callback = self.progress
+            if callback is not None and callback is not self._gui_progress_setter:
+                try:
+                    callback(numeric)
+                except Exception:
+                    pass
+        if update is not None:
+            running = bool(update)
+            self._refresh_addresses(running)
+            callback = self.update
+            if callback is not None and callback is not self._gui_update_setter:
+                try:
+                    callback(running)
+                except Exception:
+                    pass
+
+    def _server_running(self) -> bool:
+        proc = self.server_proc
+        if proc is None:
+            return False
+        try:
+            return proc.poll() is None
+        except Exception:
+            return True
+
+    def _refresh_addresses(self, running: bool) -> None:
+        try:
+            local_url, lan_url = update_address_display(bool(running))
+        except Exception:
+            local_url, lan_url = LOCAL_URL, "Chưa có kết nối LAN"
+        try:
+            self.local_url_var.set(local_url)
+        except Exception:
+            pass
+        try:
+            self.lan_url_var.set(lan_url)
+        except Exception:
+            pass
+        if self.local_url_label is not None:
+            _widget_set_text(self.local_url_label, local_url)
+        if self.lan_url_label is not None:
+            _widget_set_text(self.lan_url_label, lan_url)
+
+    # -- UI construction -----------------------------------------------------
+
+    def build_ui(self):
+        """Build all widgets under ``self.root`` (or headless stand-ins)."""
+        parent = self.root
+        if parent is not None:
+            try:
+                parent.title("V-ACT Portable Launcher")
+            except Exception:
+                pass
+
+        def make(kind, **kwargs):
+            return _make_tk_widget(parent, kind, **kwargs)
+
+        header = make("Frame")
+        self.widgets["header"] = header
+        for text in ("V-ACT Web", "Máy chủ web & đồng bộ dữ liệu Cloud", "PORTABLE", f"Thư mục cài đặt: {self.app_root}"):
+            _pack_widget(make("Label", text=text))
+        _pack_widget(header)
+
+        status_frame = make("Frame")
+        self.widgets["statusFrame"] = status_frame
+        _pack_widget(make("Label", text="Trạng thái hệ thống"))
+        self.env_label = make("Label", text="Đang kiểm tra...")
+        self.drive_label = make("Label", text="Đang kiểm tra...")
+        self.pass_label = make("Label", text="Đang kiểm tra...")
+        for row_name, value_label in (("Môi trường", self.env_label), ("Nơi lưu dữ liệu", self.drive_label), ("Mật khẩu Web", self.pass_label)):
+            _pack_widget(make("Label", text=row_name))
+            _pack_widget(value_label)
+        self.widgets["lblEnvStat"] = self.env_label
+        self.widgets["lblDriveStat"] = self.drive_label
+        self.widgets["lblPassStat"] = self.pass_label
+        _pack_widget(status_frame)
+
+        setup_frame = make("Frame")
+        self.widgets["setupFrame"] = setup_frame
+        _pack_widget(make("Label", text="Thiết lập lần đầu"))
+        _pack_widget(make("Label", text="Nơi lưu dữ liệu"))
+        _pack_widget(make("Label", text="Bấm chọn nơi lưu dữ liệu trước khi đăng nhập Cloud"))
+        self.store_note_label = make("Label", text="")
+        self.widgets["storeNote"] = self.store_note_label
+        chip_labels = {"local": "Local", "dropbox": "Dropbox", "onedrive": "OneDrive", "gdrive": "Google Drive"}
+        for profile in storage_profiles():
+            mode = profile.key
+            chip = make("Button", text=chip_labels.get(mode, get_storage_label(mode)), command=lambda selected=mode: self.set_storage_mode(selected))
+            try:
+                chip.mode = mode  # type: ignore[attr-defined]
+            except Exception:
+                pass
+            self.storage_buttons[mode] = chip
+            self.widgets[f"storage_{mode}"] = chip
+            _pack_widget(chip)
+        _pack_widget(setup_frame)
+
+        self.btnInstall = make("Button", text="1. Tải Python, Web & Rclone", command=self._on_install_button)
+        self.btnDrive = make("Button", text="2. Đăng nhập Cloud", command=self._on_drive_button)
+        self.btnPass = make("Button", text="3. Đặt mật khẩu Web (.env)", command=self._on_pass_button)
+        for button in (self.btnInstall, self.btnDrive, self.btnPass):
+            _pack_widget(button)
+        _pack_widget(setup_frame)
+
+        run_frame = make("Frame")
+        self.widgets["runFrame"] = run_frame
+        self.run_title_label = make("Label", text="Điều khiển Web & đồng bộ dữ liệu")
+        _pack_widget(self.run_title_label)
+        self.btnStart = make("Button", text="Bật Web", command=self._on_start_button)
+        self.btnStop = make("Button", text="Tắt Web", command=self._on_stop_button)
+        self.btnOpenBrowser = make("Button", text="Mở Web", command=self._on_open_browser_button)
+        for button in (self.btnStart, self.btnStop, self.btnOpenBrowser):
+            _pack_widget(button)
+        _pack_widget(make("Label", text="LOCAL"))
+        self.local_url_label = make("Label", text=LOCAL_URL)
+        _pack_widget(self.local_url_label)
+        _pack_widget(make("Label", text="Chỉ mở trên máy này"))
+        _pack_widget(make("Label", text="LAN"))
+        self.lan_url_label = make("Label", text="Chưa có kết nối LAN")
+        _pack_widget(self.lan_url_label)
+        _pack_widget(make("Label", text="Điện thoại / máy khác cùng mạng"))
+        self.btnUpload = make("Button", text="Đẩy vact.db lên Cloud", command=self._on_upload_button)
+        _pack_widget(self.btnUpload)
+        _pack_widget(make("Label", text="Dùng khi cần thay dữ liệu vact.db cho Web."))
+        _pack_widget(run_frame)
+
+        self.progress_widget = make("Progressbar", mode="determinate", maximum=100, value=0)
+        self.widgets["progress"] = self.progress_widget
+        _pack_widget(self.progress_widget)
+        self.btnAbort = make("Button", text="Ngắt (Esc)", command=self._on_abort_button)
+        try:
+            self.btnAbort.accessible_name = "Ngắt quá trình"  # type: ignore[attr-defined]
+        except Exception:
+            pass
+        _pack_widget(self.btnAbort)
+        self.status_label = make("Label", text="Sẵn sàng.")
+        _pack_widget(self.status_label)
+
+        self.widgets.update(
+            {
+                "btnInstall": self.btnInstall,
+                "btnDrive": self.btnDrive,
+                "btnPass": self.btnPass,
+                "btnStart": self.btnStart,
+                "btnStop": self.btnStop,
+                "btnOpenBrowser": self.btnOpenBrowser,
+                "btnUpload": self.btnUpload,
+                "btnAbort": self.btnAbort,
+            }
+        )
+        if parent is not None:
+            try:
+                parent.bind("<Escape>", self._on_escape)
+            except Exception:
+                pass
+        self.refresh_ui()
+        return self.widgets
+
+    def refresh_ui(self) -> None:
+        mode = self.storage_mode if self.storage_mode in STORAGE_MODES else get_storage_profile(self.storage_mode).key
+        label = get_storage_label(mode)
+        try:
+            python_ok = get_python_exe(self.paths) is not None
+        except Exception:
+            python_ok = False
+        try:
+            app_ok = (self.paths.web_dir / "app.py").is_file()
+        except Exception:
+            app_ok = False
+        try:
+            rclone_ok = Path(self.rclone_exe).is_file()
+        except Exception:
+            rclone_ok = False
+        env_ok = bool(python_ok and app_ok and (mode == "local" or rclone_ok))
+        try:
+            pass_ok = Path(self.paths.env_file).is_file()
+        except Exception:
+            pass_ok = False
+        try:
+            drive_ok = bool(test_drive_ready(mode, self.rclone_exe, self.rclone_conf))
+        except Exception:
+            drive_ok = False
+        running = self._server_running()
+        busy = bool(self.is_busy)
+        all_green = bool(env_ok and pass_ok and (mode == "local" or drive_ok))
+
+        if env_ok:
+            env_text = "Đã sẵn sàng (Python & Web)" if mode == "local" else "Đã sẵn sàng (Python, Web, Rclone)"
+            install_text = "1. Cập nhật / Tải lại từ Repo"
+        else:
+            env_text = "Chưa cài đặt (Python & Web)" if mode == "local" else "Chưa cài đặt (Python, Web, Rclone)"
+            install_text = "1. Tải Python, Web & Rclone"
+        if mode == "local":
+            drive_text = "Local (không đồng bộ Cloud)"
+            drive_button_text = "2. Đăng nhập Cloud (không cần)"
+        elif drive_ok:
+            drive_text = f"Đã kết nối {label}"
+            drive_button_text = "2. Đổi tài khoản / Đăng nhập lại"
+        else:
+            drive_text = f"Chưa đăng nhập {label}"
+            drive_button_text = f"2. Đăng nhập {label}"
+        pass_text = "Đã thiết lập (.env)" if pass_ok else "Chưa thiết lập (.env)"
+        pass_button_text = "3. Đổi mật khẩu Web (.env)" if pass_ok else "3. Đặt mật khẩu Web (.env)"
+        start_text = "Bật Web (Local)" if mode == "local" else "Bật Web & Kéo dữ liệu"
+        stop_text = "Tắt Web" if mode == "local" else "Tắt Web & Lưu lên Cloud"
+        upload_text = "Nạp vact.db vào local" if mode == "local" else "Đẩy vact.db lên Cloud"
+        run_title = "Điều khiển Web (Local)" if mode == "local" else f"Điều khiển Web & đồng bộ Cloud ({label})"
+        store_notes = {
+            "local": "Local: lưu vact.db trên máy này, không đồng bộ Cloud.",
+            "dropbox": "Dropbox: đồng bộ qua tài khoản Dropbox (khuyến nghị). Cần đăng nhập ở bước 2.",
+            "onedrive": "OneDrive: đồng bộ qua tài khoản Microsoft. Cần đăng nhập ở bước 2.",
+            "gdrive": "Google Drive: cấu hình phức tạp hơn. Cần đăng nhập ở bước 2.",
+        }
+
+        for var, text in (
+            (self.env_status_var, env_text),
+            (self.drive_status_var, drive_text),
+            (self.pass_status_var, pass_text),
+            (self.run_title_var, run_title),
+            (self.store_note_var, store_notes.get(mode, "")),
+        ):
+            try:
+                var.set(text)
+            except Exception:
+                pass
+        _widget_set_text(self.env_label, env_text)
+        _widget_set_text(self.drive_label, drive_text)
+        _widget_set_text(self.pass_label, pass_text)
+        _widget_set_text(self.run_title_label, run_title)
+        _widget_set_text(self.store_note_label, store_notes.get(mode, ""))
+
+        try:
+            web_ok = Path(self.paths.web_dir).is_dir()
+        except Exception:
+            web_ok = False
+        _widget_set_text(self.btnInstall, install_text)
+        _widget_set_text(self.btnDrive, drive_button_text)
+        _widget_set_text(self.btnPass, pass_button_text)
+        _widget_set_text(self.btnStart, start_text)
+        _widget_set_text(self.btnStop, stop_text)
+        _widget_set_text(self.btnUpload, upload_text)
+        _widget_set_text(self.btnAbort, "Ngắt (Esc)")
+
+        _widget_set_state(self.btnInstall, not busy and not running)
+        _widget_set_state(self.btnDrive, not busy and not running and rclone_ok and mode != "local")
+        _widget_set_state(self.btnPass, not busy and not running and web_ok)
+        _widget_set_state(self.btnStart, not busy and not running and all_green)
+        _widget_set_state(self.btnStop, not busy and running)
+        _widget_set_state(self.btnOpenBrowser, running)
+        _widget_set_state(self.btnUpload, not busy and not running and all_green)
+        _widget_set_state(self.btnAbort, busy)
+        for chip_mode, chip in self.storage_buttons.items():
+            _widget_set_state(chip, not busy and not running)
+            try:
+                chip.selected = chip_mode == mode  # type: ignore[attr-defined]
+            except Exception:
+                pass
+        try:
+            self.status_label and _widget_set_text(self.status_label, self.status_var.get())
+        except Exception:
+            pass
+        try:
+            _widget_set_value(self.progress_widget, _clamp_int(self.progress_var.get()))
+        except Exception:
+            pass
+
+    # -- Async orchestration --------------------------------------------------
+
+    def run_async(self, name, fn, on_done=None):
+        """Run ``fn`` as the single current operation in a worker thread."""
+        if self.shutdown_requested:
+            return False
+        with self._token_lock:
+            if self.is_busy:
+                return False
+            self.operation_token += 1
+            self.active_token = self.operation_token
+            token = self.operation_token
+            self.is_busy = True
+        self.cancel_requested.clear()
+        self.call_ui(self.refresh_ui)
+
+        def finish(result, error, cancelled) -> None:
+            if token != self.operation_token:
+                return
+            self.is_busy = False
+            self.post(progress=0)
+            if cancelled:
+                if not self.shutdown_requested:
+                    self._report("Đã ngắt quá trình.")
+            elif error is not None:
+                self._report(f"Lỗi {name}: {self._scrub_message(error)}")
+            if on_done is not None:
+                try:
+                    on_done(result, error)
+                except TypeError:
+                    try:
+                        on_done()  # type: ignore[operator]
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+            self.call_ui(self.refresh_ui)
+
+        def worker() -> None:
+            result = None
+            error = None
+            cancelled = False
+            try:
+                _check_cancelled(self.cancel_requested)
+                result = fn()
+                _check_cancelled(self.cancel_requested)
+            except OperationCancelled:
+                cancelled = True
+            except Exception as exc:
+                error = exc
+
+            def deliver() -> None:
+                finish(result, error, cancelled)
+
+            if self.root is None or self._on_main_thread():
+                deliver()
+            else:
+                try:
+                    self.root.after(0, deliver)
+                except Exception:
+                    deliver()
+
+        runner = self.async_runner
+        if callable(runner):
+            try:
+                runner(worker)
+            except Exception as exc:
+                finish(None, exc, False)
+        else:
+            threading.Thread(target=worker, name=f"vact-{name}", daemon=True).start()
+        return token
+
+    def _kill_quietly(self, proc) -> None:
+        if proc is None:
+            return
+        try:
+            _kill_process_tree(proc)
+            return
+        except Exception:
+            pass
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+    def stop_current_operation(self) -> bool:
+        if not self.is_busy:
+            return False
+        self.cancel_requested.set()
+        with self._token_lock:
+            self.operation_token += 1
+            self.active_token = self.operation_token
+        oauth_proc = self.oauth_proc
+        active_proc = self.active_proc
+        starting_server = self.server_proc if self._server_starting else None
+        self.oauth_proc = None
+        self.oauth_mode = None
+        self.active_proc = None
+        if starting_server is not None:
+            self.server_proc = None
+        seen: set[int] = set()
+        for proc in (oauth_proc, active_proc, starting_server):
+            if proc is not None and id(proc) not in seen:
+                seen.add(id(proc))
+                self._kill_quietly(proc)
+        self.is_busy = False
+        self.post(progress=0)
+        if not self.shutdown_requested:
+            self._report("Đã ngắt quá trình.")
+        self.call_ui(self.refresh_ui)
+        return True
+
+    def _on_escape(self, _event=None):
+        if not self.is_busy:
+            return None
+        self.stop_current_operation()
+        return "break"
+
+    def set_storage_mode(self, mode) -> bool:
+        if mode not in STORAGE_MODES:
+            return False
+        if self.is_busy or self._server_running():
+            return False
+        self.storage_mode = mode
+        try:
+            save_storage_mode(self.paths.storage_mode_file, mode)
+        except Exception:
+            pass
+        self.refresh_ui()
+        return True
+
+    # -- Dialogs ---------------------------------------------------------------
+
+    def _blocking_show_message(self, message, title="V-ACT Portable Launcher"):
+        return self._call_blocking(self.show_message, message, title)
+
+    def _blocking_ask_yes_no(self, message, title="V-ACT Portable Launcher"):
+        return bool(self._call_blocking(self.ask_yes_no, message, title))
+
+    def _blocking_ask_open_file(self, title="", initial_dir=None, filetypes=None):
+        return self._call_blocking(self.ask_open_file, title, initial_dir, filetypes)
+
+    def _blocking_show_drive_data(self, is_error=False, detail="", remote_path="", label=None):
+        return bool(
+            self._call_blocking(
+                self.show_drive_data_dialog, is_error, detail, remote_path, label
+            )
+        )
+
+    def _blocking_show_drive_client(self):
+        return self._call_blocking(self.show_drive_client_dialog)
+
+    def show_message(self, message, title="V-ACT Portable Launcher") -> None:
+        scrubbed = scrub_diagnostic(message, extra_secrets=self._extra_secrets(), max_chars=None)
+        hook = getattr(self, "show_message_hook", None)
+        if callable(hook):
+            hook(scrubbed, title)
+            return
+        if messagebox is not None and self.root is not None and tk is not None:
+            try:
+                if isinstance(self.root, tk.Misc):
+                    messagebox.showinfo(title, scrubbed, parent=self.root)
+                    return
+            except Exception:
+                return
+        fake_box = getattr(self.root, "messagebox", None) if self.root is not None else None
+        showinfo = getattr(fake_box, "showinfo", None)
+        if callable(showinfo):
+            try:
+                showinfo(title, scrubbed)
+            except Exception:
+                pass
+
+    def ask_yes_no(self, message, title="V-ACT Portable Launcher") -> bool:
+        scrubbed = scrub_diagnostic(message, extra_secrets=self._extra_secrets(), max_chars=None)
+        hook = getattr(self, "ask_yes_no_hook", None)
+        if callable(hook):
+            return bool(hook(scrubbed, title))
+        if messagebox is not None and self.root is not None and tk is not None:
+            try:
+                if isinstance(self.root, tk.Misc):
+                    return bool(messagebox.askyesno(title, scrubbed, parent=self.root))
+            except Exception:
+                return False
+        fake_box = getattr(self.root, "messagebox", None) if self.root is not None else None
+        ask = getattr(fake_box, "askyesno", None)
+        if callable(ask):
+            try:
+                return bool(ask(title, scrubbed))
+            except Exception:
+                return False
+        return False
+
+    def ask_open_file(self, title="", initial_dir=None, filetypes=None):
+        hook = getattr(self, "ask_open_file_hook", None)
+        if callable(hook):
+            result = hook(title=title, initial_dir=initial_dir, filetypes=filetypes)
+            return str(result) if result else None
+        chosen_types = filetypes or [("Cơ sở dữ liệu SQLite", "*.db"), ("Tất cả file", "*.*")]
+        if filedialog is not None and self.root is not None and tk is not None:
+            try:
+                if isinstance(self.root, tk.Misc):
+                    result = filedialog.askopenfilename(
+                        parent=self.root,
+                        title=title or "Chọn file vact.db",
+                        initialdir=str(initial_dir) if initial_dir is not None else None,
+                        filetypes=chosen_types,
+                    )
+                    return str(result) if result else None
+            except Exception:
+                return None
+        fake_dialog = getattr(self.root, "filedialog", None) if self.root is not None else None
+        ask = getattr(fake_dialog, "askopenfilename", None)
+        if callable(ask):
+            try:
+                result = ask(
+                    parent=self.root,
+                    title=title or "Chọn file vact.db",
+                    initialdir=str(initial_dir) if initial_dir is not None else None,
+                    filetypes=chosen_types,
+                )
+                return str(result) if result else None
+            except Exception:
+                return None
+        return None
+
+    def show_password_dialog(self):
+        hook = getattr(self, "password_dialog_hook", None)
+        if callable(hook):
+            return hook()
+        dialog = PasswordDialog(self.root)
+        return dialog.show()
+
+    def show_drive_client_dialog(self):
+        hook = getattr(self, "drive_client_dialog_hook", None)
+        if callable(hook):
+            return hook()
+        saved = get_saved_oauth_client(self.paths.oauth_client_file) or get_rclone_drive_client(self.rclone_conf)
+        dialog = DriveClientDialog(
+            self.root,
+            saved_client=saved or {"client_id": "", "client_secret": ""},
+            open_url=lambda url: open_browser(url),
+        )
+        return dialog.show()
+
+    def show_drive_data_dialog(self, is_error=False, detail="", remote_path="", label=None, **_kwargs) -> bool:
+        scrubbed_detail = scrub_diagnostic(detail or "", extra_secrets=self._extra_secrets(), max_chars=DIAGNOSTIC_LIMIT)
+        resolved_label = label or get_storage_label(self.storage_mode)
+        resolved_path = remote_path or cloud_remote_path("vact.db", self.storage_mode)
+        hook = getattr(self, "show_drive_data_dialog_hook", None)
+        if callable(hook):
+            return bool(hook(is_error=bool(is_error), detail=scrubbed_detail, remote_path=resolved_path, label=resolved_label))
+        dialog = RemoteDataDialog(
+            self.root,
+            is_error=bool(is_error),
+            detail=scrubbed_detail,
+            remote_path=resolved_path,
+            label=resolved_label,
+        )
+        return bool(dialog.show())
+
+    def start_password_setup(self) -> bool:
+        result = self.show_password_dialog()
+        if result is None:
+            return False
+        try:
+            site_password, admin_password = result
+        except Exception:
+            return False
+        error = PasswordDialog.validate_passwords(site_password, admin_password)
+        if error:
+            self._report(error)
+            return False
+        try:
+            set_env_file(
+                self.paths.env_file,
+                self.paths.web_dir / ".env.example",
+                site_password,
+                admin_password,
+            )
+        except OperationCancelled:
+            raise
+        except Exception as exc:
+            self._report(self._scrub_message(exc))
+            return False
+        self._report("Đã lưu cấu hình bảo mật vào .env.")
+        self.call_ui(self.refresh_ui)
+        return True
+
+    # -- Button handlers --------------------------------------------------------
+
+    def _on_install_button(self):
+        self.run_async("install", lambda: self.start_install())
+
+    def _on_drive_button(self):
+        mode = self.storage_mode
+        self.run_async("cloud_login", lambda selected=mode: self.start_cloud_login(selected))
+
+    def _on_pass_button(self):
+        self.start_password_setup()
+
+    def _on_start_button(self):
+        mode = self.storage_mode
+        self.run_async("start_web", lambda selected=mode: self.start_web(selected))
+
+    def _on_stop_button(self):
+        self.request_stop_server_and_push()
+
+    def _on_open_browser_button(self):
+        open_browser(LOCAL_URL)
+
+    def _on_upload_button(self):
+        mode = self.storage_mode
+        self.run_async("push_db", lambda selected=mode: self.push_db_to_drive(selected))
+
+    def _on_abort_button(self):
+        self.stop_current_operation()
+
+    # -- Worker bodies ------------------------------------------------------------
+
+    def start_install(self) -> bool:
+        try:
+            _check_cancelled(self.cancel_requested)
+            self._report("Đang tải mã nguồn & Python portable từ GitHub...")
+            with tempfile.TemporaryDirectory(prefix="vact-launcher-") as tmp_name:
+                tmp = Path(tmp_name)
+                repo_zip = tmp / "vact_repo.zip"
+                rclone_zip = tmp / "vact_rclone.zip"
+                download_file(
+                    REPO_ZIP_URL,
+                    repo_zip,
+                    cancel_event=self.cancel_requested,
+                    progress_cb=lambda value: self.post(progress=int(value * 0.7)),
+                    progress_base=0,
+                    progress_span=70,
+                )
+                _check_cancelled(self.cancel_requested)
+                self._report("Đang tải Rclone từ GitHub...")
+                download_file(
+                    rclone_download_url(),
+                    rclone_zip,
+                    cancel_event=self.cancel_requested,
+                    progress_cb=lambda value: self.post(progress=70 + int(value * 0.2)),
+                    progress_base=70,
+                    progress_span=20,
+                )
+                _check_cancelled(self.cancel_requested)
+                install_from_downloaded(
+                    repo_zip,
+                    rclone_zip,
+                    self.app_root,
+                    self.script_dir,
+                    cancel_event=self.cancel_requested,
+                    progress=lambda value: self.post(progress=value),
+                    status=self._worker_status,
+                )
+            _check_cancelled(self.cancel_requested)
+            return True
+        except OperationCancelled:
+            self._report("Đã ngắt quá trình.")
+            return False
+        except Exception as exc:
+            self._report(f"Cài đặt chưa hoàn tất: {self._scrub_message(exc)}")
+            return False
+
+    def start_cloud_login(self, mode=None) -> bool:
+        resolved_mode = str(mode or self.storage_mode)
+        if resolved_mode == "local":
+            self._report(LOCAL_CLOUD_MESSAGE)
+            return False
+        if resolved_mode not in CLOUD_LOGIN_MODES:
+            self._report("Bạn đang chọn chế độ không hợp lệ. Hãy chọn Dropbox / OneDrive / Google Drive.")
+            return False
+        self.oauth_mode = resolved_mode
+
+        def process_callback(proc) -> None:
+            self.oauth_proc = proc
+            self.active_proc = proc
+
+        try:
+            _check_cancelled(self.cancel_requested)
+            start_cloud_login(
+                resolved_mode,
+                self.rclone_exe,
+                self.rclone_conf,
+                self.workdir,
+                self.paths.oauth_client_file,
+                cancel_event=self.cancel_requested,
+                status=self._worker_status,
+                process_callback=process_callback,
+                show_drive_client_dialog=lambda: self._blocking_show_drive_client(),
+                confirm=lambda message: self._blocking_ask_yes_no(message),
+                open_url=lambda url: open_browser(url),
+                open_terminal=None,
+            )
+            _check_cancelled(self.cancel_requested)
+            return True
+        except OperationCancelled:
+            self._report("Đã ngắt quá trình.")
+            return False
+        except Exception as exc:
+            self._report(self._scrub_message(exc))
+            return False
+        finally:
+            self.oauth_proc = None
+            self.active_proc = None
+            self.oauth_mode = None
+
+    def start_web(self, mode=None) -> bool:
+        resolved_mode = mode or self.storage_mode
+        if resolved_mode not in STORAGE_MODES:
+            resolved_mode = get_storage_profile(resolved_mode).key
+        label = get_storage_label(resolved_mode)
+        proc = None
+        try:
+            _check_cancelled(self.cancel_requested)
+            python_exe = get_python_exe(self.paths)
+            if python_exe is None:
+                self._report("Chưa cài đặt môi trường Python & Web. Hãy bấm bước 1 trước.")
+                return False
+            if not Path(self.paths.env_file).is_file():
+                self._report("Chưa thiết lập mật khẩu Web (.env). Hãy bấm bước 3 trước.")
+                return False
+            _check_cancelled(self.cancel_requested)
+
+            drive_ready = False
+            if resolved_mode != "local":
+                drive_ready = bool(test_drive_ready(resolved_mode, self.rclone_exe, self.rclone_conf))
+                _check_cancelled(self.cancel_requested)
+                if not drive_ready:
+                    go_local = self._blocking_ask_yes_no(
+                        f"Chưa đăng nhập {label}.\n\nTiếp tục chỉ lưu dữ liệu trên máy này (không đồng bộ Cloud)?",
+                        title="Chưa đăng nhập Cloud",
+                    )
+                    _check_cancelled(self.cancel_requested)
+                    if not go_local:
+                        self._report(f"Đã hủy khởi động. Hãy đăng nhập {label} trước.")
+                        return False
+
+            if resolved_mode != "local" and drive_ready:
+                remote_db = cloud_remote_path("vact.db", resolved_mode)
+                self._report(f"Đang kiểm tra dữ liệu trên {label}...")
+                remote = test_drive_data_present(
+                    resolved_mode,
+                    self.rclone_exe,
+                    self.rclone_conf,
+                    self.workdir,
+                    cancel_event=self.cancel_requested,
+                )
+                _check_cancelled(self.cancel_requested)
+                if not remote.exists:
+                    self._report("Kiểm tra dữ liệu Cloud xong.")
+                    _check_cancelled(self.cancel_requested)
+                    should_continue = self._blocking_show_drive_data(
+                        is_error=bool(remote.is_error),
+                        detail=remote.detail,
+                        remote_path=remote.path or remote_db,
+                        label=label,
+                    )
+                    _check_cancelled(self.cancel_requested)
+                    if not should_continue:
+                        self._report(f"Đã dừng khởi động để kiểm tra {label}.")
+                        return False
+                    self._report("Bỏ qua dữ liệu Cloud. Web sẽ tự tạo database mới nếu chưa có...")
+                else:
+                    remote_source = remote.path or remote_db
+                    if remote_source != remote_db:
+                        self._report(f"Đang kéo vact.db từ vị trí cũ ({remote_source})...")
+                    else:
+                        self._report(f"Đang kéo vact.db mới nhất từ {label}...")
+
+                    def run_rclone(args):
+                        _check_cancelled(self.cancel_requested)
+                        return run_rclone_sync(
+                            self.rclone_exe,
+                            self.rclone_conf,
+                            self.workdir,
+                            list(args),
+                            cancel_event=self.cancel_requested,
+                        )
+
+                    pull_ok = pull_cloud_db(
+                        self.db_file,
+                        remote_source,
+                        remote_db,
+                        run_rclone,
+                        cancel_event=self.cancel_requested,
+                        status=self._worker_status,
+                    )
+                    _check_cancelled(self.cancel_requested)
+                    if not pull_ok:
+                        self._report(f"Kéo dữ liệu {label} gặp lỗi, vẫn tiếp tục khởi động với dữ liệu trên máy...")
+                _check_cancelled(self.cancel_requested)
+
+            self._report("Đang khởi động máy chủ Web...")
+            _check_cancelled(self.cancel_requested)
+            self._server_starting = True
+            try:
+                proc = spawn_server(python_exe, self.paths.web_dir, self.paths.log_file, extra_secrets=[])
+                self.server_proc = proc
+                self.active_proc = proc
+                _check_cancelled(self.cancel_requested)
+                self._report("Đang đợi máy chủ Web sẵn sàng...")
+                ready = wait_server_ready(
+                    timeout_seconds=60,
+                    cancel_event=self.cancel_requested,
+                    status=self._worker_status,
+                    server_proc=proc,
+                )
+            finally:
+                self._server_starting = False
+                self.active_proc = None
+            _check_cancelled(self.cancel_requested)
+
+            if ready == "cancelled":
+                if proc is not None and self.server_proc is proc:
+                    self._kill_quietly(proc)
+                    self.server_proc = None
+                self._report("Đã ngắt quá trình.")
+                return False
+            if ready == "stopped":
+                self.server_proc = None
+                return False
+
+            self.post(progress=100)
+
+            if ready == "exited":
+                try:
+                    raw_code = proc.poll() if proc is not None else None
+                except Exception:
+                    raw_code = None
+                try:
+                    code = int(raw_code) if raw_code is not None else 1
+                except (TypeError, ValueError):
+                    code = 1
+                self._report(f"Máy chủ Web thoát bất thường (mã {code}). Xem log: {self.paths.log_file}")
+                self.server_proc = None
+                self.call_ui(self.refresh_ui)
+                show_server_failure(code, self.paths.log_file, show_message=self._blocking_show_message)
+                return False
+
+            if ready != "ready":
+                self._report(f"Máy chủ chưa phản hồi sau 60 giây. Xem log: {self.paths.log_file}")
+                self.call_ui(self.refresh_ui)
+                self._blocking_show_message(
+                    f"Máy chủ Web chưa phản hồi sau 60 giây.\n\nBạn có thể bấm 'Mở Web' để thử lại, hoặc xem log:\n{self.paths.log_file}",
+                    title="Máy chủ chưa sẵn sàng",
+                )
+                return False
+
+            self._refresh_addresses(True)
+            if resolved_mode == "local":
+                self._report("Máy chủ Web đang chạy (Local)! Bấm 'Tắt Web' khi dùng xong.")
+            else:
+                self._report("Máy chủ Web đang chạy! Bấm 'Tắt Web & Lưu lên Cloud' khi dùng xong.")
+            self.call_ui(open_browser, LOCAL_URL)
+            self.call_ui(self.refresh_ui)
+            return True
+        except OperationCancelled:
+            # A raised cancel before "ready" means startup was still in flight;
+            # stop that process without a later browser open or cloud push.
+            if proc is not None and self.server_proc is proc:
+                self._kill_quietly(proc)
+                self.server_proc = None
+            self._report("Đã ngắt quá trình.")
+            return False
+        except Exception as exc:
+            if proc is not None and self.server_proc is proc and not self._server_running():
+                self.server_proc = None
+            self._report(self._scrub_message(exc))
+            return False
+
+    def push_db_to_drive(self, mode=None) -> bool:
+        resolved_mode = mode or self.storage_mode
+        if resolved_mode not in STORAGE_MODES:
+            resolved_mode = get_storage_profile(resolved_mode).key
+        label = get_storage_label(resolved_mode)
+        filetypes = [("Cơ sở dữ liệu SQLite", "*.db"), ("Tất cả file", "*.*")]
+        try:
+            if resolved_mode == "local":
+                dest = Path(self.db_file)
+                chosen = self._blocking_ask_open_file(
+                    title="Chọn file vact.db để nạp vào thư mục local",
+                    initial_dir=Path.home() / "Documents",
+                    filetypes=filetypes,
+                )
+                if not chosen:
+                    return False
+                _check_cancelled(self.cancel_requested)
+                source = Path(chosen)
+                if not source.is_file():
+                    self._blocking_show_message("Không tìm thấy file đã chọn.", title="Lỗi")
+                    self._report("Không tìm thấy file đã chọn.")
+                    return False
+                try:
+                    same = source.resolve(strict=False) == dest.resolve(strict=False)
+                except Exception:
+                    same = source.absolute() == dest.absolute()
+                if same:
+                    self._blocking_show_message(
+                        f"File đã nằm đúng thư mục local:\n{dest}",
+                        title="Đã sẵn sàng",
+                    )
+                    return False
+                if dest.exists():
+                    confirmed = self._blocking_ask_yes_no(
+                        f"Thư mục local đã có vact.db.\n\nGhi đè bằng file:\n{source}\n\nĐích: {dest}",
+                        title="Xác nhận nạp dữ liệu local",
+                    )
+                    if not confirmed:
+                        return False
+                _check_cancelled(self.cancel_requested)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                _check_cancelled(self.cancel_requested)
+                self._report("Đang nạp vact.db vào thư mục local...")
+                shutil.copy2(source, dest)
+                _check_cancelled(self.cancel_requested)
+                self._report("Đã nạp vact.db vào thư mục local.")
+                self._blocking_show_message(
+                    f"Đã nạp dữ liệu vào:\n{dest}\n\nBây giờ bấm 'Bật Web (Local)' để dùng dữ liệu này.",
+                    title="Nạp dữ liệu thành công",
+                )
+                return True
+
+            if not Path(self.rclone_exe).is_file():
+                self._blocking_show_message(
+                    "Chưa có rclone. Hãy bấm '1. Tải Python, Web & Rclone' trước.",
+                    title="Thiếu Rclone",
+                )
+                self._report("Chưa có rclone.")
+                return False
+            if not test_drive_ready(resolved_mode, self.rclone_exe, self.rclone_conf):
+                self._blocking_show_message(
+                    f"{label} chưa được đăng nhập. Hãy bấm '2. Đăng nhập {label}' trước.",
+                    title="Chưa đăng nhập Cloud",
+                )
+                self._report(f"{label} chưa được đăng nhập.")
+                return False
+            _check_cancelled(self.cancel_requested)
+            remote_db = cloud_remote_path("vact.db", resolved_mode)
+            initial_dir = self.paths.web_dir if Path(self.paths.web_dir).is_dir() else Path.home() / "Documents"
+            chosen = self._blocking_ask_open_file(
+                title=f"Chọn file vact.db để tải lên {label}",
+                initial_dir=initial_dir,
+                filetypes=filetypes,
+            )
+            if not chosen:
+                return False
+            _check_cancelled(self.cancel_requested)
+            source = Path(chosen)
+            if not source.is_file():
+                self._blocking_show_message("Không tìm thấy file đã chọn.", title="Lỗi")
+                self._report("Không tìm thấy file đã chọn.")
+                return False
+            confirmed = self._blocking_ask_yes_no(
+                f"Tải file này lên {label}?\n\nNguồn: {source}\nĐích:  {remote_db}\n\n"
+                f"Thư mục {CLOUD_FOLDER_NAME} sẽ được tạo nếu chưa có. File vact.db hiện có trong thư mục (nếu có) sẽ bị ghi đè.",
+                title="Xác nhận tải lên Cloud",
+            )
+            if not confirmed:
+                return False
+            _check_cancelled(self.cancel_requested)
+            self._report(f"Đang tải vact.db lên {label}...")
+            result = run_rclone_capture(
+                self.rclone_exe,
+                self.rclone_conf,
+                self.workdir,
+                ["copyto", str(source), remote_db],
+                cancel_event=self.cancel_requested,
+            )
+            _check_cancelled(self.cancel_requested)
+            if result.returncode != 0:
+                detail = scrub_diagnostic(
+                    _combined_detail(result.stdout, result.stderr),
+                    extra_secrets=self._extra_secrets(),
+                    max_chars=None,
+                )[:600]
+                self._report(self._scrub_message(f"Tải vact.db lên {label} gặp lỗi (mã {result.returncode}). {detail}"))
+                self._blocking_show_message(
+                    f"Không tải được vact.db lên {label} (mã {result.returncode}).\n\nChi tiết: {detail}",
+                    title="Lỗi tải lên Cloud",
+                )
+                return False
+            verify = test_remote_file_present(
+                self.rclone_exe,
+                self.rclone_conf,
+                self.workdir,
+                remote_db,
+                cancel_event=self.cancel_requested,
+            )
+            _check_cancelled(self.cancel_requested)
+            if verify.exists:
+                self._report(f"Đã tải vact.db lên {label} thành công.")
+                self._blocking_show_message(
+                    f"Đã tải vact.db lên {label}.\nBây giờ bấm 'Bật Web & Kéo dữ liệu' để web dùng dữ liệu này.",
+                    title="Tải lên thành công",
+                )
+                return True
+            detail = scrub_diagnostic(
+                verify.detail or "",
+                extra_secrets=self._extra_secrets(),
+                max_chars=None,
+            )[:600]
+            self._report("Đã tải lên nhưng chưa xác minh được file trên Cloud.")
+            self._blocking_show_message(
+                f"rclone báo tải lên thành công nhưng chưa xác minh được file trên Cloud.\n\nChi tiết: {detail}",
+                title="Cần kiểm tra",
+            )
+            return False
+        except OperationCancelled:
+            self._report("Đã ngắt quá trình.")
+            return False
+        except Exception as exc:
+            detail = self._scrub_message(exc)
+            self._report(detail)
+            self._blocking_show_message(detail, title="Lỗi")
+            return False
+
+    def request_stop_server_and_push(self):
+        if self.shutdown_requested or self.is_busy or not self._server_running():
+            return False
+        return self.run_async("stop_server", lambda: self.stop_server_and_push(trigger_close=False))
+
+    def on_close(self) -> None:
+        if self.shutdown_requested:
+            return
+        self.shutdown_requested = True
+        server_was_running = self._server_running()
+        was_starting = bool(self._server_starting)
+        try:
+            if self.is_busy:
+                self.stop_current_operation()
+            for proc in (self.oauth_proc, self.active_proc):
+                if proc is not None:
+                    self._kill_quietly(proc)
+            self.oauth_proc = None
+            self.active_proc = None
+            self.oauth_mode = None
+            if server_was_running and not was_starting:
+                self.stop_server_and_push(trigger_close=True)
+            for temp_path in list(self._temp_paths):
+                try:
+                    _remove_tree_quietly(Path(temp_path))
+                except Exception:
+                    pass
+            self._temp_paths.clear()
+            if self._log_stream is not None:
+                _close_quietly(self._log_stream)
+                self._log_stream = None
+        finally:
+            if self.root is not None:
+                destroy = getattr(self.root, "destroy", None)
+                if callable(destroy):
+                    try:
+                        destroy()
+                    except Exception:
+                        pass
 
     def stop_server_and_push(self, trigger_close: bool = False) -> None:
         # Deliberately independent of cancel_event and all other operation state.
@@ -2052,6 +3469,268 @@ class Launcher:
             update_address_display(False)
         except Exception:
             pass
+
+
+class PasswordDialog:
+    """Masked site/admin password dialog (min 5 chars, cancel is a no-op)."""
+
+    def __init__(self, parent=None, master=None) -> None:
+        self.parent = master or parent
+        self.result: tuple[str, str] | None = None
+        self.error: str | None = None
+        self.site_password = ""
+        self.admin_password = ""
+        self.window = None
+        self.site_entry = None
+        self.admin_entry = None
+        if self.parent is not None:
+            try:
+                self.window = _make_tk_widget(self.parent, "Toplevel")
+                try:
+                    self.window.title("Thiết lập mật khẩu (.env)")
+                except Exception:
+                    pass
+                _make_tk_widget(self.window, "Label", text="Đặt mật khẩu truy cập Web")
+                _make_tk_widget(self.window, "Label", text="Thông tin được lưu vào file .env, dùng để đăng nhập web trên máy này.")
+                _make_tk_widget(self.window, "Label", text="Mật khẩu cổng Web (tối thiểu 5 ký tự)")
+                self.site_entry = _make_tk_widget(self.window, "Entry", show="*")
+                _make_tk_widget(self.window, "Label", text="Mật khẩu Admin (tối thiểu 5 ký tự)")
+                self.admin_entry = _make_tk_widget(self.window, "Entry", show="*")
+                _make_tk_widget(self.window, "Button", text="Lưu cấu hình", command=self.accept)
+                _make_tk_widget(self.window, "Button", text="Hủy", command=self.cancel)
+            except Exception:
+                self.window = None
+                self.site_entry = None
+                self.admin_entry = None
+
+    @classmethod
+    def validate_passwords(cls, site_password, admin_password) -> str | None:
+        if not _password_is_valid(site_password) or not _password_is_valid(admin_password):
+            return "Cả 2 mật khẩu phải có ít nhất 5 ký tự!"
+        return None
+
+    def _read_fields(self) -> tuple[str, str]:
+        if self.site_entry is not None or self.admin_entry is not None:
+            return _entry_get_text(self.site_entry), _entry_get_text(self.admin_entry)
+        return self.site_password, self.admin_password
+
+    def accept(self) -> bool:
+        site_password, admin_password = self._read_fields()
+        error = self.validate_passwords(site_password, admin_password)
+        if error:
+            self.error = error
+            if messagebox is not None and self.parent is not None and tk is not None:
+                try:
+                    if isinstance(self.parent, tk.Misc):
+                        messagebox.showwarning("Thiếu thông tin", error, parent=self.parent)
+                except Exception:
+                    pass
+            return False
+        self.site_password = site_password
+        self.admin_password = admin_password
+        self.error = None
+        self.result = (site_password, admin_password)
+        self._close()
+        return True
+
+    def cancel(self) -> bool:
+        self.result = None
+        self._close()
+        return False
+
+    def _close(self) -> None:
+        if self.window is not None:
+            try:
+                self.window.destroy()
+            except Exception:
+                pass
+            self.window = None
+
+    def show(self):
+        if self.window is not None:
+            try:
+                self.window.wait_window()
+            except Exception:
+                pass
+        return self.result
+
+
+class DriveClientDialog:
+    """Google Drive Client ID/Secret dialog with guide link."""
+
+    def __init__(self, parent=None, saved_client=None, open_url=None, master=None) -> None:
+        self.parent = master or parent
+        self.result: dict[str, str] | None = None
+        self.error: str | None = None
+        self._open_url = open_url
+        saved = saved_client or {}
+        initial_id = saved.get("client_id", saved.get("ClientId", "")) if isinstance(saved, dict) else ""
+        initial_secret = saved.get("client_secret", saved.get("ClientSecret", "")) if isinstance(saved, dict) else ""
+        self.client_id = initial_id.strip() if isinstance(initial_id, str) else ""
+        self.client_secret = initial_secret.strip() if isinstance(initial_secret, str) else ""
+        self.window = None
+        self.client_id_entry = None
+        self.client_secret_entry = None
+        if self.parent is not None:
+            try:
+                self.window = _make_tk_widget(self.parent, "Toplevel")
+                try:
+                    self.window.title("Đăng nhập Google Drive - Client ID riêng")
+                except Exception:
+                    pass
+                _make_tk_widget(self.window, "Label", text="Đăng nhập Google Drive bằng Client ID riêng")
+                _make_tk_widget(
+                    self.window,
+                    "Label",
+                    text="Client ID dùng chung của rclone sắp bị gỡ. Hãy tạo Client ID riêng rồi dán vào đây.\nĐể trống cả 2 ô nếu vẫn muốn dùng Client ID mặc định của rclone (có thể sắp hết hạn).",
+                )
+                _make_tk_widget(self.window, "Label", text="Client ID:")
+                self.client_id_entry = _make_tk_widget(self.window, "Entry")
+                _entry_set_text(self.client_id_entry, self.client_id)
+                _make_tk_widget(self.window, "Label", text="Client Secret:")
+                self.client_secret_entry = _make_tk_widget(self.window, "Entry")
+                _entry_set_text(self.client_secret_entry, self.client_secret)
+                _make_tk_widget(self.window, "Label", text="Tạo tại Google Cloud Console > APIs & Services > Credentials > OAuth client ID (loại Desktop app).")
+                _make_tk_widget(self.window, "Button", text="Mở hướng dẫn tạo Client ID", command=self.open_guide)
+                _make_tk_widget(self.window, "Button", text="Lưu & Đăng nhập", command=self.accept)
+                _make_tk_widget(self.window, "Button", text="Hủy", command=self.cancel)
+            except Exception:
+                self.window = None
+                self.client_id_entry = None
+                self.client_secret_entry = None
+
+    @classmethod
+    def validate_client(cls, client_id, client_secret) -> str | None:
+        try:
+            _validated_oauth_client(str(client_id or ""), str(client_secret or ""))
+        except ValueError as exc:
+            return str(exc)
+        return None
+
+    @classmethod
+    def normalize_client(cls, client_id, client_secret) -> tuple[str, str]:
+        return _validated_oauth_client(str(client_id or ""), str(client_secret or ""))
+
+    def _read_fields(self) -> tuple[str, str]:
+        if self.client_id_entry is not None or self.client_secret_entry is not None:
+            return _entry_get_text(self.client_id_entry), _entry_get_text(self.client_secret_entry)
+        return self.client_id, self.client_secret
+
+    def open_guide(self):
+        if callable(self._open_url):
+            return self._open_url(GOOGLE_CLIENT_GUIDE_URL)
+        return open_google_client_guide()
+
+    def accept(self) -> bool:
+        try:
+            client_id, client_secret = self.normalize_client(*self._read_fields())
+        except ValueError as exc:
+            self.error = str(exc)
+            if messagebox is not None and self.parent is not None and tk is not None:
+                try:
+                    if isinstance(self.parent, tk.Misc):
+                        messagebox.showwarning("Thiếu thông tin", self.error, parent=self.parent)
+                except Exception:
+                    pass
+            return False
+        self.client_id = client_id
+        self.client_secret = client_secret
+        self.error = None
+        self.result = {"client_id": client_id, "client_secret": client_secret}
+        self._close()
+        return True
+
+    def cancel(self) -> bool:
+        self.result = None
+        self._close()
+        return False
+
+    def _close(self) -> None:
+        if self.window is not None:
+            try:
+                self.window.destroy()
+            except Exception:
+                pass
+            self.window = None
+
+    def show(self):
+        if self.window is not None:
+            try:
+                self.window.wait_window()
+            except Exception:
+                pass
+        return self.result
+
+
+class RemoteDataDialog:
+    """Dialog shown when the cloud DB is absent or cannot be checked."""
+
+    def __init__(self, parent=None, is_error=False, detail="", remote_path="", label="", master=None) -> None:
+        self.parent = master or parent
+        self.is_error = bool(is_error)
+        self.detail = scrub_diagnostic(detail or "", max_chars=DIAGNOSTIC_LIMIT)
+        self.remote_path = remote_path or ""
+        self.label = label or ""
+        self.result = False
+        self.window = None
+        if self.parent is not None:
+            try:
+                self.window = _make_tk_widget(self.parent, "Toplevel")
+                title = f"Không kiểm tra được dữ liệu {self.label}" if self.is_error else f"Chưa có dữ liệu trên {self.label}"
+                try:
+                    self.window.title(title)
+                except Exception:
+                    pass
+                heading = "Không kiểm tra được dữ liệu Cloud" if self.is_error else "Chưa có dữ liệu trên Cloud"
+                _make_tk_widget(self.window, "Label", text=heading)
+                if self.is_error:
+                    body = (
+                        f"Không thể kiểm tra file vact.db trên {self.label}.\n\n"
+                        "Bạn có thể chạy tiếp (web sẽ dùng hoặc tạo database local) hoặc dừng lại để kiểm tra kết nối / tài khoản."
+                    )
+                else:
+                    body = (
+                        f"Chưa tìm thấy {self.remote_path}.\n\n"
+                        "Chạy tiếp: web khởi động và tự tạo database mới nếu chưa có.\n"
+                        "Dừng lại: để kiểm tra Cloud."
+                    )
+                _make_tk_widget(self.window, "Label", text=body)
+                if self.detail:
+                    _make_tk_widget(self.window, "Label", text=f"Chi tiết: {self.detail}")
+                _make_tk_widget(self.window, "Button", text="Chạy tiếp (dùng/tạo DB trên máy)", command=self.choose_continue)
+                _make_tk_widget(self.window, "Button", text="Dừng lại để kiểm tra", command=self.choose_stop)
+            except Exception:
+                self.window = None
+
+    def choose_continue(self) -> bool:
+        self.result = True
+        self._close()
+        return True
+
+    def choose_stop(self) -> bool:
+        self.result = False
+        self._close()
+        return False
+
+    # Friendly aliases for callers using other naming conventions.
+    continue_run = choose_continue
+    stop_run = choose_stop
+
+    def _close(self) -> None:
+        if self.window is not None:
+            try:
+                self.window.destroy()
+            except Exception:
+                pass
+            self.window = None
+
+    def show(self) -> bool:
+        if self.window is not None:
+            try:
+                self.window.wait_window()
+            except Exception:
+                pass
+        return bool(self.result)
 
 
 _DEFAULT_LAUNCHER: Launcher | None = None
@@ -3863,7 +5542,33 @@ def install_from_downloaded(
 
 
 def main() -> None:
-    # GUI construction is intentionally deferred; importing this module has no side effects.
+    """Build the Tk GUI and enter the main loop; importing has no side effects."""
+    if tk is None:
+        raise RuntimeError("Tkinter is not available; install python3-tk (or distro tk/tcl) first.")
+    paths = _default_paths()
+    root = tk.Tk()
+    launcher = Launcher(
+        root=root,
+        app_root=paths.app_root,
+        paths=paths,
+        script_dir=Path(__file__).resolve().parent,
+        storage_mode=load_storage_mode(paths.storage_mode_file),
+    )
+    launcher.build_ui()
+    try:
+        root.title("V-ACT Portable Launcher")
+    except Exception:
+        pass
+    try:
+        root.protocol("WM_DELETE_WINDOW", launcher.on_close)
+    except Exception:
+        pass
+    try:
+        launcher._refresh_addresses(False)
+    except Exception:
+        pass
+    launcher.refresh_ui()
+    root.mainloop()
     return None
 
 
