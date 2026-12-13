@@ -5639,6 +5639,47 @@ def _copy_launcher_files(launcher_dir: Path, app_root: Path, cancel_event: threa
     _check_cancelled(cancel_event)
 
 
+def _install_python_requirements(
+    venv_python: Path,
+    web_dir: Path,
+    app_root: Path,
+    cancel_event: threading.Event | None = None,
+) -> ProcessResult:
+    """Install requirements, bootstrapping pip first if the venv lacks it.
+
+    ``python-build-standalone`` runtimes can create venvs without pip, so try
+    ``ensurepip`` and finally seed pip with ``uv`` before giving up.
+    """
+    env = os.environ.copy()
+    probe = _run_process([os.fspath(venv_python), "-m", "pip", "--version"], web_dir, env, cancel_event)
+    if probe.returncode != 0:
+        _check_cancelled(cancel_event)
+        ensurepip = _run_process([os.fspath(venv_python), "-m", "ensurepip", "--upgrade"], web_dir, env, cancel_event)
+        if ensurepip.returncode != 0:
+            _check_cancelled(cancel_event)
+            portable_uv = Path(app_root) / "python" / "uv"
+            uv_executable = portable_uv if portable_uv.is_file() and not portable_uv.is_symlink() else shutil.which("uv")
+            if uv_executable is None:
+                raise RuntimeError(
+                    "venv Python has no pip and it could not be bootstrapped (ensurepip/uv unavailable)"
+                )
+            seeded = _run_process(
+                [os.fspath(uv_executable), "pip", "install", "--python", os.fspath(venv_python), "pip"],
+                web_dir,
+                env,
+                cancel_event,
+            )
+            if seeded.returncode != 0:
+                raise RuntimeError("venv Python has no pip and uv could not install it")
+    _check_cancelled(cancel_event)
+    return _run_process(
+        [os.fspath(venv_python), "-m", "pip", "install", "-r", "requirements.txt"],
+        web_dir,
+        env,
+        cancel_event,
+    )
+
+
 def install_from_downloaded(
     repo_zip: Path,
     rclone_zip: Path,
@@ -5687,12 +5728,7 @@ def install_from_downloaded(
         venv_python = _ensure_app_venv(app_root, portable_python, cancel_event)
         _check_cancelled(cancel_event)
 
-        pip_result = _run_process(
-            [os.fspath(venv_python), "-m", "pip", "install", "-r", "requirements.txt"],
-            web_dir,
-            os.environ.copy(),
-            cancel_event,
-        )
+        pip_result = _install_python_requirements(venv_python, web_dir, app_root, cancel_event)
         _check_cancelled(cancel_event)
         if pip_result.returncode != 0:
             output = _scrub("\n".join((pip_result.stdout, pip_result.stderr)).strip())

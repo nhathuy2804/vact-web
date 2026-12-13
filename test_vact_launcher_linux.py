@@ -2717,6 +2717,57 @@ class InstallTests(unittest.TestCase):
             destination = app_root / name; destination.symlink_to(outside)
             with self.assertRaises(ValueError): launcher._copy_launcher_files(launcher_dir, app_root, None)
 
+    def test_install_python_requirements_bootstraps_missing_pip_with_ensurepip_then_uv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app_root = Path(tmp)
+            web = app_root / "vact-web"
+            web.mkdir()
+            venv_python = app_root / "venv" / "bin" / "python"
+            venv_python.parent.mkdir(parents=True)
+            venv_python.touch()
+            calls = []
+
+            def pip_probe(argv):
+                return argv[1:4] == ["-m", "pip", "--version"]
+
+            def fake_run(argv, cwd, env, cancel_event):
+                argv = list(argv)
+                calls.append(argv)
+                if pip_probe(argv):
+                    return launcher.ProcessResult(1, "", "No module named pip")
+                return launcher.ProcessResult(0, "", "")
+
+            with unittest.mock.patch.object(launcher, "_run_process", side_effect=fake_run):
+                result = launcher._install_python_requirements(venv_python, web, app_root)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn([str(venv_python), "-m", "ensurepip", "--upgrade"], calls)
+            self.assertEqual(calls[-1], [str(venv_python), "-m", "pip", "install", "-r", "requirements.txt"])
+
+            # ensurepip unavailable -> seed pip with portable uv.
+            calls.clear()
+            portable_uv = app_root / "python" / "uv"
+            portable_uv.parent.mkdir(parents=True)
+            portable_uv.write_bytes(b"uv")
+
+            def fake_run_uv(argv, cwd, env, cancel_event):
+                argv = list(argv)
+                calls.append(argv)
+                if pip_probe(argv):
+                    return launcher.ProcessResult(1, "", "No module named pip")
+                if argv[1:3] == ["-m", "ensurepip"]:
+                    return launcher.ProcessResult(1, "", "no ensurepip")
+                return launcher.ProcessResult(0, "", "")
+
+            with unittest.mock.patch.object(launcher, "_run_process", side_effect=fake_run_uv):
+                result = launcher._install_python_requirements(venv_python, web, app_root)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn([str(portable_uv), "pip", "install", "--python", str(venv_python), "pip"], calls)
+
+            # Every bootstrap path fails -> explicit error, never a silent install.
+            with unittest.mock.patch.object(launcher, "_run_process", side_effect=lambda *a, **k: launcher.ProcessResult(1, "", "fail")):
+                with self.assertRaises(RuntimeError):
+                    launcher._install_python_requirements(venv_python, web, app_root)
+
     def test_install_from_downloaded_copies_web_runtime_rclone_launcher_shortcut_and_preserves_data(self):
         import zipfile
 
