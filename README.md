@@ -8,7 +8,7 @@ Website luyện đề V-ACT riêng tư (Đánh giá năng lực ĐHQG TP.HCM —
 
 Bạn **không cần cài đặt Python, Rclone hay bất kỳ công cụ lập trình nào**. Chỉ cần tải đúng **1 file duy nhất** dưới đây:
 
-> 👉 **[TẢI XUỐNG VACT_Launcher.bat (Windows 10/11)](https://github.com/nhathuy2804/vact-web/releases/latest/download/VACT_Launcher.bat)**
+> 👉 **[TẢI XUỐNG VACT_Launcher.bat (Windows 10/11)](https://github.com/nhathuy2804/vact-web/releases/download/v1.0.0/VACT_Launcher.bat)**
 
 ### Hướng dẫn từng bước
 
@@ -31,6 +31,22 @@ chmod +x VACT_Launcher_Linux.sh
 ```
 
 Launcher sẽ tự cung cấp Python 3.12 portable, tải web + Rclone và tạo shortcut `V-ACT Web.desktop`.
+
+### Hoặc tải bằng terminal
+
+**Windows (PowerShell):**
+
+```powershell
+Invoke-WebRequest -Uri "https://github.com/nhathuy2804/vact-web/releases/download/v1.0.0/VACT_Launcher.bat" -OutFile "VACT_Launcher.bat"
+```
+
+**Linux (bash):**
+
+```bash
+curl -L -o VACT_Launcher_Linux.sh "https://github.com/nhathuy2804/vact-web/releases/download/Linux-1.0.0/VACT_Launcher_Linux.sh"
+curl -L -o VACT_Launcher_Linux.py "https://github.com/nhathuy2804/vact-web/releases/download/Linux-1.0.0/VACT_Launcher_Linux.py"
+chmod +x VACT_Launcher_Linux.sh
+```
 
 ---
 
