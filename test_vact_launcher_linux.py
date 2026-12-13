@@ -4085,6 +4085,129 @@ class ServerLifecycleTests(unittest.TestCase):
         self.assertNotIn("fo\n", output)
         self.assertNotIn("oo", output)
 
+    def test_streaming_scrubber_incomplete_key_equals_value_and_arbitrary_splits(self):
+        for chunks in (
+            list("SECRET_KEY=foo\n"),
+            ["SECRET_KEY=", "foo"],
+            ["SECRET_KEY", "=foo"],
+            ["SECRET_KEY=", "foo"],
+            ["SEC", "RET_KEY=", "f", "oo"],
+        ):
+            with self.subTest(chunks=len(chunks)):
+                scrubber = launcher._StreamingScrubber()
+                output = "".join(scrubber.feed(chunk) for chunk in chunks)
+                output += scrubber.flush()
+                self.assertIn("SECRET_KEY=", output)
+                self.assertIn(REDACTED, output)
+                self.assertNotIn("foo", output)
+                self.assertNotIn("f\n", output)
+                self.assertNotIn("fo", output)
+                self.assertNotIn("oo", output)
+                self.assertNotIn("SECRET_KEY=f", output)
+                self.assertNotIn("SECRET_KEY=" + "foo", output)
+
+    def test_streaming_scrubber_incomplete_sensitive_value_drop_redact_and_bounded_pending(self):
+        scrubber = launcher._StreamingScrubber()
+        output_parts = [scrubber.feed("SECRET_KEY=a")]
+        for _ in range(10000):
+            output_parts.append(scrubber.feed("a"))
+            self.assertLessEqual(len(scrubber.pending), scrubber.max_pending)
+        output = "".join(output_parts) + scrubber.flush()
+        self.assertIn("SECRET_KEY=", output)
+        self.assertIn(REDACTED, output)
+        self.assertNotIn("SECRET_KEY=a", output)
+        self.assertNotIn("a", output.replace(REDACTED, "").replace("SECRET_KEY", "").replace("=", ""))
+        self.assertLessEqual(len(scrubber.pending), scrubber.max_pending)
+
+    def test_streaming_scrubber_incomplete_quoted_value_across_chunks(self):
+        # Incomplete sensitive key + opening quote held back until closing quote arrives.
+        for openq, closeq in (('"', '"'), ("'", "'")):
+            with self.subTest(quote=openq):
+                scrubber = launcher._StreamingScrubber()
+                output = "".join(
+                    [
+                        scrubber.feed(f"SECRET_KEY={openq}"),
+                        scrubber.feed(f"foo{closeq}"),
+                        scrubber.flush(),
+                    ]
+                )
+                self.assertIn("SECRET_KEY=", output)
+                self.assertIn(REDACTED, output)
+                self.assertNotIn("foo", output)
+                self.assertNotIn(openq + "foo", output)
+                self.assertNotIn(f"SECRET_KEY={openq}foo", output)
+
+    def test_streaming_scrubber_sensitive_key_with_known_secret_value(self):
+        # Sensitive key whose value is a known secret, split across chunks.
+        scrubber = launcher._StreamingScrubber(["mysecret"])
+        output = "".join(
+            [
+                scrubber.feed("SECRET_KEY="),
+                scrubber.feed("my"),
+                scrubber.feed("secret"),
+                scrubber.flush(),
+            ]
+        )
+        self.assertIn("SECRET_KEY=", output)
+        self.assertIn(REDACTED, output)
+        self.assertNotIn("mysecret", output)
+        self.assertNotIn("SECRET_KEY=mysecret", output)
+
+    def test_streaming_scrubber_incomplete_sensitive_held_until_flush(self):
+        # Incomplete sensitive key=value with no terminator is held, never emitted raw,
+        # and scrubbed at flush.
+        scrubber = launcher._StreamingScrubber()
+        output_parts = [scrubber.feed("SECRET_KEY=incomplete-value")]
+        for _ in range(100):
+            output_parts.append(scrubber.feed("-"))
+            self.assertLessEqual(len(scrubber.pending), scrubber.max_pending)
+        output = "".join(output_parts) + scrubber.flush()
+        self.assertIn("SECRET_KEY=", output)
+        self.assertIn(REDACTED, output)
+        self.assertNotIn("incomplete-value", output)
+        self.assertNotIn("-" * 10, output.replace(REDACTED, ""))
+
+    def test_server_output_uses_bounded_read_chunks_not_unterminated_readline(self):
+        class Sink:
+            def __init__(self):
+                self.parts = []
+
+            def write(self, text):
+                self.parts.append(text)
+
+            def flush(self):
+                pass
+
+            def close(self):
+                pass
+
+        class Source:
+            def __init__(self):
+                self.chunks = ["SECRET_KEY=a", "a" * 5000, "a" * 5000, ""]
+                self.sizes = []
+                self.closed = False
+
+            def readline(self, *args, **kwargs):
+                raise AssertionError("unbounded readline must not be used")
+
+            def read(self, size=-1):
+                self.sizes.append(size)
+                return self.chunks.pop(0)
+
+            def close(self):
+                self.closed = True
+
+        source = Source()
+        sink = Sink()
+        launcher._server_output(source, sink, [])
+        output = "".join(sink.parts)
+        self.assertTrue(source.sizes)
+        self.assertEqual(set(source.sizes), {4096})
+        self.assertTrue(source.closed)
+        self.assertIn(REDACTED, output)
+        self.assertNotIn("a" * 2, output.replace(REDACTED, "").replace("SECRET_KEY", "").replace("=", ""))
+        self.assertIn("SECRET_KEY=", output)
+
     def test_server_output_scrubs_complete_lines_flushes_and_closes(self):
         class Sink:
             def __init__(self):

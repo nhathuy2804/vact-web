@@ -1058,6 +1058,63 @@ def _close_quietly(resource: object) -> None:
         pass
 
 
+MAX_STREAM_PENDING = 4096
+
+_INCOMPLETE_KEY_ASSIGN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<key>[A-Za-z0-9_.-]+)\s*(?P<delimiter>=|:)\s*\Z",
+    re.IGNORECASE,
+)
+_TRAILING_KEY_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?P<key>[A-Za-z0-9_.-]+)\s*\Z",
+    re.IGNORECASE,
+)
+_VALUE_TERMINATORS = frozenset(" \t\r\n\v\f,;&#")
+
+
+def _could_start_sensitive_key(token: str) -> bool:
+    normalized = token.lower().replace("-", "_").replace(".", "_")
+    if _is_sensitive_key(token):
+        return True
+    sensitive_names = {name.lower() for name in _SENSITIVE_KEY_NAMES}
+    return any(name.startswith(normalized) or ("_" + name).startswith(normalized) for name in sensitive_names)
+
+
+def _key_value_closed_at_end(value: str) -> bool:
+    return len(value) >= 2 and value[0] in {'"', "'"} and value[-1] == value[0]
+
+
+def _incomplete_sensitive_match(text: str):
+    for match in _KEY_VALUE_RE.finditer(text):
+        if match.end("value") != len(text):
+            continue
+        if not _is_sensitive_key(match.group("key")):
+            continue
+        if _key_value_closed_at_end(match.group("value")):
+            continue
+        return match
+
+    assign_match = _INCOMPLETE_KEY_ASSIGN_RE.search(text)
+    if assign_match is not None and _is_sensitive_key(assign_match.group("key")):
+        return assign_match
+
+    trailing_key = _TRAILING_KEY_RE.search(text)
+    if trailing_key is not None and _could_start_sensitive_key(trailing_key.group("key")):
+        return trailing_key
+    return None
+
+
+def _rest_after_dropped_value(chunk: str, quote: str) -> str | None:
+    if quote:
+        close = chunk.find(quote)
+        if close == -1:
+            return None
+        return chunk[close + 1 :]
+    for index, character in enumerate(chunk):
+        if character in _VALUE_TERMINATORS:
+            return chunk[index:]
+    return None
+
+
 class _StreamingScrubber:
     """Scrub known secrets split across output chunks while bounding pending data."""
 
@@ -1068,7 +1125,11 @@ class _StreamingScrubber:
             key=len,
             reverse=True,
         )
+        known_max = max((len(form) for form in self.forms), default=0)
+        self.max_pending = max(MAX_STREAM_PENDING, known_max + MAX_STREAM_PENDING)
         self.pending = ""
+        self.drop_sensitive_value = False
+        self.drop_quote = ""
 
     def _holdback_len(self, text: str) -> int:
         longest = 0
@@ -1086,33 +1147,31 @@ class _StreamingScrubber:
         except Exception:
             return REDACTED
 
-    def feed(self, chunk: object) -> str:
-        if chunk is None:
-            return ""
-        if not isinstance(chunk, str):
-            chunk = str(chunk)
-        if not chunk:
-            return ""
-        self.pending += chunk
+    def _try_drop_overlong_sensitive_value(self) -> str | None:
+        if len(self.pending) <= self.max_pending:
+            return None
+        match = _incomplete_sensitive_match(self.pending)
+        if match is None:
+            return None
+
+        prefix = match.groupdict().get("prefix") or match.group(0)
+        value = match.groupdict().get("value") or ""
+        safe_prefix = self._scrubbed(self.pending[: match.start()])
+        output = safe_prefix + prefix + REDACTED
+        self.pending = ""
+        self.drop_sensitive_value = match.groupdict().get("value") is not None
+        self.drop_quote = value[:1] if value[:1] in {'"', "'"} else ""
+        return output
+
+    def _emit_safe(self) -> str:
         safe_len = len(self.pending) - self._holdback_len(self.pending)
         if safe_len <= 0:
             return ""
 
         region = self.pending[:safe_len]
-        for match in _KEY_VALUE_RE.finditer(region):
-            if not _is_sensitive_key(match.group("key")):
-                continue
-            if match.end("value") == len(region):
-                safe_len = min(safe_len, match.start())
-                break
-        region = self.pending[:safe_len]
-        trailing_key = re.search(r"[A-Za-z0-9_.-]+\Z", region)
-        if trailing_key is not None:
-            token = trailing_key.group(0).lower().replace("-", "_").replace(".", "_")
-            sensitive_names = {name.lower() for name in _SENSITIVE_KEY_NAMES}
-            could_start_key = any(name.startswith(token) or ("_" + name).startswith(token) for name in sensitive_names)
-            if could_start_key:
-                safe_len = min(safe_len, trailing_key.start())
+        incomplete = _incomplete_sensitive_match(region)
+        if incomplete is not None:
+            safe_len = min(safe_len, incomplete.start())
         if safe_len <= 0:
             return ""
 
@@ -1120,7 +1179,36 @@ class _StreamingScrubber:
         self.pending = self.pending[safe_len:]
         return scrubbed
 
+    def feed(self, chunk: object) -> str:
+        if chunk is None:
+            return ""
+        if not isinstance(chunk, str):
+            chunk = str(chunk)
+        if not chunk:
+            return ""
+
+        if self.drop_sensitive_value:
+            rest = _rest_after_dropped_value(chunk, self.drop_quote)
+            if rest is None:
+                return ""
+            self.drop_sensitive_value = False
+            self.drop_quote = ""
+            if rest == "":
+                return ""
+            return self.feed(rest)
+
+        self.pending += chunk
+        overlong_output = self._try_drop_overlong_sensitive_value()
+        if overlong_output is not None:
+            return overlong_output
+        return self._emit_safe()
+
     def flush(self) -> str:
+        if self.drop_sensitive_value:
+            self.drop_sensitive_value = False
+            self.drop_quote = ""
+            self.pending = ""
+            return ""
         if not self.pending:
             return ""
         scrubbed = self._scrubbed(self.pending)
@@ -1141,15 +1229,8 @@ def _server_output(output: Iterable[str], log_stream: object, extra_secrets: Ite
             pass
 
     try:
-        readline = getattr(output, "readline", None)
         read = getattr(output, "read", None)
-        if callable(readline):
-            while True:
-                chunk = readline()
-                if not chunk:
-                    break
-                emit(scrubber.feed(chunk))
-        elif callable(read):
+        if callable(read):
             while True:
                 chunk = read(4096)
                 if not chunk:
