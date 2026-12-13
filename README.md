@@ -16,6 +16,24 @@ Bạn **không cần cài đặt Python, Rclone hay bất kỳ công cụ lập 
    - Bấm đúp để mở giao diện điều khiển (**không cần gõ lệnh terminal**).
    - *(Lưu ý: Nếu Windows hiện cảnh báo SmartScreen `"Windows protected your PC"`, hãy bấm **More info** → **Run anyway**.)*
 
+## 🐧 Dành cho người dùng Linux
+
+Bạn **không cần cài đặt Python hay Rclone thủ công**. Chỉ cần tải 2 file dưới đây về cùng thư mục:
+
+> 👉 **[TẢI VACT_Launcher_Linux.sh](https://github.com/nhathuy2804/vact-web/releases/download/Linux-1.0.0/VACT_Launcher_Linux.sh)**
+> 👉 **[TẢI VACT_Launcher_Linux.py](https://github.com/nhathuy2804/vact-web/releases/download/Linux-1.0.0/VACT_Launcher_Linux.py)**
+
+Sau đó chạy:
+
+```bash
+chmod +x VACT_Launcher_Linux.sh
+./VACT_Launcher_Linux.sh
+```
+
+Launcher sẽ tự cung cấp Python 3.12 portable, tải web + Rclone và tạo shortcut `V-ACT Web.desktop`.
+
+---
+
 2. **Thiết lập lần đầu (chỉ cần làm 1 lần duy nhất)**
    Trong cửa sổ **V-ACT Portable Launcher**:
    - **Chọn `Nơi lưu dữ liệu`:** `Local` (chỉ lưu trên máy), `Dropbox` (mặc định, dễ dùng), `OneDrive` hoặc `Google Drive` (cần tự tạo Client ID, cấu hình phức tạp hơn).
