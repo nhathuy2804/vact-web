@@ -249,6 +249,39 @@
     .prose-content br + br { display: block; content: ""; margin-top: 0.5rem; }
     .prose-content img, .prose-content table { max-width: 100%; }
     .prose-content table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .vact-note-markdown { max-width: none; overflow: visible; }
+    .vact-note-markdown ul { list-style: disc; padding-left: 1.35rem; margin: 0.35rem 0 0.65rem; }
+    .vact-note-markdown ol { list-style: decimal; padding-left: 1.35rem; margin: 0.35rem 0 0.65rem; }
+    .vact-note-markdown li { margin: 0.2rem 0; line-height: 1.68; }
+    .vact-note-markdown li > p { margin: 0.15rem 0; }
+    .vact-note-markdown h1, .vact-note-markdown h2, .vact-note-markdown h3, .vact-note-markdown h4 {
+      font-weight: 700; color: #18181B; margin: 0.55rem 0 0.25rem; line-height: 1.4;
+    }
+    .vact-note-markdown h1 { font-size: 1.05rem; }
+    .vact-note-markdown h2 { font-size: 0.98rem; }
+    .vact-note-markdown h3, .vact-note-markdown h4 { font-size: 0.92rem; }
+    .vact-note-markdown blockquote {
+      border-left: 3px solid #D0C8B8; padding-left: 0.75rem; color: #52525B; margin: 0.45rem 0;
+    }
+    .vact-note-markdown code {
+      background: #F3EFE6; color: #18181B; padding: 0.1rem 0.35rem; border-radius: 0.3rem;
+      font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.85em;
+    }
+    .vact-note-markdown pre {
+      background: #F3EFE6; padding: 0.65rem 0.8rem; border-radius: 0.5rem; overflow-x: auto; margin: 0.45rem 0;
+    }
+    .vact-note-markdown pre code { background: transparent; padding: 0; }
+    .vact-note-markdown hr { border-color: #E5E0D5; margin: 0.6rem 0; }
+    .vact-note-inline { max-width: none; }
+    .vact-note-inline p { display: inline; margin: 0; }
+    .vact-autogrow-textarea {
+      field-sizing: content;
+      height: auto;
+      width: 100%;
+      min-block-size: 2.75lh;
+      resize: none;
+      overflow: hidden;
+    }
     .exam-section-tabs { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
     .exam-section-tabs::-webkit-scrollbar { display: none; }
     .exam-palette-wrapper { min-width: 0; }
@@ -1895,12 +1928,12 @@
                 class="mt-0.5 w-4 h-4 rounded border-[#D0C8B8] text-[#C83228] focus:ring-[#C83228] cursor-pointer shrink-0" />
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2 mb-1">
-                  <h2 class="font-bold text-sm text-[#18181B] break-words" x-text="note.expression"></h2>
+                  <h2 class="font-bold text-sm text-[#18181B] break-words prose-content vact-note-inline" x-html="renderRichText(note.expression)"></h2>
                   <span x-show="note.section" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#F3EFE6] text-[#52525B]" x-text="note.section"></span>
                 </div>
                 <p class="text-xs text-[#52525B] leading-relaxed" x-text="studyNotePreview(note)"></p>
               </div>
-              <button @click="expandedStudyNoteId = expandedStudyNoteId === note.id ? null : note.id; $nextTick(() => renderAllMath())"
+              <button @click="toggleExpandStudyNote(note)"
                 class="shrink-0 px-3 py-1.5 rounded-lg border border-[#D0C8B8] bg-[#FBF9F5] hover:bg-[#F3EFE6] text-[#18181B] text-[11px] font-semibold transition"
                 x-text="expandedStudyNoteId === note.id ? 'Thu gọn' : 'Xem thêm'"></button>
             </div>
@@ -1911,29 +1944,104 @@
                 <p class="text-xs text-[#3F3F46] whitespace-pre-wrap" x-text="note.selected_text"></p>
               </div>
               <div x-show="note.exam_title || note.question_number" class="text-[11px] font-mono text-[#71717A]" x-text="[note.exam_title, note.question_number ? 'Câu ' + note.question_number : ''].filter(Boolean).join(' • ')"></div>
-              <div>
-                <label class="block text-[11px] font-semibold text-[#52525B] mb-1">Từ / cụm từ / cấu trúc</label>
-                <input x-model="note.expression" maxlength="300" class="vact-input w-full px-3 py-2 text-sm font-semibold" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-semibold text-[#52525B] mb-1">Nghĩa tiếng Việt</label>
-                <textarea x-model="note.meaning_vi" rows="2" maxlength="3000" class="vact-input w-full px-3 py-2 text-xs leading-relaxed"></textarea>
-              </div>
-              <div>
-                <label class="block text-[11px] font-semibold text-[#52525B] mb-1">Cấu trúc / cách dùng</label>
-                <textarea x-model="note.usage" rows="3" maxlength="4000" class="vact-input w-full px-3 py-2 text-xs leading-relaxed"></textarea>
-              </div>
-              <div>
-                <label class="block text-[11px] font-semibold text-[#52525B] mb-1">Ví dụ</label>
-                <textarea x-model="note.example" rows="3" maxlength="3000" class="vact-input w-full px-3 py-2 text-xs leading-relaxed"></textarea>
-              </div>
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <span class="text-[11px] font-mono text-[#71717A]" x-text="'Cập nhật: ' + (note.updated_at || note.created_at || '')"></span>
-                <div class="flex items-center gap-2">
-                  <button @click="deleteStudyNote(note)" class="px-3 py-2 rounded-xl border border-[#F3C5C0] bg-white text-[#C83228] text-xs font-semibold hover:bg-[#FDF2F1]">Xóa</button>
-                  <button @click="saveStudyNote(note)" :disabled="studyNoteSavingId === note.id" class="vact-btn-primary px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50" x-text="studyNoteSavingId === note.id ? 'Đang lưu…' : 'Lưu chỉnh sửa'"></button>
+
+              <!-- CHẾ ĐỘ XEM MARKDOWN ĐẸP (MẶC ĐỊNH KHI MỞ GHI CHÚ) -->
+              <template x-if="editingStudyNoteId !== note.id">
+                <div class="space-y-3">
+                  <div class="w-full rounded-xl bg-white border border-[#E5E0D5] p-3.5 sm:p-4">
+                    <div class="text-[10px] uppercase tracking-wider font-bold text-[#71717A] mb-1.5">Nghĩa tiếng Việt</div>
+                    <div class="text-sm text-[#18181B] prose-content vact-note-markdown" x-html="renderStudyNoteField(note.meaning_vi)"></div>
+                  </div>
+                  <div class="w-full rounded-xl bg-white border border-[#E5E0D5] p-3.5 sm:p-4">
+                    <div class="text-[10px] uppercase tracking-wider font-bold text-[#71717A] mb-1.5">Cấu trúc / cách dùng</div>
+                    <div class="text-sm text-[#18181B] prose-content vact-note-markdown" x-html="renderStudyNoteField(note.usage)"></div>
+                  </div>
+                  <div class="w-full rounded-xl bg-[#FBF6E9]/60 border border-[#E5D9BC] p-3.5 sm:p-4">
+                    <div class="text-[10px] uppercase tracking-wider font-bold text-[#8E6518] mb-1.5">Ví dụ</div>
+                    <div class="text-sm text-[#18181B] prose-content vact-note-markdown" x-html="renderStudyNoteField(note.example)"></div>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span class="text-[11px] font-mono text-[#71717A]" x-text="'Cập nhật: ' + (note.updated_at || note.created_at || '')"></span>
+                    <div class="flex items-center gap-2">
+                      <button type="button" @click="deleteStudyNote(note)" class="px-3 py-2 rounded-xl border border-[#F3C5C0] bg-white text-[#C83228] text-xs font-semibold hover:bg-[#FDF2F1]">Xóa</button>
+                      <button type="button" @click="startEditStudyNote(note)" class="vact-btn-lacquer px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5">
+                        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/></svg>
+                        <span>Chỉnh sửa</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              </template>
+
+              <!-- CHẾ ĐỘ CHỈNH SỬA MARKDOWN (TỰ GIÃN CHIỀU CAO THEO NỘI DUNG) -->
+              <template x-if="editingStudyNoteId === note.id">
+                <div class="space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2 pb-1">
+                    <span class="text-[11px] text-[#71717A]">Hỗ trợ Markdown (<code class="px-1 py-0.5 rounded bg-white border border-[#E5E0D5]">**đậm**</code>, <code class="px-1 py-0.5 rounded bg-white border border-[#E5E0D5]">*nghiêng*</code>, <code class="px-1 py-0.5 rounded bg-white border border-[#E5E0D5]">- danh sách</code>, <code class="px-1 py-0.5 rounded bg-white border border-[#E5E0D5]">`code`</code>) &amp; LaTeX</span>
+                    <div class="inline-flex rounded-lg bg-white border border-[#E5E0D5] p-0.5 text-[11px]">
+                      <button type="button" @click="toggleStudyNoteEditPreview(false)"
+                        :class="!studyNoteEditPreview ? 'bg-[#18181B] text-[#FBF9F5]' : 'text-[#52525B] hover:text-[#18181B]'"
+                        class="px-2.5 py-1 rounded-md font-semibold transition">Soạn thảo</button>
+                      <button type="button" @click="toggleStudyNoteEditPreview(true)"
+                        :class="studyNoteEditPreview ? 'bg-[#18181B] text-[#FBF9F5]' : 'text-[#52525B] hover:text-[#18181B]'"
+                        class="px-2.5 py-1 rounded-md font-semibold transition">Xem trước</button>
+                    </div>
+                  </div>
+
+                  <div x-show="!studyNoteEditPreview" class="space-y-3">
+                    <div>
+                      <label class="block text-[11px] font-semibold text-[#52525B] mb-1">Từ / cụm từ / cấu trúc</label>
+                      <input x-model="studyNoteEditDraft.expression" maxlength="300" class="vact-input w-full px-3 py-2 text-sm font-semibold" />
+                    </div>
+                    <div>
+                      <label class="block text-[11px] font-semibold text-[#52525B] mb-1">Nghĩa tiếng Việt (Markdown)</label>
+                      <textarea x-model="studyNoteEditDraft.meaning_vi" rows="2" maxlength="3000" data-autogrow-study-note
+                        @input="autoResizeTextarea($el)"
+                        class="vact-input vact-autogrow-textarea w-full px-3 py-2 text-xs leading-relaxed"></textarea>
+                    </div>
+                    <div>
+                      <label class="block text-[11px] font-semibold text-[#52525B] mb-1">Cấu trúc / cách dùng (Markdown)</label>
+                      <textarea x-model="studyNoteEditDraft.usage" rows="2" maxlength="4000" data-autogrow-study-note
+                        @input="autoResizeTextarea($el)"
+                        class="vact-input vact-autogrow-textarea w-full px-3 py-2 text-xs leading-relaxed"></textarea>
+                    </div>
+                    <div>
+                      <label class="block text-[11px] font-semibold text-[#52525B] mb-1">Ví dụ (Markdown)</label>
+                      <textarea x-model="studyNoteEditDraft.example" rows="2" maxlength="3000" data-autogrow-study-note
+                        @input="autoResizeTextarea($el)"
+                        class="vact-input vact-autogrow-textarea w-full px-3 py-2 text-xs leading-relaxed"></textarea>
+                    </div>
+                  </div>
+
+                  <div x-show="studyNoteEditPreview" class="space-y-3">
+                    <div class="w-full rounded-xl bg-white border border-[#E5E0D5] p-3.5">
+                      <div class="text-[10px] uppercase tracking-wider font-bold text-[#71717A] mb-1">Từ / cụm từ / cấu trúc</div>
+                      <div class="text-sm font-bold text-[#18181B] prose-content vact-note-inline" x-html="renderRichText(studyNoteEditDraft.expression || '')"></div>
+                    </div>
+                    <div class="w-full rounded-xl bg-white border border-[#E5E0D5] p-3.5">
+                      <div class="text-[10px] uppercase tracking-wider font-bold text-[#71717A] mb-1.5">Nghĩa tiếng Việt</div>
+                      <div class="text-sm text-[#18181B] prose-content vact-note-markdown" x-html="renderStudyNoteField(studyNoteEditDraft.meaning_vi)"></div>
+                    </div>
+                    <div class="w-full rounded-xl bg-white border border-[#E5E0D5] p-3.5">
+                      <div class="text-[10px] uppercase tracking-wider font-bold text-[#71717A] mb-1.5">Cấu trúc / cách dùng</div>
+                      <div class="text-sm text-[#18181B] prose-content vact-note-markdown" x-html="renderStudyNoteField(studyNoteEditDraft.usage)"></div>
+                    </div>
+                    <div class="w-full rounded-xl bg-[#FBF6E9]/60 border border-[#E5D9BC] p-3.5">
+                      <div class="text-[10px] uppercase tracking-wider font-bold text-[#8E6518] mb-1.5">Ví dụ</div>
+                      <div class="text-sm text-[#18181B] prose-content vact-note-markdown" x-html="renderStudyNoteField(studyNoteEditDraft.example)"></div>
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span class="text-[11px] font-mono text-[#71717A]" x-text="'Cập nhật: ' + (note.updated_at || note.created_at || '')"></span>
+                    <div class="flex items-center gap-2">
+                      <button type="button" @click="deleteStudyNote(note)" class="px-3 py-2 rounded-xl border border-[#F3C5C0] bg-white text-[#C83228] text-xs font-semibold hover:bg-[#FDF2F1]">Xóa</button>
+                      <button type="button" @click="cancelEditStudyNote()" :disabled="studyNoteSavingId === note.id" class="vact-btn-ghost px-3.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-50">Hủy</button>
+                      <button type="button" @click="saveStudyNote(note)" :disabled="studyNoteSavingId === note.id" class="vact-btn-primary px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50" x-text="studyNoteSavingId === note.id ? 'Đang lưu…' : 'Lưu chỉnh sửa'"></button>
+                    </div>
+                  </div>
+                </div>
+              </template>
             </div>
           </article>
         </template>
@@ -2869,32 +2977,68 @@
 
         <!-- 4 Trường Nội Dung Chi Tiết -->
         <div class="space-y-3 pt-1">
-          <div>
-            <label class="block text-xs font-bold text-[#18181B] mb-1">Mục từ / Cụm từ / Cấu trúc / Công thức <span class="text-[#C83228]">*</span></label>
-            <input type="text" x-model="createNoteForm.expression" maxlength="300"
-              placeholder="Nhập từ hoặc cấu trúc cần nhớ (bắt buộc)..."
-              class="vact-input w-full px-3.5 py-2 text-sm font-semibold" />
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[11px] text-[#71717A]">Hỗ trợ Markdown (<code class="px-1 py-0.5 rounded bg-white border border-[#E5E0D5]">**đậm**</code>, <code class="px-1 py-0.5 rounded bg-white border border-[#E5E0D5]">*nghiêng*</code>, <code class="px-1 py-0.5 rounded bg-white border border-[#E5E0D5]">- danh sách</code>, <code class="px-1 py-0.5 rounded bg-white border border-[#E5E0D5]">`code`</code>) &amp; LaTeX</span>
+            <div class="inline-flex rounded-lg bg-white border border-[#E5E0D5] p-0.5 text-[11px]">
+              <button type="button" @click="toggleCreateNotePreview(false)"
+                :class="!createNotePreviewMode ? 'bg-[#18181B] text-[#FBF9F5]' : 'text-[#52525B] hover:text-[#18181B]'"
+                class="px-2.5 py-1 rounded-md font-semibold transition">Soạn thảo</button>
+              <button type="button" @click="toggleCreateNotePreview(true)"
+                :class="createNotePreviewMode ? 'bg-[#18181B] text-[#FBF9F5]' : 'text-[#52525B] hover:text-[#18181B]'"
+                class="px-2.5 py-1 rounded-md font-semibold transition">Xem trước</button>
+            </div>
           </div>
 
-          <div>
-            <label class="block text-xs font-semibold text-[#52525B] mb-1">Nghĩa tiếng Việt</label>
-            <textarea x-model="createNoteForm.meaning_vi" rows="2" maxlength="3000"
-              placeholder="Giải nghĩa ngắn gọn, chuẩn xác theo ngữ cảnh..."
-              class="vact-input w-full px-3 py-2 text-xs leading-relaxed"></textarea>
+          <div x-show="!createNotePreviewMode" class="space-y-3">
+            <div>
+              <label class="block text-xs font-bold text-[#18181B] mb-1">Mục từ / Cụm từ / Cấu trúc / Công thức <span class="text-[#C83228]">*</span></label>
+              <input type="text" x-model="createNoteForm.expression" maxlength="300"
+                placeholder="Nhập từ hoặc cấu trúc cần nhớ (bắt buộc)..."
+                class="vact-input w-full px-3.5 py-2 text-sm font-semibold" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-[#52525B] mb-1">Nghĩa tiếng Việt (Markdown)</label>
+              <textarea x-model="createNoteForm.meaning_vi" rows="2" maxlength="3000" data-autogrow-modal-note
+                @input="autoResizeTextarea($el)"
+                placeholder="Giải nghĩa ngắn gọn, hỗ trợ Markdown (**đậm**, - gạch đầu dòng)..."
+                class="vact-input vact-autogrow-textarea w-full px-3 py-2 text-xs leading-relaxed"></textarea>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-[#52525B] mb-1">Cấu trúc / Cách dùng / Điều kiện áp dụng (Markdown)</label>
+              <textarea x-model="createNoteForm.usage" rows="2" maxlength="4000" data-autogrow-modal-note
+                @input="autoResizeTextarea($el)"
+                placeholder="Cấu trúc ngữ pháp, công thức toán, lưu ý áp dụng hoặc dạng đề liên quan..."
+                class="vact-input vact-autogrow-textarea w-full px-3 py-2 text-xs leading-relaxed"></textarea>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-[#52525B] mb-1">Ví dụ minh họa (Markdown)</label>
+              <textarea x-model="createNoteForm.example" rows="2" maxlength="3000" data-autogrow-modal-note
+                @input="autoResizeTextarea($el)"
+                placeholder="Ví dụ minh họa cụ thể (kèm dịch nghĩa nếu là tiếng Anh)..."
+                class="vact-input vact-autogrow-textarea w-full px-3 py-2 text-xs leading-relaxed"></textarea>
+            </div>
           </div>
 
-          <div>
-            <label class="block text-xs font-semibold text-[#52525B] mb-1">Cấu trúc / Cách dùng / Điều kiện áp dụng</label>
-            <textarea x-model="createNoteForm.usage" rows="3" maxlength="4000"
-              placeholder="Cấu trúc ngữ pháp, công thức toán, lưu ý áp dụng hoặc dạng đề liên quan..."
-              class="vact-input w-full px-3 py-2 text-xs leading-relaxed"></textarea>
-          </div>
-
-          <div>
-            <label class="block text-xs font-semibold text-[#52525B] mb-1">Ví dụ minh họa</label>
-            <textarea x-model="createNoteForm.example" rows="2" maxlength="3000"
-              placeholder="Ví dụ minh họa cụ thể (kèm dịch nghĩa nếu là tiếng Anh)..."
-              class="vact-input w-full px-3 py-2 text-xs leading-relaxed"></textarea>
+          <div x-show="createNotePreviewMode" class="space-y-3">
+            <div class="w-full rounded-xl bg-white border border-[#E5E0D5] p-3.5">
+              <div class="text-[10px] uppercase tracking-wider font-bold text-[#71717A] mb-1">Mục từ / Cụm từ / Cấu trúc</div>
+              <div class="text-sm font-bold text-[#18181B] prose-content vact-note-inline" x-html="renderRichText(createNoteForm.expression || createNoteForm.term || '')"></div>
+            </div>
+            <div class="w-full rounded-xl bg-white border border-[#E5E0D5] p-3.5">
+              <div class="text-[10px] uppercase tracking-wider font-bold text-[#71717A] mb-1.5">Nghĩa tiếng Việt</div>
+              <div class="text-sm text-[#18181B] prose-content vact-note-markdown" x-html="renderStudyNoteField(createNoteForm.meaning_vi)"></div>
+            </div>
+            <div class="w-full rounded-xl bg-white border border-[#E5E0D5] p-3.5">
+              <div class="text-[10px] uppercase tracking-wider font-bold text-[#71717A] mb-1.5">Cấu trúc / Cách dùng</div>
+              <div class="text-sm text-[#18181B] prose-content vact-note-markdown" x-html="renderStudyNoteField(createNoteForm.usage)"></div>
+            </div>
+            <div class="w-full rounded-xl bg-[#FBF6E9]/60 border border-[#E5D9BC] p-3.5">
+              <div class="text-[10px] uppercase tracking-wider font-bold text-[#8E6518] mb-1.5">Ví dụ minh họa</div>
+              <div class="text-sm text-[#18181B] prose-content vact-note-markdown" x-html="renderStudyNoteField(createNoteForm.example)"></div>
+            </div>
           </div>
 
           <!-- Thông tin nguồn (tùy chọn) -->
@@ -3571,7 +3715,17 @@
         studyNotePageError: '',
         studySelection: null,
         expandedStudyNoteId: null,
+        editingStudyNoteId: null,
+        studyNoteEditPreview: false,
+        studyNoteEditDraft: {
+          id: null,
+          expression: '',
+          meaning_vi: '',
+          usage: '',
+          example: ''
+        },
         createNoteModalOpen: false,
+        createNotePreviewMode: false,
         createNoteAiGenerating: false,
         createNoteSaving: false,
         createNoteError: '',
@@ -5492,6 +5646,7 @@
             this.studyNotes = data.notes || [];
             const validIds = new Set(this.studyNotes.map(n => n.id));
             this.selectedStudyNoteIds = this.selectedStudyNoteIds.filter(id => validIds.has(id));
+            this.$nextTick(() => this.renderAllMath());
           } catch (error) {
             this.studyNotePageError = error.message || 'Không thể tải sổ tay AI.';
           } finally {
@@ -5500,8 +5655,83 @@
         },
 
         studyNotePreview(note) {
-          const text = String(note.meaning_vi || '').replace(/\s+/g, ' ').trim();
+          const text = String(note.meaning_vi || '')
+            .replace(/[*_`>#~]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
           return text.length > 150 ? text.slice(0, 150).trimEnd() + '…' : text;
+        },
+
+        renderStudyNoteField(raw) {
+          const val = String(raw || '').trim();
+          if (!val) return '<span class="text-[#71717A] italic text-xs">Chưa có nội dung</span>';
+          return this.renderRichText(val);
+        },
+
+        autoResizeTextarea(el) {
+          if (!el || (window.CSS?.supports?.('field-sizing', 'content'))) return;
+          el.style.height = 'auto';
+          el.style.height = Math.max(el.scrollHeight, 64) + 'px';
+        },
+
+        autoResizeStudyNoteTextareas(selector) {
+          this.$nextTick(() => {
+            document.querySelectorAll(selector).forEach(el => this.autoResizeTextarea(el));
+          });
+        },
+
+        toggleExpandStudyNote(note) {
+          if (!note?.id) return;
+          if (this.expandedStudyNoteId === note.id) {
+            this.expandedStudyNoteId = null;
+            if (this.editingStudyNoteId === note.id) this.cancelEditStudyNote();
+          } else {
+            if (this.editingStudyNoteId && this.editingStudyNoteId !== note.id) {
+              this.cancelEditStudyNote();
+            }
+            this.expandedStudyNoteId = note.id;
+            this.$nextTick(() => this.renderAllMath());
+          }
+        },
+
+        startEditStudyNote(note) {
+          if (!note?.id) return;
+          this.expandedStudyNoteId = note.id;
+          this.editingStudyNoteId = note.id;
+          this.studyNoteEditPreview = false;
+          this.studyNoteEditDraft = {
+            id: note.id,
+            expression: note.expression || '',
+            meaning_vi: note.meaning_vi || '',
+            usage: note.usage || '',
+            example: note.example || ''
+          };
+          this.autoResizeStudyNoteTextareas('[data-autogrow-study-note]');
+        },
+
+        cancelEditStudyNote() {
+          this.editingStudyNoteId = null;
+          this.studyNoteEditPreview = false;
+          this.studyNoteEditDraft = { id: null, expression: '', meaning_vi: '', usage: '', example: '' };
+          this.$nextTick(() => this.renderAllMath());
+        },
+
+        toggleStudyNoteEditPreview(preview) {
+          this.studyNoteEditPreview = !!preview;
+          if (this.studyNoteEditPreview) {
+            this.$nextTick(() => this.renderAllMath());
+          } else {
+            this.autoResizeStudyNoteTextareas('[data-autogrow-study-note]');
+          }
+        },
+
+        toggleCreateNotePreview(preview) {
+          this.createNotePreviewMode = !!preview;
+          if (this.createNotePreviewMode) {
+            this.$nextTick(() => this.renderAllMath());
+          } else {
+            this.autoResizeStudyNoteTextareas('[data-autogrow-modal-note]');
+          }
         },
 
         filteredStudyNotes() {
@@ -6461,9 +6691,11 @@
             if (!resp.ok) throw new Error(data.detail || 'AI chưa thể tạo ghi chú.');
             if (data.note) this.studyNotes.unshift(data.note);
             this.expandedStudyNoteId = data.note?.id || null;
+            this.editingStudyNoteId = null;
             this.clearStudySelection();
             this.studyNoteError = '';
-            alert('Đã tạo và lưu ghi chú AI vào Sổ tay AI. Bạn có thể mở rộng để chỉnh sửa.');
+            this.$nextTick(() => this.renderAllMath());
+            alert('Đã tạo và lưu ghi chú AI vào Sổ tay AI. Bạn có thể mở rộng để xem hoặc chỉnh sửa.');
           } catch (error) {
             this.studyNoteError = error.message || 'Không thể tạo ghi chú AI.';
           } finally {
@@ -6473,22 +6705,34 @@
 
         async saveStudyNote(note) {
           if (!note?.id) return;
+          const payload = this.editingStudyNoteId === note.id
+            ? {
+                expression: this.studyNoteEditDraft.expression,
+                meaning_vi: this.studyNoteEditDraft.meaning_vi,
+                usage: this.studyNoteEditDraft.usage,
+                example: this.studyNoteEditDraft.example
+              }
+            : {
+                expression: note.expression,
+                meaning_vi: note.meaning_vi,
+                usage: note.usage,
+                example: note.example
+              };
           this.studyNoteSavingId = note.id;
           this.studyNotePageError = '';
           try {
             const resp = await fetch(`/api/ai-notes/${note.id}`, {
               method: 'PATCH',
               headers: this.headers(),
-              body: JSON.stringify({
-                expression: note.expression,
-                meaning_vi: note.meaning_vi,
-                usage: note.usage,
-                example: note.example
-              })
+              body: JSON.stringify(payload)
             });
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw new Error(data.detail || 'Không thể lưu chỉnh sửa.');
             this.studyNotes = [data.note, ...this.studyNotes.filter(item => item.id !== note.id)];
+            this.expandedStudyNoteId = data.note?.id || note.id;
+            this.editingStudyNoteId = null;
+            this.studyNoteEditPreview = false;
+            this.$nextTick(() => this.renderAllMath());
           } catch (error) {
             this.studyNotePageError = error.message || 'Không thể lưu chỉnh sửa.';
           } finally {
@@ -6513,6 +6757,7 @@
             this.studyNotes = this.studyNotes.filter(item => item.id !== note.id);
             this.selectedStudyNoteIds = this.selectedStudyNoteIds.filter(id => id !== note.id);
             if (this.expandedStudyNoteId === note.id) this.expandedStudyNoteId = null;
+            if (this.editingStudyNoteId === note.id) this.cancelEditStudyNote();
           } catch (error) {
             this.studyNotePageError = error.message || 'Không thể xóa ghi chú.';
           }
@@ -6564,6 +6809,7 @@
             this.studyNotes = this.studyNotes.filter(item => !deletedSet.has(item.id));
             this.selectedStudyNoteIds = [];
             if (deletedSet.has(this.expandedStudyNoteId)) this.expandedStudyNoteId = null;
+            if (deletedSet.has(this.editingStudyNoteId)) this.cancelEditStudyNote();
           } catch (error) {
             this.studyNotePageError = error.message || 'Không thể xóa các ghi chú đã chọn.';
           } finally {
@@ -6584,18 +6830,21 @@
             question_number: this.currentQuestion?.number ? String(this.currentQuestion.number) : ''
           };
           this.createNoteError = '';
+          this.createNotePreviewMode = false;
           this.createNoteAiGenerating = false;
           this.createNoteSaving = false;
           this.createNoteModalOpen = true;
           this.$nextTick(() => {
             const input = document.getElementById('create-note-term-input');
             if (input) input.focus();
+            this.autoResizeStudyNoteTextareas('[data-autogrow-modal-note]');
           });
         },
 
         closeCreateStudyNoteModal() {
           if (this.createNoteSaving || this.createNoteAiGenerating) return;
           this.createNoteModalOpen = false;
+          this.createNotePreviewMode = false;
         },
 
         async generateNewNoteWithAi() {
@@ -6623,6 +6872,11 @@
             this.createNoteForm.usage = data.usage || '';
             this.createNoteForm.example = data.example || '';
             if (!this.createNoteForm.term) this.createNoteForm.term = data.expression || term;
+            if (this.createNotePreviewMode) {
+              this.$nextTick(() => this.renderAllMath());
+            } else {
+              this.autoResizeStudyNoteTextareas('[data-autogrow-modal-note]');
+            }
           } catch (err) {
             this.createNoteError = err.message || 'Lỗi khi gọi AI phân tích.';
           } finally {
@@ -6663,8 +6917,10 @@
             if (data.note) {
               this.studyNotes.unshift(data.note);
               this.expandedStudyNoteId = data.note.id;
+              this.editingStudyNoteId = null;
             }
             this.createNoteModalOpen = false;
+            this.createNotePreviewMode = false;
             this.$nextTick(() => {
               this.renderAllMath();
             });
