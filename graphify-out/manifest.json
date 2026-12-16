@@ -12,10 +12,10 @@
     "semantic_hash": "2a95ee51fcb169cf2ecc8e12d88aa830"
   },
   "app.py": {
-    "mtime": 1796550037.8629313,
-    "seen": 1796821329.0417163,
-    "ast_hash": "7bdeccaed3d193669d41fa593a0a9e79",
-    "semantic_hash": "7bdeccaed3d193669d41fa593a0a9e79"
+    "mtime": 1797438052.513153,
+    "seen": 1797438198.2316892,
+    "ast_hash": "5c7cfa9e9a11798dd707359bc9f77a56",
+    "semantic_hash": ""
   },
   "docs/crop_pdf_regions.py": {
     "mtime": 1794028271.5567374,
@@ -42,16 +42,16 @@
     "semantic_hash": "2744e94deca39dd386c25a587732e625"
   },
   "services/__init__.py": {
-    "mtime": 1794239937.2427647,
-    "seen": 1796821329.041924,
-    "ast_hash": "309cca9601a2cfe26eaa88fe698c8280",
-    "semantic_hash": "309cca9601a2cfe26eaa88fe698c8280"
+    "mtime": 1797437984.4344933,
+    "seen": 1797438198.2317104,
+    "ast_hash": "071d4fc4ec161eae6034d6ad8d077897",
+    "semantic_hash": ""
   },
   "services/ai_router.py": {
-    "mtime": 1796550058.2955973,
-    "seen": 1796821329.0419466,
-    "ast_hash": "ff6d6e2f2d272e045eaa4e93182754a1",
-    "semantic_hash": "ff6d6e2f2d272e045eaa4e93182754a1"
+    "mtime": 1797434123.9191082,
+    "seen": 1797438198.2317142,
+    "ast_hash": "f9858572f3e11f7cb9a2732a842a1343",
+    "semantic_hash": ""
   },
   "services/coop_realtime.py": {
     "mtime": 1795703415.2700408,
@@ -66,10 +66,10 @@
     "semantic_hash": "b42e5574d3cebc31bac19b47c537199b"
   },
   "services/pdf_normalizer.py": {
-    "mtime": 1796550025.3034225,
-    "seen": 1796821329.042011,
-    "ast_hash": "deb4bf217c22d3ec94692d19e09159b6",
-    "semantic_hash": "deb4bf217c22d3ec94692d19e09159b6"
+    "mtime": 1797434122.6570365,
+    "seen": 1797438198.2317247,
+    "ast_hash": "30877c9f426b6574fd795d0e34243ce4",
+    "semantic_hash": ""
   },
   "static/mathjax/output/chtml/fonts/tex.js": {
     "mtime": 1794028271.6822407,
@@ -96,10 +96,10 @@
     "semantic_hash": "b91f4f605ed48a9f05a5c48110bc8acc"
   },
   "test_pdf_normalizer.py": {
-    "mtime": 1796550141.50616,
-    "seen": 1796821329.0421102,
-    "ast_hash": "5f92beb9738e995b76a5144734f5a19c",
-    "semantic_hash": "5f92beb9738e995b76a5144734f5a19c"
+    "mtime": 1797434847.8396206,
+    "seen": 1797438198.231742,
+    "ast_hash": "e680d584b29d3ac8aead3f0e8625efb9",
+    "semantic_hash": ""
   },
   "test_review_fixes.py": {
     "mtime": 1795703697.1343405,
@@ -114,10 +114,10 @@
     "semantic_hash": "c0a61a463864904701a2b0c4cc29dd46"
   },
   "README.md": {
-    "mtime": 1796819660.3279166,
-    "seen": 1796821329.0421677,
-    "ast_hash": "2e710541c5e5bf83c10934e03f38f3c9",
-    "semantic_hash": "2e710541c5e5bf83c10934e03f38f3c9"
+    "mtime": 1797336338.5993705,
+    "seen": 1797438198.2317665,
+    "ast_hash": "e4cb19eebdcbedccc8097074f54991a5",
+    "semantic_hash": ""
   },
   "VACT-Portable/storage_mode.txt": {
     "mtime": 1796732466.7857409,
@@ -162,15 +162,111 @@
     "semantic_hash": "3b83ef96387f14655fc854ddc3c6bd57"
   },
   "templates/index.html": {
-    "mtime": 1796552100.3883357,
-    "seen": 1796821329.0423393,
-    "ast_hash": "abeabf5b5319472e41d026791f64c281",
-    "semantic_hash": "abeabf5b5319472e41d026791f64c281"
+    "mtime": 1797438052.4051652,
+    "seen": 1797438198.2318077,
+    "ast_hash": "bbb70ebe415f24d1ce985aec9cef3995",
+    "semantic_hash": ""
   },
   "static/android-chrome-192x192.png": {
     "mtime": 1794028764.707195,
     "seen": 1796821329.0423636,
     "ast_hash": "e76cd39ed82f9b3d18e5dbea9c6022ab",
     "semantic_hash": "e76cd39ed82f9b3d18e5dbea9c6022ab"
+  },
+  "VACT_Launcher_Linux.py": {
+    "mtime": 1797336338.601451,
+    "seen": 1797438198.231666,
+    "ast_hash": "17c0f1f4e2ec114a09c19b7542e1b840",
+    "semantic_hash": ""
+  },
+  "VACT_Launcher_Linux.sh": {
+    "mtime": 1797336338.601451,
+    "seen": 1797438198.2316744,
+    "ast_hash": "7f280d9a66de1f5287cfa42601be2589",
+    "semantic_hash": ""
+  },
+  "test_study_notes_markdown.py": {
+    "mtime": 1797336622.9714284,
+    "seen": 1797438198.231749,
+    "ast_hash": "aa829f06df98d0eba90ca086d379971b",
+    "semantic_hash": ""
+  },
+  "test_vact_launcher_linux.py": {
+    "mtime": 1797336338.6056361,
+    "seen": 1797438198.2317524,
+    "ast_hash": "0e397e6d3bae0e5a2fbcd10b489806f7",
+    "semantic_hash": ""
+  },
+  "test_zip_import_and_ranking.py": {
+    "mtime": 1797438067.2155993,
+    "seen": 1797438198.2317555,
+    "ast_hash": "a437ccfd5d18c9027e65181a1c0584a9",
+    "semantic_hash": ""
+  },
+  "vact-auto-random.user.js": {
+    "mtime": 1797176801.690574,
+    "seen": 1797438198.2317586,
+    "ast_hash": "086107b02ec2c0d0c5991ee27d9e885b",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/plans/2026-12-09-linux-portable-launcher.md": {
+    "mtime": 1797336338.601451,
+    "seen": 1797438198.2317853,
+    "ast_hash": "9949171e28beb579b2e384ebc832ec2b",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/plans/2026-12-16-zip-standalone-ranked-exams-completion.md": {
+    "mtime": 1797437724.7319455,
+    "seen": 1797438198.2317894,
+    "ast_hash": "92c5948032b1a04288eb213fbabce109",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/specs/2026-12-09-linux-portable-launcher-design.md": {
+    "mtime": 1797336338.6043215,
+    "seen": 1797438198.2317924,
+    "ast_hash": "339beaea43ae4200eb505328a7d55a71",
+    "semantic_hash": ""
+  },
+  "static/android-chrome-512x512.png": {
+    "mtime": 1794028764.6903155,
+    "seen": 1797438198.2318149,
+    "ast_hash": "7a4bf0ae76d5cf5117d0ca2972163086",
+    "semantic_hash": ""
+  },
+  "static/apple-touch-icon.png": {
+    "mtime": 1794028764.7236106,
+    "seen": 1797438198.231818,
+    "ast_hash": "86124512267f2d651d269aec7dfeeb41",
+    "semantic_hash": ""
+  },
+  "static/favicon-16x16.png": {
+    "mtime": 1794028764.7616727,
+    "seen": 1797438198.2318208,
+    "ast_hash": "d9097c421362134279a0dff3c2501b23",
+    "semantic_hash": ""
+  },
+  "static/favicon-32x32.png": {
+    "mtime": 1794028764.7502694,
+    "seen": 1797438198.2318242,
+    "ast_hash": "e650ac4ab39cff6d209009061711c24b",
+    "semantic_hash": ""
+  },
+  "static/favicon-48x48.png": {
+    "mtime": 1794028764.737049,
+    "seen": 1797438198.2318275,
+    "ast_hash": "564118d78f3117cdaf34f598a7ebd56d",
+    "semantic_hash": ""
+  },
+  "static/og-image.png": {
+    "mtime": 1794028271.618595,
+    "seen": 1797438198.2318316,
+    "ast_hash": "f8b3b3205df7192993148d75d7821ef7",
+    "semantic_hash": ""
+  },
+  "static/vact-logo-1024.png": {
+    "mtime": 1794028764.6603146,
+    "seen": 1797438198.2318408,
+    "ast_hash": "d998aaa85e984598b005c65d4cf62da4",
+    "semantic_hash": ""
   }
 }

@@ -179,6 +179,34 @@
     .vact-ribbon-nn { background-color: #18181B; }
     .vact-ribbon-th { background-color: #C83228; }
     .vact-ribbon-kh { background-color: #B48327; }
+    .vact-rank-stamp {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background-color: #C83228;
+      color: #FBF9F5;
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 4px 11px 4px 10px;
+      border-radius: 6px 2px 0 6px;
+      margin-right: -26px;
+      box-shadow: 0 1px 2px rgba(24, 24, 27, 0.14);
+    }
+    @media (min-width: 640px) {
+      .vact-rank-stamp { margin-right: -30px; }
+    }
+    .vact-rank-stamp::after {
+      content: "";
+      position: absolute;
+      right: 0;
+      bottom: -6px;
+      border-top: 6px solid #7E1B14;
+      border-right: 6px solid transparent;
+    }
     .vact-card { background: var(--vact-surface); border: 1px solid var(--vact-border); border-radius: 0.75rem; }
     .vact-card-soft { background: var(--vact-paper-soft); border: 1px solid var(--vact-border); border-radius: 0.75rem; }
     .vact-input {
@@ -623,12 +651,17 @@
         </div>
 
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="flex flex-col sm:flex-row sm:items-center gap-2.5">
-            <label for="library-source-filter" class="text-xs font-semibold uppercase tracking-wider text-[#52525B] shrink-0">Lọc theo nguồn đề</label>
-            <select id="library-source-filter" x-model="librarySourceFilter" class="vact-input w-full sm:w-72 px-3 py-2 text-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-wrap">
+            <label for="library-source-filter" class="text-xs font-semibold uppercase tracking-wider text-[#52525B] shrink-0">Lọc đề</label>
+            <select id="library-source-filter" x-model="librarySourceFilter" class="vact-input w-full sm:w-56 px-3 py-2 text-sm">
               <option value="ALL">Tất cả nguồn đề</option>
               <option value="NONE">Chưa gắn nguồn</option>
               <template x-for="source in examSources" :key="source.id"><option :value="String(source.id)" x-text="source.name"></option></template>
+            </select>
+            <select aria-label="Lọc theo loại đề" x-model="libraryRankFilter" class="vact-input w-full sm:w-48 px-3 py-2 text-sm">
+              <option value="ALL">Tất cả loại đề</option>
+              <option value="RANKED">Đề chuẩn tính BXH</option>
+              <option value="PRACTICE">Đề luyện riêng</option>
             </select>
             <span class="font-mono text-xs text-[#52525B] tabular-nums" x-text="filteredExams().length + ' / ' + exams.length + ' đề'"></span>
           </div>
@@ -647,25 +680,37 @@
           <template x-for="ex in filteredExams()" :key="ex.id">
             <div class="vact-card p-5 sm:p-6 hover:border-[#B8AE9A] transition flex flex-col justify-between min-w-0">
               <div>
-                <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
+                <div class="flex items-center justify-between gap-2 mb-2.5 min-h-[26px]">
                   <span class="font-mono text-[11px] font-semibold px-2.5 py-1 rounded bg-[#F3EFE6] text-[#18181B] tabular-nums shrink-0"
                     x-text="ex.total_questions + ' CÂU · ' + ex.duration_minutes + ' PHÚT'"></span>
 
-                  <!-- TAG TRẠNG THÁI HOÀN THÀNH ĐỀ -->
-                  <div class="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
-                    <span x-show="ex.is_fully_completed"
-                      class="text-[11px] font-bold px-2.5 py-1 rounded bg-[#EDF7F2] text-[#1F7A5C] border border-[#CBE7D8] tabular-nums"
-                      x-text="ex.best_score !== null && ex.best_score !== undefined ? ('Đã làm · ' + ex.best_score + '/' + ex.max_score + 'đ') : 'Đã làm (' + (ex.completed_section_count || 4) + '/' + (ex.total_section_count || 4) + ' phần)'"></span>
-                    <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) > 0"
-                      class="text-[11px] font-bold px-2.5 py-1 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] max-w-full truncate"
-                      :title="ex.completion_tag"
-                      x-text="ex.completion_tag"></span>
-                    <span x-show="examFullDraft(ex)"
-                      class="text-[11px] font-bold px-2.5 py-1 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] tabular-nums"
-                      x-text="'Đang làm dở · ' + (examFullDraft(ex)?.answered_count || 0) + '/' + (examFullDraft(ex)?.total_count || ex.total_questions) + ' câu'"></span>
-                    <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) === 0 && !examFullDraft(ex)"
-                      class="text-[11px] font-semibold px-2.5 py-1 rounded bg-[#F3EFE6] text-[#52525B]">Chưa làm</span>
+                  <div class="flex items-center justify-end gap-1.5 min-w-0">
+                    <span x-show="!ex.counts_for_ranking"
+                      class="font-mono text-[10px] font-semibold px-2 py-0.5 rounded bg-[#F3EFE6] text-[#52525B] border border-[#E5E0D5] shrink-0">
+                      Luyện riêng
+                    </span>
+                    <div x-show="ex.counts_for_ranking" class="vact-rank-stamp shrink-0"
+                      title="Đề chuẩn được tính vào Bảng xếp hạng và Điểm TB /1200">
+                      <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z"/></svg>
+                      <span>Tính BXH</span>
+                    </div>
                   </div>
+                </div>
+
+                <!-- TAG TRẠNG THÁI HOÀN THÀNH ĐỀ -->
+                <div class="flex flex-wrap items-center gap-1.5 mb-2.5 min-w-0">
+                  <span x-show="ex.is_fully_completed"
+                    class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#EDF7F2] text-[#1F7A5C] border border-[#CBE7D8] tabular-nums"
+                    x-text="ex.best_score !== null && ex.best_score !== undefined ? ('Đã làm · ' + ex.best_score + '/' + ex.max_score + 'đ' + (!ex.counts_for_ranking && ex.best_score_300 !== null ? ' (~' + ex.best_score_300 + '/300)' : '')) : 'Đã làm (' + (ex.completed_section_count || 4) + '/' + (ex.total_section_count || 4) + ' phần)'"></span>
+                  <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) > 0"
+                    class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] max-w-full truncate"
+                    :title="ex.completion_tag"
+                    x-text="ex.completion_tag"></span>
+                  <span x-show="examFullDraft(ex)"
+                    class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] tabular-nums"
+                    x-text="'Đang làm dở · ' + (examFullDraft(ex)?.answered_count || 0) + '/' + (examFullDraft(ex)?.total_count || ex.total_questions) + ' câu'"></span>
+                  <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) === 0 && !examFullDraft(ex)"
+                    class="text-[11px] font-semibold px-2.5 py-0.5 rounded bg-[#F3EFE6] text-[#52525B]">Chưa làm</span>
                 </div>
 
                 <h2 class="font-bold text-[17px] text-[#18181B] leading-snug mb-2 break-words" x-text="ex.title"></h2>
@@ -680,11 +725,15 @@
               </div>
 
               <div class="pt-4 border-t border-[#E5E0D5] space-y-3">
-                <div class="vact-ribbon-60"><div class="vact-ribbon-nn"></div><div class="vact-ribbon-th"></div><div class="vact-ribbon-kh"></div></div>
+                <div class="vact-ribbon-60" :style="examRibbonGridStyle(ex)">
+                  <div x-show="examSectionGroupCount(ex, 'LANG') > 0" class="vact-ribbon-nn"></div>
+                  <div x-show="examSectionGroupCount(ex, 'MATH') > 0" class="vact-ribbon-th"></div>
+                  <div x-show="examSectionGroupCount(ex, 'SCI') > 0" class="vact-ribbon-kh"></div>
+                </div>
 
-                <div x-show="ex.attempt_count > 0" class="font-mono text-[11px] text-[#52525B] flex justify-between tabular-nums">
+                <div x-show="ex.attempt_count > 0" class="font-mono text-[11px] text-[#52525B] flex justify-between gap-2 tabular-nums">
                   <span x-text="'Đã thi: ' + ex.attempt_count + ' lần'"></span>
-                  <span class="font-semibold text-[#18181B]" x-text="'Gần nhất: ' + ex.last_score + '/' + ex.max_score + 'đ'"></span>
+                  <span class="font-semibold text-[#18181B]" x-text="'Gần nhất: ' + ex.last_score + '/' + ex.max_score + 'đ' + (!ex.counts_for_ranking && ex.last_score_300 !== null ? ' (~' + ex.last_score_300 + '/300)' : '')"></span>
                 </div>
 
                 <div class="grid grid-cols-2 gap-2">
@@ -1171,19 +1220,21 @@
           <div class="space-y-6">
             <div class="grid grid-cols-2 xl:grid-cols-4 gap-3.5">
               <div class="vact-card p-4 sm:p-5">
-                <div class="text-[11px] font-semibold uppercase tracking-wider text-[#52525B]">Số lần nộp bài</div>
+                <div class="text-[11px] font-semibold uppercase tracking-wider text-[#52525B]">Đề chuẩn BXH</div>
                 <div class="font-mono text-2xl sm:text-3xl font-bold text-[#18181B] mt-2 tabular-nums" x-text="dashboardData.personal.attempt_count"></div>
-                <div class="text-[11px] text-[#71717A] mt-1">Tổng bài đã chấm</div>
+                <div class="text-[11px] text-[#71717A] mt-1 tabular-nums"
+                  x-text="(dashboardData.personal.non_ranked_attempts || 0) > 0 ? ('+ ' + dashboardData.personal.non_ranked_attempts + ' lượt luyện riêng / theo phần') : 'Lượt nộp tính BXH'"></div>
               </div>
               <div class="vact-card p-4 sm:p-5">
                 <div class="text-[11px] font-semibold uppercase tracking-wider text-[#52525B]">Điểm TB quy đổi</div>
                 <div class="font-mono text-2xl sm:text-3xl font-bold text-[#C83228] mt-2 tabular-nums" x-text="dashboardData.personal.average_score_1200 + '/1200'"></div>
-                <div class="text-[11px] text-[#71717A] mt-1 tabular-nums" x-text="dashboardData.personal.average_percent + '% trung bình mỗi đề'"></div>
+                <div class="text-[11px] text-[#71717A] mt-1 tabular-nums"
+                  x-text="dashboardData.personal.attempt_count > 0 ? (dashboardData.personal.average_percent + '% trên đề tính BXH') : 'Chưa có bài tính BXH'"></div>
               </div>
               <div class="vact-card p-4 sm:p-5">
                 <div class="text-[11px] font-semibold uppercase tracking-wider text-[#52525B]">Độ chính xác</div>
                 <div class="font-mono text-2xl sm:text-3xl font-bold text-[#1F7A5C] mt-2 tabular-nums" x-text="dashboardData.personal.overall_question_accuracy + '%' "></div>
-                <div class="text-[11px] text-[#71717A] mt-1 tabular-nums" x-text="dashboardData.personal.correct_questions + '/' + dashboardData.personal.answered_questions + ' câu đúng'"></div>
+                <div class="text-[11px] text-[#71717A] mt-1 tabular-nums" x-text="dashboardData.personal.correct_questions + '/' + dashboardData.personal.answered_questions + ' câu đúng (mọi bài)'"></div>
               </div>
               <div class="vact-card p-4 sm:p-5">
                 <div class="text-[11px] font-semibold uppercase tracking-wider text-[#52525B]">Thứ hạng hiện tại</div>
@@ -1197,9 +1248,19 @@
                 <div class="flex flex-wrap items-start justify-between gap-2 mb-3">
                   <div>
                     <h2 class="font-bold text-base text-[#18181B]">Biểu đồ nhện – Độ chính xác theo phân môn</h2>
-                    <p class="text-xs text-[#52525B] mt-1">Tổng số câu đúng chia tổng số câu đã làm ở tất cả đề.</p>
+                    <p class="text-xs text-[#52525B] mt-1">Tổng hợp câu đúng theo từng phân môn, gồm cả đề luyện riêng và luyện từng phần.</p>
                   </div>
-                  <span class="font-mono text-[11px] rounded bg-[#FDF2F1] border border-[#F2CECB] text-[#C83228] px-2.5 py-1 font-semibold">TỶ LỆ ĐÚNG (%)</span>
+                  <div class="inline-flex items-center rounded-lg bg-[#F3EFE6] border border-[#E5E0D5] p-0.5 text-[11px] font-semibold">
+                    <button type="button" @click="dashboardRadarScope = 'all'"
+                      :class="dashboardRadarScope === 'all' ? 'bg-white text-[#18181B] shadow-xs' : 'text-[#52525B] hover:text-[#18181B]'"
+                      class="px-2.5 py-1 rounded-md transition">Tất cả</button>
+                    <button type="button" @click="dashboardRadarScope = 'ranked'"
+                      :class="dashboardRadarScope === 'ranked' ? 'bg-white text-[#18181B] shadow-xs' : 'text-[#52525B] hover:text-[#18181B]'"
+                      class="px-2.5 py-1 rounded-md transition">Đề BXH</button>
+                    <button type="button" @click="dashboardRadarScope = 'practice'"
+                      :class="dashboardRadarScope === 'practice' ? 'bg-white text-[#18181B] shadow-xs' : 'text-[#52525B] hover:text-[#18181B]'"
+                      class="px-2.5 py-1 rounded-md transition">Luyện riêng</button>
+                  </div>
                 </div>
                 <div class="w-full flex justify-center overflow-hidden">
                   <svg viewBox="0 0 480 360" role="img" aria-label="Biểu đồ nhện tỷ lệ câu đúng theo bốn phân môn" class="w-full max-w-[560px] h-auto">
@@ -1215,7 +1276,7 @@
                       <text x="239" y="57">100%</text><text x="239" y="83">75%</text><text x="239" y="110">50%</text><text x="239" y="136">25%</text>
                     </g>
                     <polygon :points="dashboardRadarPoints()" fill="rgba(200,50,40,0.16)" stroke="#C83228" stroke-width="2.5" stroke-linejoin="round"></polygon>
-                    <g x-show="dashboardData.personal.attempt_count > 0">
+                    <g x-show="dashboardSectionList().some(s => s.has_data)">
                       <circle :cx="dashboardRadarDots()[0]?.x ?? 230" :cy="dashboardRadarDots()[0]?.y ?? 160" r="5" fill="#18181B" stroke="#FBF9F5" stroke-width="2"></circle>
                       <circle :cx="dashboardRadarDots()[1]?.x ?? 230" :cy="dashboardRadarDots()[1]?.y ?? 160" r="5" fill="#18181B" stroke="#FBF9F5" stroke-width="2"></circle>
                       <circle :cx="dashboardRadarDots()[2]?.x ?? 230" :cy="dashboardRadarDots()[2]?.y ?? 160" r="5" fill="#18181B" stroke="#FBF9F5" stroke-width="2"></circle>
@@ -1230,7 +1291,7 @@
                   </svg>
                 </div>
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5 mt-1">
-                  <template x-for="section in dashboardData.personal.sections" :key="section.section">
+                  <template x-for="section in dashboardSectionList()" :key="section.section">
                     <div class="rounded-lg bg-[#FBF9F5] border border-[#E5E0D5] p-3">
                       <div class="text-[11px] font-medium text-[#52525B]" x-text="section.section"></div>
                       <div class="font-mono text-lg font-bold text-[#18181B] tabular-nums mt-0.5" x-text="section.has_data ? section.percent + '%' : '—'"></div>
@@ -1238,7 +1299,7 @@
                     </div>
                   </template>
                 </div>
-                <p x-show="dashboardData.personal.attempt_count === 0" class="text-center text-xs text-[#52525B] mt-3">Nộp ít nhất một đề để biểu đồ có dữ liệu.</p>
+                <p x-show="!dashboardSectionList().some(s => s.has_data)" class="text-center text-xs text-[#52525B] mt-3">Chưa có dữ liệu bài làm trong nhóm này.</p>
               </section>
 
               <section class="xl:col-span-2 vact-card p-5 sm:p-6">
@@ -1303,11 +1364,17 @@
                 <div>
                   <h2 class="font-bold text-base text-[#18181B]" x-text="attempt.exam_title"></h2>
                   <p class="font-mono text-xs text-[#52525B] mt-1 tabular-nums" x-text="attempt.created_at + ' · ' + (attempt.mode === 'countdown' ? 'Thi đếm ngược' : 'Luyện đếm lên') + ' · ' + formatTime(attempt.time_spent_seconds)"></p>
-                  <span x-show="attempt.scope_name && attempt.scope_name !== 'full'" class="inline-flex mt-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded bg-[#FDF2F1] border border-[#F2CECB] text-[#C83228]" x-text="'Luyện riêng: ' + attempt.scope_name"></span>
+                  <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                    <span x-show="attempt.scope_name && attempt.scope_name !== 'full'" class="inline-flex text-[11px] font-semibold px-2.5 py-0.5 rounded bg-[#FDF2F1] border border-[#F2CECB] text-[#C83228]" x-text="'Luyện riêng: ' + attempt.scope_name"></span>
+                    <span x-show="!attempt.counts_for_ranking || (attempt.scope_name && attempt.scope_name !== 'full')" class="inline-flex text-[11px] font-semibold px-2.5 py-0.5 rounded bg-[#F3EFE6] border border-[#E5E0D5] text-[#52525B]">Không tính BXH</span>
+                  </div>
                 </div>
                 <div class="flex items-center justify-between md:justify-end gap-3">
                   <div class="text-left md:text-right">
                     <div class="font-mono text-2xl font-bold text-[#C83228] tabular-nums" x-text="attempt.total_score + ' / ' + attempt.max_score"></div>
+                    <div x-show="(!attempt.counts_for_ranking || (attempt.scope_name && attempt.scope_name !== 'full')) && attempt.converted_score_300 !== undefined"
+                      class="font-mono text-xs font-semibold text-[#B48327] tabular-nums"
+                      x-text="'Quy đổi tam suất: ' + attempt.converted_score_300 + '/300đ'"></div>
                     <div class="font-mono text-xs text-[#52525B] tabular-nums" x-text="attempt.correct_count + '/' + attempt.total_questions + ' câu đúng'"></div>
                   </div>
                   <button @click="reviewSubmission(attempt.id)"
@@ -1433,8 +1500,17 @@
       <div x-show="examSubmitted && submissionResult" class="max-w-7xl w-full mx-auto px-3 sm:px-5 pt-5">
         <div class="bg-[#18181B] text-[#FBF9F5] rounded-2xl p-5 sm:p-6 border border-[#27272A] flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div>
-            <span class="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.12em] px-2.5 py-1 rounded-full bg-[#C83228]/20 text-[#FCA5A5] border border-[#C83228]/40 font-semibold">Kết quả bài làm V-ACT</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.12em] px-2.5 py-1 rounded-full bg-[#C83228]/20 text-[#FCA5A5] border border-[#C83228]/40 font-semibold">Kết quả bài làm V-ACT</span>
+              <span x-show="submissionResult && (!submissionResult.counts_for_ranking || practiceScope !== 'full')"
+                class="inline-flex items-center text-[11px] px-2.5 py-1 rounded-full bg-white/10 text-[#FCD34D] border border-white/15 font-semibold">
+                Luyện riêng · Không tính BXH
+              </span>
+            </div>
             <h3 class="text-3xl font-extrabold mt-2.5 font-mono tabular-nums tracking-tight text-white" x-text="submissionResult?.total_score + ' / ' + submissionResult?.max_score + ' điểm'"></h3>
+            <p x-show="submissionResult && (!submissionResult.counts_for_ranking || practiceScope !== 'full') && submissionResult?.converted_score_300 !== undefined"
+              class="text-sm font-mono font-bold text-[#FCD34D] mt-1 tabular-nums"
+              x-text="'Quy đổi thang 300 (tam suất): ' + submissionResult?.converted_score_300 + ' / 300 điểm'"></p>
             <p class="text-sm text-[#A1A1AA] mt-1.5">
               Số câu đúng: <strong class="text-white font-mono tabular-nums" x-text="submissionResult?.correct_count + '/' + submissionResult?.total_questions"></strong>
               • Câu sai, bỏ trống và câu phân vân đã được lưu vào <strong class="text-[#FBF9F5]">Sổ tay lỗi sai</strong>.
@@ -2115,7 +2191,7 @@
           <ul x-show="packageImportWarnings.length" class="list-disc pl-5 text-xs text-[#8E6518] space-y-1">
             <template x-for="(warning, idx) in packageImportWarnings" :key="idx"><li x-text="warning"></li></template>
           </ul>
-          <p class="text-[11px] text-[#1F7A5C]">Giới hạn: ZIP tối đa 25 MB; tối đa 120 câu; ảnh WebP/PNG/JPEG, mỗi ảnh tối đa 1,05 MB. Gói phải có manifest.json và questions.json. Không đặt mật khẩu cho ZIP.</p>
+          <p class="text-[11px] text-[#1F7A5C]">Giới hạn: ZIP tối đa 35 MB (tối đa 800 file); tối đa 300 câu; ảnh WebP/PNG/JPEG, mỗi ảnh tối đa 1,5 MB. Gói phải có manifest.json và questions.json. Không đặt mật khẩu cho ZIP.</p>
         </div>
 
         <div class="vact-card rounded-2xl p-4 sm:p-6 space-y-4">
@@ -2136,6 +2212,22 @@
                 class="vact-input w-full px-3.5 py-2.5 text-sm font-mono tabular-nums" />
             </div>
           </div>
+
+          <label class="flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition"
+            :class="editorExam.counts_for_ranking ? 'bg-[#FDF2F1] border-[#F2CECB]' : 'bg-[#FBF9F5] border-[#E5E0D5]'">
+            <input type="checkbox" x-model="editorExam.counts_for_ranking" @change="countsForRankingTouched = true"
+              class="mt-0.5 w-4 h-4 rounded accent-[#C83228] shrink-0" />
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-xs sm:text-sm font-bold text-[#18181B]">Tính bảng xếp hạng &amp; Điểm TB quy đổi /1200</span>
+                <span x-show="editorExam.counts_for_ranking" class="px-2 py-0.5 rounded bg-[#C83228] text-white font-mono text-[10px] font-bold uppercase">Tính BXH</span>
+                <span x-show="!editorExam.counts_for_ranking" class="px-2 py-0.5 rounded bg-[#F3EFE6] text-[#52525B] border border-[#D0C8B8] font-mono text-[10px] font-semibold">Luyện riêng</span>
+              </div>
+              <p class="text-[11px] text-[#52525B] mt-1 leading-relaxed">
+                Tự động tick nếu đề dạng chuẩn (đúng 120 câu, đúng 30 câu mỗi phần) hoặc theo khai báo <code class="px-1 py-0.5 rounded bg-white/80 font-mono text-[10px]">counts_for_ranking</code> trong ZIP dành cho đề chuẩn. Đề lệch phân bổ dù khai báo bật vẫn bị đánh dấu không tính kèm cảnh báo. Admin có thể tick/bỏ tick tùy ý. Đề không tick vẫn tính vào Biểu đồ nhện 4 phần, Độ chính xác và Lịch sử.
+              </p>
+            </div>
+          </label>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-xl bg-[#FBF6E9] border border-[#E5D9BC]">
             <div>
@@ -2250,13 +2342,13 @@
                 </span>
               </div>
               <div x-show="editorExam.questions.length > 0" class="flex flex-wrap gap-2 text-[11px] text-[#52525B] font-mono">
-                <span x-text="'TV: ' + editorExam.questions.filter(q => q.section === 'Tiếng Việt').length + '/30'"></span>
+                <span x-text="'TV: ' + editorExam.questions.filter(q => q.section === 'Tiếng Việt').length"></span>
                 <span>•</span>
-                <span x-text="'TA: ' + editorExam.questions.filter(q => q.section === 'Tiếng Anh').length + '/30'"></span>
+                <span x-text="'TA: ' + editorExam.questions.filter(q => q.section === 'Tiếng Anh').length"></span>
                 <span>•</span>
-                <span x-text="'Toán: ' + editorExam.questions.filter(q => q.section === 'Toán học').length + '/30'"></span>
+                <span x-text="'Toán: ' + editorExam.questions.filter(q => q.section === 'Toán học').length"></span>
                 <span>•</span>
-                <span x-text="'KH: ' + editorExam.questions.filter(q => q.section === 'Tư duy khoa học').length + '/30'"></span>
+                <span x-text="'KH: ' + editorExam.questions.filter(q => q.section === 'Tư duy khoa học').length"></span>
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2">
@@ -3529,7 +3621,7 @@
   <!-- MODAL XÁC NHẬN CHUẨN HTML5 (NATIVE <dialog> ACCESSIBLE CONFIRM)       -->
   <!-- ===================================================================== -->
   <dialog id="vact-confirm-dialog" aria-labelledby="vact-confirm-title" aria-describedby="vact-confirm-desc"
-    class="p-0 rounded-2xl bg-transparent border-0 max-w-md w-full backdrop:bg-[#18181B]/75 backdrop:backdrop-blur-sm"
+    class="p-0 rounded-2xl bg-transparent border-0 max-w-lg w-full backdrop:bg-[#18181B]/75 backdrop:backdrop-blur-sm"
     @cancel.prevent="onConfirmDialogClose(false)">
     <div class="bg-[#FBF9F5] rounded-2xl border border-[#D0C8B8] shadow-2xl overflow-hidden p-6 sm:p-7 space-y-4">
       <div class="flex items-start gap-3.5">
@@ -3541,7 +3633,7 @@
         </div>
         <div class="space-y-1 min-w-0 flex-1">
           <h2 id="vact-confirm-title" class="text-base sm:text-lg font-bold text-[#18181B] leading-tight" x-text="confirmDialog.title"></h2>
-          <p id="vact-confirm-desc" class="text-xs sm:text-sm text-[#52525B] leading-relaxed whitespace-pre-line" x-text="confirmDialog.message"></p>
+          <p id="vact-confirm-desc" class="text-xs sm:text-sm text-[#52525B] leading-relaxed whitespace-pre-line max-h-[52vh] overflow-y-auto pr-1" x-text="confirmDialog.message"></p>
         </div>
       </div>
 
@@ -3645,6 +3737,7 @@
         exams: [],
         examSources: [],
         librarySourceFilter: 'ALL',
+        libraryRankFilter: 'ALL',
         practiceExamId: '',
         practiceParts: [
           { section: 'Tiếng Việt', title: 'Tiếng Việt', icon: 'P1A', description: 'Câu 1–30: đọc hiểu và sử dụng tiếng Việt.' },
@@ -3742,6 +3835,7 @@
         },
         submissions: [],
         dashboardData: null,
+        dashboardRadarScope: 'all',
         dashboardLoading: false,
         dashboardError: '',
         coopRoom: null,
@@ -3848,7 +3942,8 @@
         ],
 
         // Admin Importer & PDF.js
-        editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, source_id: '', questions: [] },
+        editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, source_id: '', counts_for_ranking: false, questions: [] },
+        countsForRankingTouched: false,
         pdfSourceMode: 'combined',
         pdfSlots: {
           combined: { name: '', totalPages: 0, startPage: 1, endPage: 1 },
@@ -4322,8 +4417,16 @@
           }
         },
 
+        dashboardSectionList() {
+          const breakdown = this.dashboardData?.personal?.section_breakdown;
+          if (breakdown && Array.isArray(breakdown[this.dashboardRadarScope])) {
+            return breakdown[this.dashboardRadarScope];
+          }
+          return this.dashboardData?.personal?.sections || [];
+        },
+
         dashboardSectionValue(sectionName) {
-          return this.dashboardData?.personal?.sections?.find(s => s.section === sectionName)?.percent || 0;
+          return this.dashboardSectionList().find(s => s.section === sectionName)?.percent || 0;
         },
 
         dashboardRadarPoints() {
@@ -4344,7 +4447,7 @@
 
         dashboardRadarDots() {
           const centerX = 230, centerY = 160, radius = 105;
-          const sections = this.dashboardData?.personal?.sections || [];
+          const sections = this.dashboardSectionList();
           const angleBySection = { 'Tiếng Việt': -90, 'Tiếng Anh': 0, 'Toán học': 90, 'Tư duy khoa học': 180 };
           return sections.map(section => {
             const angle = (angleBySection[section.section] ?? 0) * Math.PI / 180;
@@ -4417,9 +4520,31 @@
         },
 
         filteredExams() {
-          if (this.librarySourceFilter === 'ALL') return this.exams;
-          if (this.librarySourceFilter === 'NONE') return this.exams.filter(ex => !ex.source_id);
-          return this.exams.filter(ex => String(ex.source_id || '') === String(this.librarySourceFilter));
+          return this.exams.filter(ex => {
+            if (this.librarySourceFilter === 'NONE' && ex.source_id) return false;
+            if (this.librarySourceFilter !== 'ALL' && this.librarySourceFilter !== 'NONE' && String(ex.source_id || '') !== String(this.librarySourceFilter)) return false;
+            if (this.libraryRankFilter === 'RANKED' && !ex.counts_for_ranking) return false;
+            if (this.libraryRankFilter === 'PRACTICE' && ex.counts_for_ranking) return false;
+            return true;
+          });
+        },
+
+        examSectionGroupCount(ex, group) {
+          const sc = ex?.section_counts || {};
+          if (group === 'LANG') return Number(sc['Tiếng Việt'] || 0) + Number(sc['Tiếng Anh'] || 0);
+          if (group === 'MATH') return Number(sc['Toán học'] || 0);
+          if (group === 'SCI') return Number(sc['Tư duy khoa học'] || 0);
+          return 0;
+        },
+
+        examRibbonGridStyle(ex) {
+          const parts = [
+            this.examSectionGroupCount(ex, 'LANG'),
+            this.examSectionGroupCount(ex, 'MATH'),
+            this.examSectionGroupCount(ex, 'SCI'),
+          ].filter(count => count > 0);
+          if (!parts.length) return 'grid-template-columns: 1fr;';
+          return `grid-template-columns: ${parts.map(c => `${c}fr`).join(' ')};`;
         },
 
         async loadExamSources() {
@@ -6632,6 +6757,8 @@
             this.submissionResult = {
               total_score: data.total_score,
               max_score: data.max_score,
+              converted_score_300: data.converted_score_300,
+              counts_for_ranking: Boolean(data.counts_for_ranking),
               correct_count: data.correct_count,
               total_questions: data.total_questions,
               section_stats: data.section_stats || {},
@@ -7258,6 +7385,12 @@
         // ===================================================================
         // TRÌNH NHẬP ĐỀ TỪ PDF BẰNG AI + TỰ ĐỘNG CẮT ẢNH BOUNDING BOX
         // ===================================================================
+        isStandardVactExam(questions = []) {
+          if (!Array.isArray(questions) || questions.length !== 120) return false;
+          const required = ['Tiếng Việt', 'Tiếng Anh', 'Toán học', 'Tư duy khoa học'];
+          return required.every(sec => questions.filter(q => q?.section === sec).length === 30);
+        },
+
         async openNewExamImporter() {
           this.editorExam = {
             id: null,
@@ -7265,8 +7398,10 @@
             description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM (120 câu - 150 phút)',
             duration_minutes: 150,
             source_id: '',
+            counts_for_ranking: false,
             questions: []
           };
+          this.countsForRankingTouched = false;
           this.parseStatusText = '';
           this.parseErrorText = '';
           this.pdfFailedStartPage = null;
@@ -7290,8 +7425,10 @@
             description: data.description,
             duration_minutes: data.duration_minutes,
             source_id: data.source_id ? String(data.source_id) : '',
+            counts_for_ranking: Boolean(data.counts_for_ranking),
             questions: data.questions || []
           };
+          this.countsForRankingTouched = true;
           this.activeTab = 'admin';
           this.adminSubTab = 'importer';
         },
@@ -7312,8 +7449,8 @@
         async handlePackageUpload(event) {
           const file = event.target.files?.[0];
           if (!file) return;
-          if (file.size > 25_000_000) {
-            this.packageImportStatus = 'Gói ZIP vượt giới hạn 25 MB.';
+          if (file.size > 35_000_000) {
+            this.packageImportStatus = 'Gói ZIP vượt giới hạn 35 MB.';
             event.target.value = '';
             return;
           }
@@ -7345,17 +7482,37 @@
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw new Error(data.detail || `Máy chủ từ chối gói ZIP (HTTP ${resp.status}).`);
             if (!data.exam || !Array.isArray(data.exam.questions)) throw new Error('Máy chủ không trả về bản xem trước đề hợp lệ.');
+
+            if (data.requires_confirmation && Array.isArray(data.confirmation_warnings) && data.confirmation_warnings.length) {
+              const warningList = data.confirmation_warnings.map((w, idx) => `${idx + 1}. ${w}`).join('\n');
+              const proceed = await this.confirmAction({
+                title: 'Cảnh báo kiểm tra gói ZIP',
+                message: `Phát hiện ${data.confirmation_warnings.length} cảnh báo trước khi nạp đề (${data.exam.questions.length} câu):\n\n${warningList}\n\nBạn vẫn muốn nạp gói ZIP này vào trình biên tập để kiểm tra/sửa chứ?`,
+                confirmText: 'Tiếp tục nạp vào trình biên tập',
+                cancelText: 'Hủy nạp',
+                isDestructive: false
+              });
+              if (!proceed) {
+                this.packageImportWarnings = data.warnings || [];
+                this.packageImportStatus = 'Đã hủy nạp gói ZIP theo lựa chọn của Admin.';
+                return;
+              }
+            }
+
             this.editorExam = {
               id: null,
               title: data.exam.title,
               description: data.exam.description || '',
               duration_minutes: data.exam.duration_minutes || 150,
               source_id: '',
+              counts_for_ranking: Boolean(data.exam.counts_for_ranking),
               questions: data.exam.questions
             };
+            this.countsForRankingTouched = true;
             this.packageImportWarnings = data.warnings || [];
             const source = data.manifest?.source ? ` · Nguồn: ${data.manifest.source}` : '';
-            this.packageImportStatus = `Đã nạp bản xem trước: ${this.editorExam.questions.length} câu${source}. Hãy rà soát nội dung/đáp án/ảnh rồi bấm “Lưu Đề Thi Vào Thư Viện”. Chưa có dữ liệu nào được lưu vào database.`;
+            const rankLabel = this.editorExam.counts_for_ranking ? 'Tính BXH' : 'Đề luyện riêng (không tính BXH)';
+            this.packageImportStatus = `Đã nạp bản xem trước: ${this.editorExam.questions.length} câu (${rankLabel})${source}. Hãy rà soát nội dung/đáp án/ảnh rồi bấm “Lưu Đề Thi Vào Thư Viện”. Chưa có dữ liệu nào được lưu vào database.`;
             this.parseStatusText = '';
             this.parseErrorText = '';
             this.pdfFailedStartPage = null;
@@ -7519,12 +7676,11 @@
         getQuestionIssues(q) {
           const issues = [];
           const n = Number(q?.number);
-          const expectedSection = n >= 1 && n <= 30 ? 'Tiếng Việt'
-            : (n >= 31 && n <= 60 ? 'Tiếng Anh'
-              : (n >= 61 && n <= 90 ? 'Toán học'
-                : (n >= 91 && n <= 120 ? 'Tư duy khoa học' : '')));
-          if (!Number.isInteger(n) || !expectedSection) issues.push('Số câu không hợp lệ (1–120)');
-          else if (q.section !== expectedSection) issues.push(`Phân môn nên là "${expectedSection}"`);
+          const validSections = ['Tiếng Việt', 'Tiếng Anh', 'Toán học', 'Tư duy khoa học'];
+          if (!Number.isInteger(n) || n < 1 || n > 300) issues.push('Số câu không hợp lệ (1–300)');
+          if (!validSections.includes(String(q?.section || '').trim())) {
+            issues.push('Chưa chọn phân môn hợp lệ (Tiếng Việt / Tiếng Anh / Toán học / Tư duy khoa học)');
+          }
           if (!String(q?.stem || '').trim()) issues.push('Thiếu nội dung câu hỏi');
           const missingOpts = ['A', 'B', 'C', 'D'].filter(k => !String(q?.options?.[k] ?? '').trim());
           if (missingOpts.length) issues.push(`Thiếu phương án ${missingOpts.join(', ')}`);
@@ -7533,7 +7689,7 @@
           // Merge any server-reported structural/LaTeX/underline issues (skipping stale missing-field warnings already resolved)
           const serverIssues = Array.isArray(q?.quality_issues) ? q.quality_issues : [];
           for (const si of serverIssues) {
-            if (si.startsWith('Thiếu nội dung') || si.startsWith('Thiếu phương án') || si.startsWith('Chưa có đáp án')) continue;
+            if (si.startsWith('Thiếu nội dung') || si.startsWith('Thiếu phương án') || si.startsWith('Chưa có đáp án') || si.startsWith('Phân môn phải là')) continue;
             if (!issues.includes(si)) issues.push(si);
           }
           return issues;
@@ -7725,6 +7881,9 @@
               }
 
               this.editorExam.questions.sort((a, b) => a.number - b.number);
+              if (!this.countsForRankingTouched) {
+                this.editorExam.counts_for_ranking = this.isStandardVactExam(this.editorExam.questions);
+              }
               const needsReview = this.countNeedsReviewQuestions();
               this.pdfFailedStartPage = null;
               this.pdfFailedEndPage = null;
@@ -7848,11 +8007,13 @@
 
         addBlankQuestion() {
           const usedNumbers = new Set(this.editorExam.questions.map(q => Number(q.number)).filter(n => Number.isInteger(n)));
-          const nextNum = Array.from({ length: 120 }, (_, i) => i + 1).find(n => !usedNumbers.has(n));
-          if (!nextNum) return alert('Đề đã đủ 120 số câu.');
+          const nextNum = Array.from({ length: 300 }, (_, i) => i + 1).find(n => !usedNumbers.has(n));
+          if (!nextNum) return alert('Đề đã đạt giới hạn 300 số câu.');
+          const lastSection = this.editorExam.questions[this.editorExam.questions.length - 1]?.section;
+          const fallbackSection = nextNum <= 30 ? 'Tiếng Việt' : (nextNum <= 60 ? 'Tiếng Anh' : (nextNum <= 90 ? 'Toán học' : (nextNum <= 120 ? 'Tư duy khoa học' : 'Toán học')));
           this.editorExam.questions.push({
             number: nextNum,
-            section: nextNum <= 30 ? 'Tiếng Việt' : (nextNum <= 60 ? 'Tiếng Anh' : (nextNum <= 90 ? 'Toán học' : 'Tư duy khoa học')),
+            section: lastSection || fallbackSection,
             passage: '',
             stem: '',
             options: { A: '', B: '', C: '', D: '' },
@@ -7861,14 +8022,18 @@
             image_data: null,
             explanation_image_data: null
           });
+          if (!this.countsForRankingTouched) {
+            this.editorExam.counts_for_ranking = this.isStandardVactExam(this.editorExam.questions);
+          }
         },
 
         async saveEditorExam() {
           if (!this.editorExam.title.trim()) return alert('Vui lòng nhập tên đề thi.');
           if (this.editorExam.questions.length === 0) return alert('Đề thi cần có ít nhất 1 câu hỏi.');
-          if (this.editorExam.questions.length > 120) return alert('Một đề thi không được vượt quá 120 câu.');
+          if (this.editorExam.questions.length > 300) return alert('Một đề thi không được vượt quá 300 câu.');
           const examPayload = {
             ...this.editorExam,
+            counts_for_ranking: Boolean(this.editorExam.counts_for_ranking),
             source_id: this.editorExam.source_id ? Number(this.editorExam.source_id) : null
           };
           const resp = await fetch('/api/admin/exams', {

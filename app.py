@@ -136,10 +136,21 @@ VISION_MAX_OUTPUT_TOKENS = bounded_env_int("VISION_MAX_OUTPUT_TOKENS", 8192, 102
 VISION_TOTAL_BUDGET_SECONDS = bounded_env_int("VISION_TOTAL_BUDGET_SECONDS", 300, 90, 900)
 VISION_PROVIDER_TIMEOUT_SECONDS = bounded_env_int("VISION_PROVIDER_TIMEOUT_SECONDS", 60, 10, 180)
 VISION_HTTP_TIMEOUT_SECONDS = bounded_env_int("VISION_HTTP_TIMEOUT_SECONDS", 65, 10, 240)
-MAX_PACKAGE_UPLOAD_BYTES = 25_000_000
-MAX_PACKAGE_UNCOMPRESSED_BYTES = 35_000_000
-MAX_PACKAGE_IMAGE_BYTES = 1_050_000
-MAX_PACKAGE_TOTAL_IMAGE_BYTES = 16_000_000
+from services.pdf_normalizer import (
+    MAX_QUESTIONS_PER_EXAM,
+    VALID_SECTIONS,
+    audit_question_quality,
+    normalize_section_name,
+    section_for_number,
+)
+
+MAX_ZIP_MEMBERS = 800
+MAX_PACKAGE_UPLOAD_BYTES = 35_000_000
+MAX_PACKAGE_UNCOMPRESSED_BYTES = 50_000_000
+MAX_PACKAGE_IMAGE_BYTES = 1_500_000
+MAX_PACKAGE_TOTAL_IMAGE_BYTES = 24_000_000
+MAX_SERIALIZED_EXAM_BYTES = 35_000_000
+MAX_IMAGE_DATA_URI_CHARS = 2_100_000
 
 
 # ==============================================================================
@@ -178,6 +189,7 @@ class Exam(Base):
     total_questions = Column(Integer, default=120)
     questions_json = Column(Text, nullable=False)  # Lưu mảng JSON câu hỏi + ảnh WebP Base64
     source_id = Column(Integer, ForeignKey("exam_sources.id", ondelete="SET NULL"), nullable=True, index=True)
+    counts_for_ranking = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -414,6 +426,28 @@ def migrate_schema():
             connection.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_exams_source_id ON exams (source_id)"
             ))
+        if "counts_for_ranking" not in exam_columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE exams ADD COLUMN counts_for_ranking BOOLEAN NOT NULL DEFAULT FALSE"
+                ))
+            with engine.begin() as connection:
+                rows = connection.execute(text("SELECT id, total_questions, questions_json FROM exams")).fetchall()
+                for row in rows:
+                    try:
+                        q_list = json.loads(row.questions_json or "[]")
+                    except Exception:
+                        q_list = []
+                    section_counts: dict = {}
+                    for q in q_list:
+                        if isinstance(q, dict):
+                            name = normalize_section_name(q.get("section"))
+                            section_counts[name] = section_counts.get(name, 0) + 1
+                    if len(q_list) == 120 and section_counts == {name: 30 for name in VALID_SECTIONS}:
+                        connection.execute(
+                            text("UPDATE exams SET counts_for_ranking = TRUE WHERE id = :exam_id"),
+                            {"exam_id": row.id},
+                        )
 
 
 migrate_schema()
@@ -668,23 +702,82 @@ def format_datetime_vn(value: datetime, include_time: bool = False) -> str:
     return local_value.strftime("%d/%m/%Y %H:%M" if include_time else "%d/%m/%Y")
 
 
+_VALID_SECTION_SET = set(VALID_SECTIONS)
+_OPTION_SPILL_CHECK_RE = re.compile(
+    r"(?i)(?:lời\s*giải\s*(?:gốc)?\s*[:.]|^\s*lời\s*giải\b|đáp\s*án\s*(?:đúng)?\s*:|dựa\s*vào\s*thông\s*tin\s*dưới\s*đây)"
+)
+_EXPLANATION_SPILL_CHECK_RE = re.compile(r"(?i)dựa\s*vào\s*thông\s*tin\s*dưới\s*đây\s*để\s*trả\s*lời")
+
+
 def section_for_question(number: int) -> str:
-    if 1 <= number <= 30:
-        return "Tiếng Việt"
-    if 31 <= number <= 60:
-        return "Tiếng Anh"
-    if 61 <= number <= 90:
-        return "Toán học"
-    if 91 <= number <= 120:
-        return "Tư duy khoa học"
-    return ""
+    return section_for_number(number)
+
+
+def is_standard_vact_exam(questions: List[Dict[str, Any]]) -> bool:
+    """True only for the full standard exam: 120 questions, exactly 30 per section."""
+    if len(questions) != 120:
+        return False
+    counts: Dict[str, int] = {}
+    for q in questions:
+        if not isinstance(q, dict):
+            return False
+        name = normalize_section_name(q.get("section"))
+        counts[name] = counts.get(name, 0) + 1
+    return counts == {name: 30 for name in VALID_SECTIONS}
+
+
+def _scale_score_half_up(numerator: int, denominator: int, scale: int = 300) -> int:
+    """scale * numerator/denominator rounded half-up (school rule-of-three), exact integer math."""
+    if denominator <= 0:
+        return 0
+    numerator = max(0, int(numerator))
+    return (2 * scale * numerator + denominator) // (2 * denominator)
+
+
+def _converted_score_300(correct_count: int, total_questions: int) -> int:
+    """Convert any exam/section score to a 300-point scale using rule-of-three."""
+    return _scale_score_half_up(correct_count, total_questions, 300)
+
+
+def _validate_base64_image_field(value: Any, label: str) -> Optional[str]:
+    if not value:
+        return None
+    if (
+        not isinstance(value, str)
+        or not re.match(r"^data:image/(?:webp|png|jpeg);base64,", value, flags=re.IGNORECASE)
+        or len(value) > MAX_IMAGE_DATA_URI_CHARS
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{label} chỉ nhận WebP, PNG hoặc JPEG dạng Base64 và không vượt quá giới hạn dữ liệu."
+        )
+    return value
+
+
+def _check_balanced_latex_delimiters(field_value: str, number: int, field_name: str) -> None:
+    dollar_count = len(re.findall(r"(?<!\\)\$", field_value))
+    if dollar_count % 2:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Câu {number}, trường {field_name} có dấu $ mở/đóng không cân bằng. Hãy kiểm tra lại LaTeX trước khi lưu."
+        )
+    if field_value.count(r"\[") != field_value.count(r"\]"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Câu {number}, trường {field_name} có cặp \\[ \\] không cân bằng. Hãy kiểm tra lại LaTeX trước khi lưu."
+        )
+    if field_value.count(r"\(") != field_value.count(r"\)"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Câu {number}, trường {field_name} có cặp \\( \\) không cân bằng. Hãy kiểm tra lại LaTeX trước khi lưu."
+        )
 
 
 def validate_exam_questions(questions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     if not questions:
         raise HTTPException(status_code=400, detail="Đề thi cần có ít nhất một câu hỏi.")
-    if len(questions) > 120:
-        raise HTTPException(status_code=400, detail="Một đề không được vượt quá 120 câu.")
+    if len(questions) > MAX_QUESTIONS_PER_EXAM:
+        raise HTTPException(status_code=400, detail=f"Một đề không được vượt quá {MAX_QUESTIONS_PER_EXAM} câu.")
 
     seen = set()
     normalized = []
@@ -693,19 +786,18 @@ def validate_exam_questions(questions: List[Dict[str, Any]]) -> List[Dict[str, A
             number = int(item.get("number"))
         except (TypeError, ValueError):
             raise HTTPException(status_code=400, detail="Mỗi câu hỏi phải có số câu hợp lệ.")
-        if number < 1 or number > 120 or number in seen:
+        if number < 1 or number > MAX_QUESTIONS_PER_EXAM or number in seen:
             raise HTTPException(
                 status_code=400,
-                detail=f"Số câu {number} không hợp lệ hoặc bị trùng. Số câu phải duy nhất trong khoảng 1–120."
+                detail=f"Số câu {number} không hợp lệ hoặc bị trùng. Số câu phải duy nhất trong khoảng 1–{MAX_QUESTIONS_PER_EXAM}."
             )
         seen.add(number)
 
-        expected_section = section_for_question(number)
-        section = (item.get("section") or "").strip()
-        if section != expected_section:
+        section = normalize_section_name(item.get("section"))
+        if section not in _VALID_SECTION_SET:
             raise HTTPException(
                 status_code=400,
-                detail=f"Câu {number} phải thuộc phần '{expected_section}', không phải '{section}'."
+                detail=f"Câu {number} có phân môn '{section}' không hợp lệ. Phải thuộc 1 trong 4 phần: {', '.join(VALID_SECTIONS)}."
             )
 
         options = item.get("options") or {}
@@ -719,7 +811,7 @@ def validate_exam_questions(questions: List[Dict[str, Any]]) -> List[Dict[str, A
 
         # Permanent content-quality gate for PDF/OCR imports and manual edits.
         # Private-use glyphs are common artifacts from embedded mathematical fonts
-        # (e.g. , , ) and must never silently enter the live question bank.
+        # and must never silently enter the live question bank.
         text_fields = {
             "stem": str(item.get("stem", "")),
             "passage": str(item.get("passage", "") or ""),
@@ -732,86 +824,35 @@ def validate_exam_questions(questions: List[Dict[str, Any]]) -> List[Dict[str, A
                     status_code=400,
                     detail=f"Câu {number}, trường {field_name} chứa ký tự lỗi font/OCR (Private Use Area). Hãy dựng lại từ ảnh PDF gốc; không dùng nguyên văn text parser."
                 )
+            _check_balanced_latex_delimiters(field_value, number, field_name)
 
         # Reject solution/passage text accidentally appended to a choice.
         for key in "ABCD":
             option_text = str(options.get(key, ""))
-            if re.search(r"(?i)(?:lời\s*giải|lời\s*giải\s*gốc|đáp\s*án\s*(?:đúng)?\s*:|dựa\s*vào\s*thông\s*tin\s*dưới\s*đây)", option_text):
+            if _OPTION_SPILL_CHECK_RE.search(option_text):
                 raise HTTPException(
                     status_code=400,
                     detail=f"Câu {number}, phương án {key} có dấu hiệu bị dính lời giải/đoạn dẫn. Hãy kiểm tra ranh giới câu hỏi trong PDF."
                 )
 
-        # For Mathematics, formula-like content must be inside KaTeX delimiters.
-        # Inspect text left outside already-delimited math, not just whether one
-        # delimiter exists somewhere in the field. This catches flattened OCR such
-        # as "log3 x", "x 2", "x = 3" even when another formula is formatted.
-        explanation_text = text_fields["explanation"]
-        if expected_section == "Toán học":
-            math_pattern = re.compile(
-                r"(?i)(?:\b(?:log|sin|cos|tan|lim|sqrt)(?![A-Za-z])\s*\d*\s*[A-Za-z(]"
-                r"|\b[A-Za-z]\d{1,3}\b|\b[A-Za-z]\s*[_^]"
-                r"|[=≤≥→↔∫∑√]|\d\s*/\s*\d)"
-            )
-            for field_name, field_value in text_fields.items():
-                dollar_count = len(re.findall(r"(?<!\\)\$", field_value))
-                if dollar_count % 2:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Câu Toán {number}, trường {field_name} có dấu $ mở/đóng không cân bằng. Hãy kiểm tra lại LaTeX trước khi lưu."
-                    )
-                if field_value.count(r"\[") != field_value.count(r"\]"):
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Câu Toán {number}, trường {field_name} có cặp \\[ \\] không cân bằng. Hãy kiểm tra lại LaTeX trước khi lưu."
-                    )
-                if field_value.count(r"\(") != field_value.count(r"\)"):
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Câu Toán {number}, trường {field_name} có cặp \\( \\) không cân bằng. Hãy kiểm tra lại LaTeX trước khi lưu."
-                    )
-                unwrapped = re.sub(r"\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)", "", field_value)
-                if math_pattern.search(unwrapped):
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Câu Toán {number}, trường {field_name} có biểu thức chưa được chuẩn hóa LaTeX. Hãy dựng lại từ ảnh PDF gốc và đặt biểu thức trong $...$ hoặc $$...$$."
-                    )
-
-        if re.search(r"(?i)dựa\s*vào\s*thông\s*tin\s*dưới\s*đây\s*để\s*trả\s*lời", explanation_text):
+        if _EXPLANATION_SPILL_CHECK_RE.search(text_fields["explanation"]):
             raise HTTPException(
                 status_code=400,
                 detail=f"Lời giải câu {number} có dấu hiệu dính sang đoạn dẫn của câu tiếp theo. Hãy kiểm tra lại ranh giới trang/câu trong PDF."
             )
 
-        image_data = item.get("image_data")
-        if image_data and (
-            not isinstance(image_data, str)
-            or not re.match(r"^data:image/(?:webp|png|jpeg);base64,", image_data, flags=re.IGNORECASE)
-            or len(image_data) > 1_500_000
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Ảnh câu {number} chỉ nhận WebP, PNG hoặc JPEG dạng Base64 và không vượt quá giới hạn dữ liệu."
-            )
-
-        explanation_image_data = item.get("explanation_image_data")
-        if explanation_image_data and (
-            not isinstance(explanation_image_data, str)
-            or not re.match(r"^data:image/(?:webp|png|jpeg);base64,", explanation_image_data, flags=re.IGNORECASE)
-            or len(explanation_image_data) > 1_500_000
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Ảnh phần giải thích câu {number} chỉ nhận WebP, PNG hoặc JPEG dạng Base64 và không vượt quá giới hạn dữ liệu."
-            )
+        image_data = _validate_base64_image_field(item.get("image_data"), f"Ảnh câu {number}")
+        explanation_image_data = _validate_base64_image_field(
+            item.get("explanation_image_data"), f"Ảnh phần giải thích câu {number}"
+        )
 
         normalized_item = dict(item)
         normalized_item["number"] = number
-        normalized_item["section"] = expected_section
+        normalized_item["section"] = section
         normalized_item["correct_answer"] = answer
         normalized_item["options"] = {key: str(options.get(key, "")).strip() for key in "ABCD"}
-        normalized_item["image_data"] = image_data or None
-        normalized_item["explanation_image_data"] = explanation_image_data or None
+        normalized_item["image_data"] = image_data
+        normalized_item["explanation_image_data"] = explanation_image_data
         normalized.append(normalized_item)
 
     return sorted(normalized, key=lambda item: item["number"])
@@ -829,10 +870,51 @@ def _safe_package_relative_path(value: Any, field_name: str) -> str:
     return path.as_posix()
 
 
+def _is_ignored_archive_member(raw_filename: str) -> bool:
+    parts = PurePosixPath(raw_filename.replace("\\", "/")).parts
+    if not parts:
+        return True
+    if parts[0] == "__MACOSX":
+        return True
+    leaf = parts[-1]
+    return leaf in {".DS_Store", "Thumbs.db"} or leaf.startswith("._")
+
+
+def _read_package_image_as_data_uri(
+    archive: zipfile.ZipFile,
+    file_map: Dict[str, zipfile.ZipInfo],
+    image_path: str,
+    image_reference: str,
+    label: str,
+    total_image_bytes: int,
+) -> Tuple[str, int]:
+    if image_path not in file_map:
+        raise HTTPException(status_code=400, detail=f"Không tìm thấy {label}: {image_reference}.")
+    suffix = PurePosixPath(image_path).suffix.lower()
+    mime_by_suffix = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+    if suffix not in mime_by_suffix:
+        raise HTTPException(status_code=400, detail=f"{label} ({image_reference}) phải có định dạng WebP, PNG hoặc JPEG.")
+    image_info = file_map[image_path]
+    if image_info.file_size > MAX_PACKAGE_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail=f"{label} ({image_reference}) vượt giới hạn 1,5 MB.")
+    image_bytes = archive.read(image_path)
+    signature_ok = (
+        (suffix == ".webp" and len(image_bytes) >= 12 and image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP")
+        or (suffix == ".png" and image_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+        or (suffix in {".jpg", ".jpeg"} and image_bytes.startswith(b"\xff\xd8\xff"))
+    )
+    if not signature_ok:
+        raise HTTPException(status_code=400, detail=f"Nội dung {label} ({image_reference}) không khớp với định dạng file.")
+    new_total = total_image_bytes + len(image_bytes)
+    if new_total > MAX_PACKAGE_TOTAL_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Tổng dung lượng ảnh trong một đề vượt giới hạn 24 MB.")
+    return f"data:{mime_by_suffix[suffix]};base64," + base64.b64encode(image_bytes).decode("ascii"), new_total
+
+
 def parse_vact_exam_package(zip_bytes: bytes) -> dict:
     """Validate a vact-exam-package ZIP entirely in memory; never extract archive paths."""
     if not zip_bytes or len(zip_bytes) > MAX_PACKAGE_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Gói ZIP rỗng hoặc vượt giới hạn tải lên 25 MB.")
+        raise HTTPException(status_code=413, detail="Gói ZIP rỗng hoặc vượt giới hạn tải lên 35 MB.")
     try:
         archive = zipfile.ZipFile(io.BytesIO(zip_bytes), "r")
     except (zipfile.BadZipFile, OSError):
@@ -840,15 +922,13 @@ def parse_vact_exam_package(zip_bytes: bytes) -> dict:
 
     with archive:
         infos = archive.infolist()
-        if len(infos) > 300:
-            raise HTTPException(status_code=400, detail="Gói ZIP có quá nhiều file (tối đa 300).")
-        total_uncompressed = sum(info.file_size for info in infos if not info.is_dir())
-        if total_uncompressed > MAX_PACKAGE_UNCOMPRESSED_BYTES:
-            raise HTTPException(status_code=413, detail="Tổng dung lượng giải nén của gói vượt quá 35 MB.")
+        if len(infos) > MAX_ZIP_MEMBERS * 2:
+            raise HTTPException(status_code=400, detail=f"Gói ZIP có quá nhiều mục (tối đa {MAX_ZIP_MEMBERS} file).")
 
-        file_map = {}
+        file_map: Dict[str, zipfile.ZipInfo] = {}
+        total_uncompressed = 0
         for info in infos:
-            if info.is_dir():
+            if info.is_dir() or _is_ignored_archive_member(info.filename):
                 continue
             safe_name = _safe_package_relative_path(info.filename, "file")
             if safe_name in file_map:
@@ -860,9 +940,14 @@ def parse_vact_exam_package(zip_bytes: bytes) -> dict:
                 raise HTTPException(status_code=400, detail="Gói ZIP có mã hóa mật khẩu; hãy tạo ZIP không đặt mật khẩu.")
             if info.file_size < 0 or info.file_size > MAX_PACKAGE_UNCOMPRESSED_BYTES:
                 raise HTTPException(status_code=413, detail=f"File trong ZIP vượt giới hạn: {safe_name}.")
+            total_uncompressed += info.file_size
+            if total_uncompressed > MAX_PACKAGE_UNCOMPRESSED_BYTES:
+                raise HTTPException(status_code=413, detail="Tổng dung lượng giải nén của gói vượt quá 50 MB.")
             if info.compress_size and info.file_size / max(info.compress_size, 1) > 150:
                 raise HTTPException(status_code=400, detail=f"Tỷ lệ nén bất thường ở file {safe_name}; từ chối để bảo vệ máy chủ.")
             file_map[safe_name] = info
+            if len(file_map) > MAX_ZIP_MEMBERS:
+                raise HTTPException(status_code=400, detail=f"Gói ZIP có quá nhiều file (tối đa {MAX_ZIP_MEMBERS}).")
 
         try:
             bad_member = archive.testzip()
@@ -910,126 +995,183 @@ def parse_vact_exam_package(zip_bytes: bytes) -> dict:
         questions = questions_payload.get("questions") if isinstance(questions_payload, dict) else questions_payload
         if not isinstance(questions, list) or not questions:
             raise HTTPException(status_code=400, detail="questions.json phải là mảng câu hỏi hoặc object có thuộc tính questions.")
-        if len(questions) > 120:
-            raise HTTPException(status_code=400, detail="Một đề không được vượt quá 120 câu.")
+        if len(questions) > MAX_QUESTIONS_PER_EXAM:
+            raise HTTPException(status_code=400, detail=f"Một đề không được vượt quá {MAX_QUESTIONS_PER_EXAM} câu.")
 
+        warnings: List[str] = []
+        confirmation_warnings: List[str] = []
         declared_count = manifest.get("total_questions")
         if declared_count is not None and (isinstance(declared_count, bool) or not isinstance(declared_count, int) or declared_count != len(questions)):
-            raise HTTPException(status_code=400, detail=f"manifest khai báo {declared_count} câu nhưng questions.json có {len(questions)} câu.")
+            msg = f"manifest khai báo {declared_count} câu nhưng questions.json có {len(questions)} câu."
+            warnings.append(msg)
+            confirmation_warnings.append(msg)
 
         total_image_bytes = 0
-        resolved_questions = []
+        seen_numbers = set()
+        raw_number_order: List[int] = []
+        preview_questions: List[Dict[str, Any]] = []
+
         for index, raw_question in enumerate(questions, start=1):
             if not isinstance(raw_question, dict):
                 raise HTTPException(status_code=400, detail=f"Câu ở vị trí {index} phải là object JSON.")
             question = dict(raw_question)
+
+            try:
+                number = int(question.get("number"))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail=f"Câu ở vị trí {index} chưa có số câu hợp lệ.")
+            if number < 1 or number > MAX_QUESTIONS_PER_EXAM or number in seen_numbers:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Số câu {number} không hợp lệ hoặc bị trùng. Số câu phải duy nhất trong khoảng 1–{MAX_QUESTIONS_PER_EXAM}."
+                )
+            seen_numbers.add(number)
+            raw_number_order.append(number)
+            question["number"] = number
+
+            # Preserve declared section (canonicalized); fallback only if missing on standard 1..120
+            declared_section = normalize_section_name(question.get("section"))
+            question["section"] = declared_section if declared_section in _VALID_SECTION_SET else declared_section
+
             image_file_reference = question.pop("image_file", None)
             legacy_image_reference = question.pop("image", None)
             if image_file_reference and legacy_image_reference:
-                raise HTTPException(status_code=400, detail=f"Câu {question.get('number', index)} chỉ được khai báo một trường image_file hoặc image.")
+                raise HTTPException(status_code=400, detail=f"Câu {number} chỉ được khai báo một trường image_file hoặc image.")
             image_reference = image_file_reference or legacy_image_reference
             if image_reference:
                 if question.get("image_data"):
-                    raise HTTPException(status_code=400, detail=f"Câu {question.get('number', index)} không được đồng thời khai báo image_file và image_data.")
+                    raise HTTPException(status_code=400, detail=f"Câu {number} không được đồng thời khai báo image_file và image_data.")
                 image_path = package_member(image_reference, "image_file")
-                if image_path not in file_map:
-                    raise HTTPException(status_code=400, detail=f"Không tìm thấy ảnh của câu {question.get('number', index)}: {image_reference}.")
-                suffix = PurePosixPath(image_path).suffix.lower()
-                mime_by_suffix = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
-                if suffix not in mime_by_suffix:
-                    raise HTTPException(status_code=400, detail=f"Ảnh {image_reference} phải có định dạng WebP, PNG hoặc JPEG.")
-                image_info = file_map[image_path]
-                if image_info.file_size > MAX_PACKAGE_IMAGE_BYTES:
-                    raise HTTPException(status_code=413, detail=f"Ảnh {image_reference} vượt giới hạn 1,05 MB.")
-                image_bytes = archive.read(image_path)
-                signature_ok = (
-                    (suffix == ".webp" and len(image_bytes) >= 12 and image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP")
-                    or (suffix == ".png" and image_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
-                    or (suffix in {".jpg", ".jpeg"} and image_bytes.startswith(b"\xff\xd8\xff"))
+                question["image_data"], total_image_bytes = _read_package_image_as_data_uri(
+                    archive, file_map, image_path, str(image_reference), f"ảnh câu {number}", total_image_bytes
                 )
-                if not signature_ok:
-                    raise HTTPException(status_code=400, detail=f"Nội dung ảnh {image_reference} không khớp với định dạng file.")
-                total_image_bytes += len(image_bytes)
-                if total_image_bytes > MAX_PACKAGE_TOTAL_IMAGE_BYTES:
-                    raise HTTPException(status_code=413, detail="Tổng dung lượng ảnh trong một đề vượt giới hạn 16 MB.")
-                question["image_data"] = f"data:{mime_by_suffix[suffix]};base64," + base64.b64encode(image_bytes).decode("ascii")
-            elif "image" in raw_question:
-                question.pop("image", None)
+            else:
+                question["image_data"] = _validate_base64_image_field(question.get("image_data"), f"Ảnh câu {number}")
 
             exp_image_file_ref = question.pop("explanation_image_file", None)
             legacy_exp_image_ref = question.pop("explanation_image", None)
             if exp_image_file_ref and legacy_exp_image_ref:
-                raise HTTPException(status_code=400, detail=f"Câu {question.get('number', index)} chỉ được khai báo một trường explanation_image_file hoặc explanation_image.")
+                raise HTTPException(status_code=400, detail=f"Câu {number} chỉ được khai báo một trường explanation_image_file hoặc explanation_image.")
             exp_image_reference = exp_image_file_ref or legacy_exp_image_ref
             if exp_image_reference:
                 if question.get("explanation_image_data"):
-                    raise HTTPException(status_code=400, detail=f"Câu {question.get('number', index)} không được đồng thời khai báo explanation_image_file và explanation_image_data.")
+                    raise HTTPException(status_code=400, detail=f"Câu {number} không được đồng thời khai báo explanation_image_file và explanation_image_data.")
                 exp_image_path = package_member(exp_image_reference, "explanation_image_file")
-                if exp_image_path not in file_map:
-                    raise HTTPException(status_code=400, detail=f"Không tìm thấy ảnh phần giải thích của câu {question.get('number', index)}: {exp_image_reference}.")
-                suffix = PurePosixPath(exp_image_path).suffix.lower()
-                mime_by_suffix = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
-                if suffix not in mime_by_suffix:
-                    raise HTTPException(status_code=400, detail=f"Ảnh phần giải thích {exp_image_reference} phải có định dạng WebP, PNG hoặc JPEG.")
-                exp_image_info = file_map[exp_image_path]
-                if exp_image_info.file_size > MAX_PACKAGE_IMAGE_BYTES:
-                    raise HTTPException(status_code=413, detail=f"Ảnh phần giải thích {exp_image_reference} vượt giới hạn 1,05 MB.")
-                exp_image_bytes = archive.read(exp_image_path)
-                signature_ok = (
-                    (suffix == ".webp" and len(exp_image_bytes) >= 12 and exp_image_bytes[:4] == b"RIFF" and exp_image_bytes[8:12] == b"WEBP")
-                    or (suffix == ".png" and exp_image_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
-                    or (suffix in {".jpg", ".jpeg"} and exp_image_bytes.startswith(b"\xff\xd8\xff"))
+                question["explanation_image_data"], total_image_bytes = _read_package_image_as_data_uri(
+                    archive, file_map, exp_image_path, str(exp_image_reference), f"ảnh phần giải thích câu {number}", total_image_bytes
                 )
-                if not signature_ok:
-                    raise HTTPException(status_code=400, detail=f"Nội dung ảnh phần giải thích {exp_image_reference} không khớp với định dạng file.")
-                total_image_bytes += len(exp_image_bytes)
-                if total_image_bytes > MAX_PACKAGE_TOTAL_IMAGE_BYTES:
-                    raise HTTPException(status_code=413, detail="Tổng dung lượng ảnh trong một đề vượt giới hạn 16 MB.")
-                question["explanation_image_data"] = f"data:{mime_by_suffix[suffix]};base64," + base64.b64encode(exp_image_bytes).decode("ascii")
-            elif "explanation_image" in raw_question:
-                question.pop("explanation_image", None)
+            else:
+                question["explanation_image_data"] = _validate_base64_image_field(
+                    question.get("explanation_image_data"), f"Ảnh phần giải thích câu {number}"
+                )
 
-            resolved_questions.append(question)
+            raw_opts = question.get("options") if isinstance(question.get("options"), dict) else {}
+            question["options"] = {k: str(raw_opts.get(k) if raw_opts.get(k) is not None else "").strip() for k in "ABCD"}
+            ans = str(question.get("correct_answer") or "").strip().upper()
+            question["correct_answer"] = ans if ans in {"A", "B", "C", "D"} else ""
+            question["stem"] = str(question.get("stem") or "")
+            question["passage"] = str(question.get("passage") or "")
+            question["explanation"] = str(question.get("explanation") or "")
 
-        normalized_questions = validate_exam_questions(resolved_questions)
-        serialized_size = len(json.dumps(normalized_questions, ensure_ascii=False).encode("utf-8"))
-        if serialized_size > 25_000_000:
-            raise HTTPException(status_code=413, detail="Đề sau khi gắn ảnh vượt giới hạn lưu trữ 25 MB. Hãy nén hoặc giảm kích thước ảnh.")
+            issues = audit_question_quality(question, source_mode="combined")
+            question["quality_issues"] = issues
+            question["needs_review"] = bool(issues)
+            preview_questions.append(question)
+
+        preview_questions.sort(key=lambda item: item["number"])
+
+        serialized_size = len(json.dumps(preview_questions, ensure_ascii=False).encode("utf-8"))
+        if serialized_size > MAX_SERIALIZED_EXAM_BYTES:
+            raise HTTPException(status_code=413, detail="Đề sau khi gắn ảnh vượt giới hạn lưu trữ 35 MB. Hãy nén hoặc giảm kích thước ảnh.")
+
+        if raw_number_order != sorted(raw_number_order):
+            msg = "Thứ tự số câu trong questions.json không tăng dần liên tục; hệ thống đã tự sắp xếp lại để xem trước."
+            warnings.append(msg)
+            confirmation_warnings.append(msg)
+
+        flagged_questions = [q for q in preview_questions if q.get("quality_issues")]
+        if flagged_questions:
+            sample = "; ".join(f"Câu {q['number']} ({q['quality_issues'][0]})" for q in flagged_questions[:8])
+            suffix = f" … và {len(flagged_questions) - 8} câu khác." if len(flagged_questions) > 8 else "."
+            msg = f"Có {len(flagged_questions)} câu cần rà soát/sửa trước khi lưu: {sample}{suffix}"
+            warnings.append(msg)
+            confirmation_warnings.append(msg)
 
         title_value = manifest.get("title")
         description_value = manifest.get("description", "")
-        if not isinstance(title_value, str) or not isinstance(description_value, str):
-            raise HTTPException(status_code=400, detail="manifest.title và manifest.description phải là chuỗi văn bản.")
-        title = title_value.strip()
-        description = description_value.strip()
-        duration = manifest.get("duration_minutes", 150)
-        if not title or len(title) > 255:
-            raise HTTPException(status_code=400, detail="manifest.title phải có từ 1 đến 255 ký tự.")
-        if isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= 300:
-            raise HTTPException(status_code=400, detail="manifest.duration_minutes phải là số nguyên từ 1 đến 300.")
-        if len(description) > 5000:
-            raise HTTPException(status_code=400, detail="manifest.description không được vượt quá 5.000 ký tự.")
+        if title_value is not None and not isinstance(title_value, str):
+            raise HTTPException(status_code=400, detail="manifest.title phải là chuỗi văn bản.")
+        if description_value is not None and not isinstance(description_value, str):
+            raise HTTPException(status_code=400, detail="manifest.description phải là chuỗi văn bản.")
+        title = (title_value or "").strip()
+        if not title:
+            title = "Đề thi V-ACT mới"
+            msg = "manifest.title đang trống; hệ thống tạm đặt tên mặc định để bạn sửa trong trình biên tập."
+            warnings.append(msg)
+            confirmation_warnings.append(msg)
+        elif len(title) > 255:
+            title = title[:255]
+            msg = "manifest.title vượt quá 255 ký tự và đã được rút gọn."
+            warnings.append(msg)
+            confirmation_warnings.append(msg)
 
-        warnings = []
-        numbers = {item["number"] for item in normalized_questions}
-        if len(normalized_questions) < 120:
-            warnings.append(f"Gói có {len(normalized_questions)}/120 câu. Có thể là đề rút gọn; hãy kiểm tra trước khi lưu.")
-        if numbers != set(range(1, 121)):
-            missing = sorted(set(range(1, 121)) - numbers)
-            if missing:
-                sample = ", ".join(map(str, missing[:12]))
-                warnings.append(f"Các số câu chưa có trong gói: {sample}{'…' if len(missing) > 12 else ''}.")
+        description = (description_value or "").strip()
+        if len(description) > 5000:
+            description = description[:5000]
+            msg = "manifest.description vượt quá 5.000 ký tự và đã được rút gọn."
+            warnings.append(msg)
+            confirmation_warnings.append(msg)
+
+        duration = manifest.get("duration_minutes", 150)
+        if isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= 300:
+            duration = 150
+            msg = "manifest.duration_minutes không hợp lệ (cần 1–300 phút); tạm đặt mặc định 150 phút."
+            warnings.append(msg)
+            confirmation_warnings.append(msg)
+
+        auto_ranked = is_standard_vact_exam(preview_questions)
+        declared_ranking = manifest.get("counts_for_ranking")
+        if not isinstance(declared_ranking, bool):
+            declared_ranking = manifest.get("is_ranked")
+        # Manifest may opt OUT (false) anywhere, but may only opt IN (true) for a
+        # standard exam (120q, exactly 30/section). A skewed 120 declaring true is
+        # marked not-counted with a warning; admin can still tick manually in the editor.
+        if declared_ranking is True and not auto_ranked:
+            counts_for_ranking = False
+            msg = (
+                "manifest khai báo bật Tính bảng xếp hạng nhưng đề không chuẩn "
+                "(cần đúng 120 câu, đúng 30 câu mỗi phần) nên hệ thống đánh dấu KHÔNG tính BXH; "
+                "admin có thể tự tick lại trong trình biên tập nếu cố ý."
+            )
+            warnings.append(msg)
+            confirmation_warnings.append(msg)
+        elif isinstance(declared_ranking, bool):
+            counts_for_ranking = declared_ranking
+        else:
+            counts_for_ranking = auto_ranked
+
+        present_sections = [s for s in VALID_SECTIONS if any(q.get("section") == s for q in preview_questions)]
+        if not auto_ranked:
+            sec_label = ", ".join(present_sections) if present_sections else "chưa rõ phân môn"
+            warnings.append(
+                f"Đề có {len(preview_questions)} câu ({sec_label}) — không thuộc dạng chuẩn 120 câu 4 phần"
+                + " nên mặc định không tính vào Bảng xếp hạng."
+            )
+
         source = str(manifest.get("source") or "").strip()[:500]
         return {
             "ok": True,
             "manifest": {"format": "vact-exam-package", "version": 1, "source": source},
             "warnings": warnings,
+            "requires_confirmation": bool(confirmation_warnings),
+            "confirmation_warnings": confirmation_warnings,
             "exam": {
                 "id": None,
                 "title": title,
                 "description": description,
                 "duration_minutes": duration,
-                "questions": normalized_questions,
+                "counts_for_ranking": counts_for_ranking,
+                "questions": preview_questions,
             },
         }
 
@@ -1200,7 +1342,8 @@ def seed_initial_data():
                 description="Đề mẫu trích xuất sẵn 5 câu đại diện đủ 3 phần (Tiếng Việt, Tiếng Anh, Toán học LaTeX, Tư duy khoa học) để bạn kiểm tra tính năng làm bài, chấm điểm, Sổ tay lỗi sai và AI Chat ngay lập tức.",
                 duration_minutes=15,
                 total_questions=len(sample_questions),
-                questions_json=json.dumps(sample_questions, ensure_ascii=False)
+                questions_json=json.dumps(sample_questions, ensure_ascii=False),
+                counts_for_ranking=False,
             ))
             db.commit()
     finally:
@@ -1415,7 +1558,7 @@ class AIStudyNoteGenerateRequest(BaseModel):
     selected_text: str = Field(min_length=1, max_length=800)
     section: str = Field(default="", max_length=80)
     exam_title: str = Field(default="", max_length=255)
-    question_number: Optional[int] = Field(default=None, ge=1, le=120)
+    question_number: Optional[int] = Field(default=None, ge=1, le=MAX_QUESTIONS_PER_EXAM)
     question_context: str = Field(default="", max_length=4000)
 
 
@@ -1434,7 +1577,7 @@ class AIStudyNoteCreateRequest(BaseModel):
     section: Optional[str] = Field(default="Khác", max_length=80)
     selected_text: Optional[str] = Field(default=None, max_length=800)
     exam_title: Optional[str] = Field(default="", max_length=255)
-    question_number: Optional[int] = Field(default=None, ge=1, le=120)
+    question_number: Optional[int] = Field(default=None, ge=1, le=MAX_QUESTIONS_PER_EXAM)
 
 
 class AIStudyNotePreviewRequest(BaseModel):
@@ -1459,7 +1602,7 @@ class CreateFeedbackRequest(BaseModel):
     content: str = Field(min_length=1, max_length=5000)
     exam_id: Optional[int] = None
     exam_title: Optional[str] = Field(default=None, max_length=255)
-    question_number: Optional[int] = Field(default=None, ge=1, le=120)
+    question_number: Optional[int] = Field(default=None, ge=1, le=MAX_QUESTIONS_PER_EXAM)
 
 
 class UpdateFeedbackStatusRequest(BaseModel):
@@ -1488,6 +1631,7 @@ class SaveExamRequest(BaseModel):
     description: str = ""
     duration_minutes: int = 150
     source_id: Optional[int] = None
+    counts_for_ranking: Optional[bool] = None
     questions: List[Dict[str, Any]]
 
 
@@ -1500,7 +1644,7 @@ class CoopCreateRoomRequest(BaseModel):
 
 
 class CoopFlagRequest(BaseModel):
-    question_number: int = Field(ge=1, le=120)
+    question_number: int = Field(ge=1, le=MAX_QUESTIONS_PER_EXAM)
     flagged: Optional[bool] = None
 
 
@@ -1509,7 +1653,7 @@ class CoopJoinRoomRequest(BaseModel):
 
 
 class CoopAnswerRequest(BaseModel):
-    question_number: int = Field(ge=1, le=120)
+    question_number: int = Field(ge=1, le=MAX_QUESTIONS_PER_EXAM)
     answer: str = Field(pattern=r"^[ABCD]$")
 
 
@@ -1688,6 +1832,7 @@ def api_list_exams(current_user: User = Depends(get_current_user), db: Session =
         Exam.duration_minutes,
         Exam.total_questions,
         Exam.source_id,
+        Exam.counts_for_ranking,
         Exam.created_at
     ).order_by(Exam.id.desc()).all()
 
@@ -1806,13 +1951,17 @@ def api_list_exams(current_user: User = Depends(get_current_user), db: Session =
                 "updated_at_ms": int(updated_dt.timestamp() * 1000),
             }
 
+        max_score = max(ex.total_questions, 1) * 10
+        best_score_300 = _scale_score_half_up(best_score, max_score, 300) if best_score is not None else None
+        last_score_300 = _scale_score_half_up(last_score, max_score, 300) if last_score is not None else None
         result.append({
             "id": ex.id,
             "title": ex.title,
             "description": ex.description,
             "duration_minutes": ex.duration_minutes,
             "total_questions": ex.total_questions,
-            "max_score": min(ex.total_questions, 120) * 10,
+            "max_score": ex.total_questions * 10,
+            "counts_for_ranking": bool(ex.counts_for_ranking),
             "created_at": format_datetime_vn(ex.created_at),
             "source_id": ex.source_id,
             "source_name": source_name_by_id.get(ex.source_id) if ex.source_id else None,
@@ -1821,6 +1970,8 @@ def api_list_exams(current_user: User = Depends(get_current_user), db: Session =
             "total_attempt_count": len(all_user_subs),
             "best_score": best_score,
             "last_score": last_score,
+            "best_score_300": best_score_300,
+            "last_score_300": last_score_300,
             "completed_sections": ordered_completed_sections,
             "completed_section_count": completed_count,
             "total_section_count": total_sections_target,
@@ -2021,6 +2172,7 @@ def api_get_exam(exam_id: int, current_user: User = Depends(get_current_user), d
         "description": ex.description,
         "duration_minutes": ex.duration_minutes,
         "total_questions": len(public_questions),
+        "counts_for_ranking": bool(ex.counts_for_ranking),
         "questions": public_questions
     }
 
@@ -2042,6 +2194,7 @@ def api_admin_get_exam(
         "duration_minutes": ex.duration_minutes,
         "total_questions": len(questions),
         "source_id": ex.source_id,
+        "counts_for_ranking": bool(ex.counts_for_ranking),
         "questions": questions
     }
 
@@ -2119,20 +2272,56 @@ def api_dashboard(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Personal section radar + private-group leaderboard based on submitted exams."""
-    section_names = ["Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học"]
+    """Personal section radar + private-group leaderboard based on ranked full exams."""
+    section_names = list(VALID_SECTIONS)
     my_rows = db.query(Submission).filter(
         Submission.user_id == current_user.id
     ).order_by(Submission.created_at.asc(), Submission.id.asc()).all()
+    exam_rank_map = dict(db.query(Exam.id, Exam.counts_for_ranking).all())
 
-    section_totals = {name: {"correct": 0, "total": 0} for name in section_names}
+    def _empty_section_totals():
+        return {name: {"correct": 0, "total": 0} for name in section_names}
+
+    def _accumulate_sections(target: Dict[str, Dict[str, int]], section_stats: dict):
+        for name, stats in section_stats.items():
+            if name not in target or not isinstance(stats, dict):
+                continue
+            try:
+                target[name]["correct"] += max(0, int(stats.get("correct", 0)))
+                target[name]["total"] += max(0, int(stats.get("total", 0)))
+            except (TypeError, ValueError):
+                continue
+
+    def _format_section_list(totals: Dict[str, Dict[str, int]]) -> List[Dict[str, Any]]:
+        formatted = []
+        for name in section_names:
+            stats = totals[name]
+            percent = (stats["correct"] / stats["total"] * 100.0) if stats["total"] else 0.0
+            formatted.append({
+                "section": name,
+                "correct": stats["correct"],
+                "total": stats["total"],
+                "percent": round(percent, 1),
+                "has_data": stats["total"] > 0,
+            })
+        return formatted
+
+    section_totals_all = _empty_section_totals()
+    section_totals_ranked = _empty_section_totals()
+    section_totals_practice = _empty_section_totals()
     normalized_attempt_percentages = []
-    full_rows = [row for row in my_rows if (getattr(row, "scope_name", "full") or "full") == "full"]
+    ranked_attempt_count = 0
     best_pct = 0.0
+
     for row in my_rows:
         maximum = max(int(row.total_questions or 0) * 10, 1)
         pct = max(0.0, min(100.0, float(row.total_score or 0) / maximum * 100.0))
-        if (getattr(row, "scope_name", "full") or "full") == "full":
+        is_ranked_attempt = (
+            (getattr(row, "scope_name", "full") or "full") == "full"
+            and bool(exam_rank_map.get(row.exam_id, False))
+        )
+        if is_ranked_attempt:
+            ranked_attempt_count += 1
             normalized_attempt_percentages.append(pct)
             best_pct = max(best_pct, pct)
         try:
@@ -2141,33 +2330,20 @@ def api_dashboard(
             section_stats = {}
         if not isinstance(section_stats, dict):
             continue
-        for name, stats in section_stats.items():
-            if name not in section_totals or not isinstance(stats, dict):
-                continue
-            try:
-                section_totals[name]["correct"] += max(0, int(stats.get("correct", 0)))
-                section_totals[name]["total"] += max(0, int(stats.get("total", 0)))
-            except (TypeError, ValueError):
-                continue
+        _accumulate_sections(section_totals_all, section_stats)
+        _accumulate_sections(
+            section_totals_ranked if is_ranked_attempt else section_totals_practice,
+            section_stats,
+        )
 
-    section_percentages = []
-    for name in section_names:
-        stats = section_totals[name]
-        percent = (stats["correct"] / stats["total"] * 100.0) if stats["total"] else 0.0
-        section_percentages.append({
-            "section": name,
-            "correct": stats["correct"],
-            "total": stats["total"],
-            "percent": round(percent, 1),
-            "has_data": stats["total"] > 0,
-        })
-
+    section_percentages = _format_section_list(section_totals_all)
     my_avg_pct = sum(normalized_attempt_percentages) / len(normalized_attempt_percentages) if normalized_attempt_percentages else 0.0
-    my_total_questions = sum(section_totals[name]["total"] for name in section_names)
-    my_total_correct = sum(section_totals[name]["correct"] for name in section_names)
+    my_total_questions = sum(section_totals_all[name]["total"] for name in section_names)
+    my_total_correct = sum(section_totals_all[name]["correct"] for name in section_names)
+    non_ranked_attempts = max(0, len(my_rows) - ranked_attempt_count)
 
-    # Aggregate by account in SQL; only public display name and aggregate metrics
-    # are returned (never username, email, IDs, individual attempt details).
+    # Aggregate by account in SQL; only full submissions on exams marked counts_for_ranking
+    # enter the public-group leaderboard.
     leaderboard_rows = db.query(
         User.id,
         User.full_name,
@@ -2181,8 +2357,11 @@ def api_dashboard(
             Submission.total_score * 100.0 /
             func.nullif(Submission.total_questions * 10, 0)
         ).label("best_percent")
-    ).join(Submission, Submission.user_id == User.id).filter(
-        Submission.scope_name == "full"
+    ).join(Submission, Submission.user_id == User.id).join(
+        Exam, Exam.id == Submission.exam_id
+    ).filter(
+        Submission.scope_name == "full",
+        Exam.counts_for_ranking.is_(True),
     ).group_by(
         User.id, User.full_name, User.username
     ).all()
@@ -2208,8 +2387,10 @@ def api_dashboard(
     return {
         "personal": {
             "display_name": current_user.full_name,
-            "attempt_count": len(full_rows),
-            "section_practice_attempts": sum(1 for row in my_rows if (getattr(row, "scope_name", "full") or "full") != "full"),
+            "attempt_count": ranked_attempt_count,
+            "total_attempt_count": len(my_rows),
+            "section_practice_attempts": non_ranked_attempts,
+            "non_ranked_attempts": non_ranked_attempts,
             "average_percent": round(my_avg_pct, 1),
             "average_score_1200": round(my_avg_pct * 12.0),
             "best_percent": round(best_pct, 1),
@@ -2218,10 +2399,15 @@ def api_dashboard(
             "answered_questions": my_total_questions,
             "rank": my_rank,
             "sections": section_percentages,
+            "section_breakdown": {
+                "all": section_percentages,
+                "ranked": _format_section_list(section_totals_ranked),
+                "practice": _format_section_list(section_totals_practice),
+            },
         },
         "leaderboard": top_leaderboard,
         "leaderboard_total": len(leaderboard),
-        "leaderboard_note": "Xếp hạng dựa trên điểm trung bình chuẩn hóa của tất cả lần nộp; mỗi đề được quy về phần trăm tối đa rồi mới lấy trung bình."
+        "leaderboard_note": "Xếp hạng và điểm TB /1200 chỉ tính từ các đề được gắn cờ Tính bảng xếp hạng (làm đủ cả đề). Đề luyện riêng và luyện từng phần vẫn được tính vào độ chính xác từng phần."
     }
 
 
@@ -2245,19 +2431,22 @@ def api_list_submissions(
         Submission.user_id == current_user.id
     ).order_by(Submission.created_at.desc(), Submission.id.desc()).limit(100).all()
     exam_ids = {row.exam_id for row in rows}
-    exam_titles = dict(
-        db.query(Exam.id, Exam.title).filter(Exam.id.in_(exam_ids)).all()
-    ) if exam_ids else {}
+    exam_meta = {
+        ex.id: {"title": ex.title, "counts_for_ranking": bool(ex.counts_for_ranking)}
+        for ex in db.query(Exam.id, Exam.title, Exam.counts_for_ranking).filter(Exam.id.in_(exam_ids)).all()
+    } if exam_ids else {}
     return {
         "submissions": [
             {
                 "id": row.id,
                 "exam_id": row.exam_id,
-                "exam_title": exam_titles.get(row.exam_id, "Đề thi đã bị xóa"),
+                "exam_title": exam_meta.get(row.exam_id, {}).get("title", "Đề thi đã bị xóa"),
+                "counts_for_ranking": exam_meta.get(row.exam_id, {}).get("counts_for_ranking", False),
                 "mode": row.mode,
                 "time_spent_seconds": row.time_spent_seconds,
                 "total_score": row.total_score,
-                "max_score": min(row.total_questions, 120) * 10,
+                "max_score": row.total_questions * 10,
+                "converted_score_300": _converted_score_300(row.correct_count, row.total_questions),
                 "correct_count": row.correct_count,
                 "total_questions": row.total_questions,
                 "scope_name": getattr(row, "scope_name", "full") or "full",
@@ -2639,10 +2828,12 @@ def api_get_submission_detail(
         "id": sub.id,
         "exam_id": sub.exam_id,
         "exam_title": exam_title,
+        "counts_for_ranking": bool(ex.counts_for_ranking) if ex else False,
         "mode": sub.mode,
         "time_spent_seconds": sub.time_spent_seconds,
         "total_score": sub.total_score,
         "max_score": max_score,
+        "converted_score_300": _converted_score_300(sub.correct_count, sub.total_questions or len(questions)),
         "correct_count": sub.correct_count,
         "total_questions": sub.total_questions,
         "scope_name": scope,
@@ -2673,7 +2864,7 @@ def api_delete_one_submission(
     return {"ok": True, "deleted_id": submission_id}
 
 
-def _build_submission_response(sub: Submission, all_questions: List[dict]) -> dict:
+def _build_submission_response(sub: Submission, all_questions: List[dict], counts_for_ranking: bool = False) -> dict:
     q_by_num = {int(q.get("number", -1)): q for q in all_questions}
     answers = json.loads(sub.answers_json or "{}")
     section_stats = json.loads(sub.section_scores_json or "{}")
@@ -2694,6 +2885,8 @@ def _build_submission_response(sub: Submission, all_questions: List[dict]) -> di
         "submission_id": sub.id,
         "total_score": sub.total_score,
         "max_score": sub.total_questions * 10,
+        "converted_score_300": _converted_score_300(sub.correct_count, sub.total_questions),
+        "counts_for_ranking": counts_for_ranking,
         "correct_count": sub.correct_count,
         "total_questions": sub.total_questions,
         "section_stats": section_stats,
@@ -2721,7 +2914,7 @@ def api_submit_exam(
         ).first()
         if existing_sub:
             all_questions = json.loads(ex.questions_json)
-            return _build_submission_response(existing_sub, all_questions)
+            return _build_submission_response(existing_sub, all_questions, bool(ex.counts_for_ranking))
 
     if req.mode not in {"countdown", "countup"}:
         raise HTTPException(status_code=400, detail="Chế độ làm bài không hợp lệ.")
@@ -2729,7 +2922,7 @@ def api_submit_exam(
         raise HTTPException(status_code=400, detail="Thời gian làm bài không hợp lệ.")
     if req.mode == "countdown" and req.time_spent_seconds > ex.duration_minutes * 60 + 5:
         raise HTTPException(status_code=400, detail="Thời gian nộp vượt quá thời lượng đề thi.")
-    if len(req.answers) > 120 or len(req.bookmarked_numbers) > 120:
+    if len(req.answers) > MAX_QUESTIONS_PER_EXAM or len(req.bookmarked_numbers) > MAX_QUESTIONS_PER_EXAM:
         raise HTTPException(status_code=400, detail="Số lượng câu trả lời hoặc câu đánh dấu vượt giới hạn.")
 
     all_questions = json.loads(ex.questions_json)
@@ -2738,7 +2931,7 @@ def api_submit_exam(
         scope_name = "full"
     else:
         requested_numbers = [int(n) for n in req.question_numbers]
-        if not requested_numbers or len(requested_numbers) > 120 or len(set(requested_numbers)) != len(requested_numbers):
+        if not requested_numbers or len(requested_numbers) > MAX_QUESTIONS_PER_EXAM or len(set(requested_numbers)) != len(requested_numbers):
             raise HTTPException(status_code=400, detail="Danh sách câu luyện tập không hợp lệ.")
         all_numbers = {int(q.get("number", -1)) for q in all_questions}
         if any(n not in all_numbers for n in requested_numbers):
@@ -2754,7 +2947,7 @@ def api_submit_exam(
             scope_name = "Luyện chọn lọc"
     total_q = max(len(questions), 1)
     correct_count = 0
-    bookmarks = {int(n) for n in req.bookmarked_numbers if 1 <= int(n) <= 120}
+    bookmarks = {int(n) for n in req.bookmarked_numbers if 1 <= int(n) <= MAX_QUESTIONS_PER_EXAM}
     normalized_answers: Dict[str, str] = {}
     question_results = []
 
@@ -2875,7 +3068,7 @@ def api_submit_exam(
                 Submission.user_id == current_user.id,
             ).first()
             if existing_sub:
-                return _build_submission_response(existing_sub, all_questions)
+                return _build_submission_response(existing_sub, all_questions, bool(ex.counts_for_ranking))
         raise
     db.refresh(sub)
 
@@ -2883,6 +3076,9 @@ def api_submit_exam(
         "submission_id": sub.id,
         "total_score": total_score,
         "max_score": total_q * 10,
+        "converted_score_300": _converted_score_300(correct_count, total_q),
+        "counts_for_ranking": bool(ex.counts_for_ranking),
+        "scope_name": scope_name,
         "correct_count": correct_count,
         "total_questions": total_q,
         "section_stats": section_stats,
@@ -3575,7 +3771,7 @@ async def _process_coop_ai_message(room_id: int, user_id: int, display_name: str
                 CoopRoomAnswer.room_id == room.id
             ).order_by(CoopRoomAnswer.question_number.asc()).all()
             if shared_answers:
-                context.append("PHIẾU ĐÁP ÁN CHUNG: " + "; ".join(f"{a.question_number}:{a.answer}" for a in shared_answers[:120]))
+                context.append("PHIẾU ĐÁP ÁN CHUNG: " + "; ".join(f"{a.question_number}:{a.answer}" for a in shared_answers[:MAX_QUESTIONS_PER_EXAM]))
             section = scope_name if scope_name in COOP_SECTION_NAMES else "Tư duy khoa học"
             if number_match:
                 qnum = int(number_match.group(1))
@@ -3888,8 +4084,8 @@ async def api_ai_chat(
     # If the browser identifies a question number while an exam is open, load
     # the authoritative question text, answer, explanation and images from PostgreSQL.
     if req.exam_id is not None and req.question_number is not None:
-        if not 1 <= req.question_number <= 120:
-            raise HTTPException(status_code=400, detail="Số câu cần hỏi phải nằm trong khoảng 1–120.")
+        if not 1 <= req.question_number <= MAX_QUESTIONS_PER_EXAM:
+            raise HTTPException(status_code=400, detail=f"Số câu cần hỏi phải nằm trong khoảng 1–{MAX_QUESTIONS_PER_EXAM}.")
         exam = db.query(Exam).filter(Exam.id == req.exam_id).first()
         if not exam:
             raise HTTPException(status_code=404, detail="Không tìm thấy đề thi đang mở.")
@@ -4195,7 +4391,7 @@ async def api_admin_preview_exam_package(
     async for chunk in request.stream():
         received += len(chunk)
         if received > MAX_PACKAGE_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="Gói ZIP vượt giới hạn tải lên 25 MB.")
+            raise HTTPException(status_code=413, detail="Gói ZIP vượt giới hạn tải lên 35 MB.")
         chunks.append(chunk)
     package_bytes = b"".join(chunks)
     if not package_bytes:
@@ -4216,9 +4412,10 @@ def api_admin_save_exam(
     if req.source_id is not None and not db.query(ExamSource.id).filter(ExamSource.id == req.source_id).first():
         raise HTTPException(status_code=400, detail="Nguồn đề được chọn không tồn tại. Hãy tải lại danh sách nguồn.")
     sorted_q = validate_exam_questions(req.questions)
+    counts_for_ranking = bool(req.counts_for_ranking) if isinstance(req.counts_for_ranking, bool) else is_standard_vact_exam(sorted_q)
     serialized_questions = json.dumps(sorted_q, ensure_ascii=False)
-    if len(serialized_questions.encode("utf-8")) > 25_000_000:
-        raise HTTPException(status_code=413, detail="Dữ liệu đề thi quá lớn (tối đa 25 MB). Hãy giảm dung lượng ảnh.")
+    if len(serialized_questions.encode("utf-8")) > MAX_SERIALIZED_EXAM_BYTES:
+        raise HTTPException(status_code=413, detail="Dữ liệu đề thi quá lớn (tối đa 35 MB). Hãy giảm dung lượng ảnh.")
     if req.id:
         ex = db.query(Exam).filter(Exam.id == req.id).first()
         if not ex:
@@ -4229,6 +4426,7 @@ def api_admin_save_exam(
         ex.total_questions = len(sorted_q)
         ex.questions_json = serialized_questions
         ex.source_id = req.source_id
+        ex.counts_for_ranking = counts_for_ranking
     else:
         ex = Exam(
             title=req.title.strip(),
@@ -4236,13 +4434,14 @@ def api_admin_save_exam(
             duration_minutes=req.duration_minutes,
             total_questions=len(sorted_q),
             questions_json=serialized_questions,
-            source_id=req.source_id
+            source_id=req.source_id,
+            counts_for_ranking=counts_for_ranking,
         )
         db.add(ex)
     db.commit()
     db.refresh(ex)
     _EXAM_SECTION_COUNTS_CACHE.pop(ex.id, None)
-    return {"ok": True, "exam_id": ex.id}
+    return {"ok": True, "exam_id": ex.id, "counts_for_ranking": bool(ex.counts_for_ranking)}
 
 
 @app.delete("/api/admin/exams/{exam_id}")
@@ -4278,7 +4477,7 @@ def api_admin_list_users(admin: User = Depends(get_admin_user), db: Session = De
     for user_id, total_score, total_questions in sub_rows:
         entry = sub_stats.setdefault(user_id, {"count": 0, "best_score": 0, "best_score_max": 0, "best_ratio": -1.0})
         entry["count"] += 1
-        max_score = min(int(total_questions or 0), 120) * 10
+        max_score = int(total_questions or 0) * 10
         ratio = float(total_score or 0) / max(max_score, 1)
         if (ratio, int(total_score or 0)) > (entry["best_ratio"], entry["best_score"]):
             entry["best_ratio"] = ratio

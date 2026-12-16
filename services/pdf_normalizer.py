@@ -11,6 +11,17 @@ from typing import Any, Dict, List, Tuple
 
 from services.latex_guard import sanitize_latex, validate_latex
 
+MAX_QUESTIONS_PER_EXAM = 300
+
+VALID_SECTIONS: Tuple[str, ...] = (
+    "Tiếng Việt",
+    "Tiếng Anh",
+    "Toán học",
+    "Tư duy khoa học",
+)
+
+SECTION_ALIASES: Dict[str, str] = {name.casefold(): name for name in VALID_SECTIONS}
+
 SECTION_BY_RANGE: Tuple[Tuple[int, int, str], ...] = (
     (1, 30, "Tiếng Việt"),
     (31, 60, "Tiếng Anh"),
@@ -23,17 +34,22 @@ _MATH_SEG_RE = re.compile(
 )
 _PUA_RE = re.compile(r"[\ue000-\uf8ff]")
 _OPTION_SPILL_RE = re.compile(
-    r"(?i)(?:lời\s*giải|lời\s*giải\s*gốc|đáp\s*án\s*(?:đúng)?\s*:|dựa\s*vào\s*thông\s*tin\s*dưới\s*đây)"
+    r"(?i)(?:lời\s*giải\s*(?:gốc)?\s*[:.]|^\s*lời\s*giải\b|đáp\s*án\s*(?:đúng)?\s*:|dựa\s*vào\s*thông\s*tin\s*dưới\s*đây)"
 )
 _EXPLANATION_SPILL_RE = re.compile(
     r"(?i)dựa\s*vào\s*thông\s*tin\s*dưới\s*đây\s*để\s*trả\s*lời"
 )
-_TOAN_BARE_KW_RE = re.compile(r"\b(?:sin|cos|tan|cot|log|ln|lim|sqrt|frac)\b")
-_TOAN_BARE_OP_RE = re.compile(r"[=×÷≤≥⇒⇔→↔∫∑√]")
+_TOAN_BARE_KW_RE = re.compile(
+    r"\b(?:sin|cos|cot|log|ln|lim|sqrt|frac)\b"
+    r"|\btan(?=\s*(?:\(|[_^0-9]|[A-Za-z]\b|(?:alpha|beta|gamma|theta|phi|pi)\b))"
+)
+_TOAN_BARE_OP_RE = re.compile(r"[=×÷≤≥⇒⇔∫∑√]")
 _TOAN_RAW_MATH_RE = re.compile(
-    r"(?i)(?:\b(?:log|sin|cos|tan|lim|sqrt)(?![A-Za-z])\s*\d*\s*[A-Za-z(]"
-    r"|\b[A-Za-z]\d{1,3}\b|\b[A-Za-z]\s*[_^]"
-    r"|[=≤≥→↔∫∑√]|\d\s*/\s*\d)"
+    r"(?:\b(?:log|sin|cos|cot|lim|sqrt)(?![A-Za-z])\s*\d*\s*[A-Za-z(]"
+    r"|\btan(?=\s*(?:\(|[_^0-9]|[A-Za-z]\b|(?:alpha|beta|gamma|theta|phi|pi)\b))"
+    r"|\b[A-Za-z]\s*[_^]"
+    r"|[=≤≥∫∑√]"
+    r"|(?<![/\d])\d+\s*/\s*\d+(?![/\d]))"
 )
 _EMPIRE_PREFIX_RE = re.compile(
     r"^\s*(?:\*{1,2}\s*)?\[\s*EMPIRE\s*TEAM\s*\](?:\s*\*{1,2})?\s*[:.\-]?\s*",
@@ -46,8 +62,14 @@ _CAU_PREFIX_RE = re.compile(
 _UNDERLINE_DUNDER_RE = re.compile(r"__([^_\n]+?)__")
 
 
+def normalize_section_name(raw: Any) -> str:
+    """Return canonical V-ACT section name when recognized, else trimmed string."""
+    text = str(raw or "").strip()
+    return SECTION_ALIASES.get(text.casefold(), text)
+
+
 def section_for_number(number: int) -> str:
-    """Return the fixed V-ACT section name for question 1..120, or ''."""
+    """Return the default V-ACT 120-question section name for question 1..120, or ''."""
     for lo, hi, name in SECTION_BY_RANGE:
         if lo <= number <= hi:
             return name
@@ -133,11 +155,12 @@ def audit_question_quality(
     except (TypeError, ValueError):
         num = 0
 
-    expected_section = section_for_number(num)
-    if not expected_section:
-        issues.append("Số câu phải nằm trong khoảng 1–120")
-    elif question.get("section") != expected_section:
-        issues.append(f"Phân môn nên là '{expected_section}'")
+    if not 1 <= num <= MAX_QUESTIONS_PER_EXAM:
+        issues.append(f"Số câu phải nằm trong khoảng 1–{MAX_QUESTIONS_PER_EXAM}")
+
+    section = normalize_section_name(question.get("section"))
+    if section not in SECTION_ALIASES.values():
+        issues.append("Phân môn phải là một trong 4 phần: Tiếng Việt, Tiếng Anh, Toán học, Tư duy khoa học")
 
     stem = str(question.get("stem") or "")
     passage = str(question.get("passage") or "")
@@ -180,7 +203,7 @@ def audit_question_quality(
         for err in latex_errs:
             issues.append(f"{field_name}: {err}")
 
-        if expected_section == "Toán học":
+        if section == "Toán học":
             outside = _MATH_SEG_RE.sub("", value)
             kw = _TOAN_BARE_KW_RE.search(outside)
             if kw:
@@ -209,10 +232,9 @@ def normalize_and_audit_pdf_questions(
             num = int(item.get("number") or 0)
         except (TypeError, ValueError):
             num = 0
-        expected_section = section_for_number(num)
-        raw_section = str(item.get("section") or "").strip()
+        raw_section = normalize_section_name(item.get("section"))
         item["number"] = num
-        item["section"] = expected_section or raw_section
+        item["section"] = raw_section if raw_section in SECTION_ALIASES.values() else (section_for_number(num) or raw_section)
 
         item["passage"] = clean_field_text(item.get("passage") or "")
         item["stem"] = clean_field_text(item.get("stem") or "", is_stem=True)

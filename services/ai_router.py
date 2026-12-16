@@ -588,10 +588,8 @@ QUY TẮC ĐỊNH DẠNG IN ĐẬM, GẠCH CHÂN & LATEX HYGIENE:
   + KHÔNG ĐƯỢC để toán tử trần (`=`, `×`, `÷`, `≤`, `≥`, `⇒`, `⇔`) ngoài dấu `$...$` trong `stem`, `options`, `explanation` của phần Toán học (ví dụ: viết `Tổng số cách là: $3 \\times 4 = 12$` thay vì `Tổng số cách = 3 × 4 = 12`).
 
 QUY TẮC PHÂN LOẠI PHẦN THI (section):
-- Câu 1–30: "Tiếng Việt"
-- Câu 31–60: "Tiếng Anh"
-- Câu 61–90: "Toán học"
-- Câu 91–120: "Tư duy khoa học"
+- Đề chuẩn 120 câu: Câu 1–30 "Tiếng Việt", 31–60 "Tiếng Anh", 61–90 "Toán học", 91–120 "Tư duy khoa học".
+- Đề luyện riêng từng phần/chuyên đề: giữ đúng số câu gốc trong đề và gán đúng tên phần theo nội dung thực tế của câu hỏi (một trong 4 giá trị: "Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học").
 
 QUY TẮC TỰ ĐỘNG CẮT HÌNH VẼ (tọa độ [ymin, xmin, ymax, xmax] thang 0–1000, lấy dư lề ~15 đơn vị):
 - `figure_box`: CHỈ dùng cho hình vẽ thuộc ĐỀ BÀI (hình học, đồ thị, biểu đồ, ống đong, sơ đồ thí nghiệm...; bỏ qua logo EMPIRE TEAM).

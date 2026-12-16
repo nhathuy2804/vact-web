@@ -51,6 +51,21 @@ class PdfNormalizerTests(unittest.TestCase):
         self.assertTrue(q["needs_review"])
         self.assertTrue(any("sin" in issue for issue in q["quality_issues"]))
 
+    def test_toan_hoc_prose_false_positives_allowed(self):
+        questions = [
+            {
+                "number": 1,
+                "section": "Toán học",
+                "passage": "Ngày 15/03/2026, trên tờ giấy A4, nước đá tan chảy.",
+                "stem": "Bước 1 → Bước 2, tìm $x$ biết $x + 1 = 2$.",
+                "options": {"A": "1", "B": "2", "C": "3", "D": "Không có lời giải thích"},
+                "correct_answer": "A",
+                "explanation": "Suy ra $x = 1$.",
+            }
+        ]
+        res = normalize_and_audit_pdf_questions(questions, source_mode="combined")
+        self.assertFalse(res[0]["needs_review"], res[0]["quality_issues"])
+
     def test_source_mode_question_allows_empty_answer(self):
         questions = [
             {
