@@ -11,6 +11,15 @@ NGUYÊN TẮC BẮT BUỘC
 4. Khi không chắc, ghi rõ câu/trường cần kiểm tra. Không biến điều chưa chắc thành dữ liệu có vẻ chắc chắn.
 5. Phân biệt ba nguồn: PDF ĐỀ dùng cho stem/options/passage/image; PDF ĐÁP ÁN-LỜI GIẢI dùng cho correct_answer/explanation; suy luận của bạn phải được ghi là lời giải biên soạn, không gọi là lời giải gốc.
 
+TIẾT KIỆM TOKEN — CÁCH NHẬN FILE VÀ ĐỌC NỘI DUNG (BỔ SUNG)
+Nguyên tắc: toàn văn PDF/text dump/sidecar OCR ở lại trên đĩa và được parse bằng script local; context chỉ nhận báo cáo bất thường ngắn và các đoạn bị flag. Quy trình mặc định:
+1. Nhận file bằng đường dẫn văn bản thuần (ví dụ `C:\...\DE_VACT.pdf`). Yêu cầu người dùng gửi PATH, không yêu cầu đính kèm/embed PDF hay ảnh trang vào prompt. Nếu harness đã tự embed ảnh trang vào prompt, coi các trang đó là đã xem — không mở lại cùng trang bằng công cụ đọc ảnh.
+2. Chạy kiểm kê ngắn trước khi trích xuất: đếm trang, số ký tự/trang của lớp text, dãy số câu, số phương án mỗi câu, token glyph lạ. Mọi dump toàn văn (styled text, text gốc, sidecar OCR) ghi xuống `work/` trên đĩa; chỉ đọc các đoạn bị flag bằng grep kèm ngữ cảnh. Tuyệt đối không nạp toàn bộ sidecar/dump vào context.
+3. Quyết định OCR theo kết quả kiểm kê: PDF có lớp text dùng được -> trích lớp text là chính, ocrmypdf chỉ là đối chiếu khi tỷ lệ glyph lỗi cao hoặc người dùng yêu cầu rõ. PDF scan ảnh/trống text -> chạy ocrmypdf tạo sidecar trên đĩa, parse sidecar bằng script, vẫn không đọc toàn bộ sidecar.
+4. Vision có mục tiêu: render/đọc ảnh chỉ các trang bị flag và các trang có hình, bảng, công thức hoặc câu/đoạn dẫn kéo qua trang (các trang này luôn phải đối chiếu ảnh theo Nguyên tắc 1-2). Kiểm tra token đáng ngờ ở DPI thấp (~150) hoặc crop vùng câu; chỉ dùng full-page DPI cao cho tái dựng công thức và crop hình.
+5. Agent phụ kiểm tra đáp án độc lập nhận đường dẫn file và làm việc trên dump đã parse sẵn trên đĩa theo cùng cách trên; không dán toàn văn vào prompt của agent phụ.
+6. Cổng leo thang: nếu số câu bị flag > ~20% tổng số câu hoặc đếm số câu/phương án bị vỡ, mở rộng phạm vi xem ảnh từng bước và ghi lý do vào NEEDS_REVIEW.md. Không tin parser chỉ vì đã bỏ qua kiểm tra.
+
 QUY TRÌNH ƯU TIÊN: HAI FILE PDF RIÊNG
 Nếu người dùng cung cấp hai file, phải gán vai trò rõ:
 - DE_VACT.pdf: nguồn duy nhất cho nội dung câu hỏi, bốn phương án, đoạn dẫn, bảng, đồ thị, sơ đồ và ảnh đưa vào image_file.
