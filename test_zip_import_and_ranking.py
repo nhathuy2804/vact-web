@@ -276,9 +276,9 @@ class ZipImportAndRankingTests(unittest.TestCase):
         self.assertEqual(prev.status_code, 200, prev.text)
         self.assertFalse(prev.json()["exam"]["counts_for_ranking"])
 
-    def test_skewed_manifest_true_is_marked_not_ranked_with_warning(self):
-        # Skewed 120 (117/1/1/1) declaring counts_for_ranking=true must NOT auto-tick:
-        # preview marks it not-counted and warns; admin can still tick manually in editor.
+    def test_skewed_manifest_true_is_preserved_with_warning(self):
+        # Đã bỏ cơ chế tự nhận diện chuẩn/riêng: preview giữ khai báo manifest=true,
+        # chỉ cảnh báo đề không chuẩn để admin quyết định ở tab nhập chuẩn.
         skewed = (
             [_make_question(n, "Toán học") for n in range(1, 118)]
             + [
@@ -304,9 +304,8 @@ class ZipImportAndRankingTests(unittest.TestCase):
         )
         self.assertEqual(prev.status_code, 200, prev.text)
         pdata = prev.json()
-        self.assertFalse(pdata["exam"]["counts_for_ranking"])
+        self.assertTrue(pdata["exam"]["counts_for_ranking"])
         all_warnings = " ".join(pdata["warnings"] + pdata["confirmation_warnings"])
-        self.assertIn("manifest", all_warnings)
         self.assertIn("không chuẩn", all_warnings)
 
     def test_converted_score_300_half_up_rounding(self):

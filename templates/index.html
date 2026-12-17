@@ -486,14 +486,14 @@
             <span x-show="activeTab === 'library'" class="w-2 h-2 rounded-full bg-[#C83228]"></span>
           </button>
 
-          <button @click="switchTab('practice'); sidebarOpen = false;"
-            :class="activeTab === 'practice' ? 'bg-[#27272A] text-[#FBF9F5] font-semibold' : 'text-[#A1A1AA] hover:text-[#FBF9F5] hover:bg-[#27272A]/60 font-medium'"
+          <button @click="switchTab('practice_books'); sidebarOpen = false;"
+            :class="activeTab === 'practice_books' ? 'bg-[#27272A] text-[#FBF9F5] font-semibold' : 'text-[#A1A1AA] hover:text-[#FBF9F5] hover:bg-[#27272A]/60 font-medium'"
             class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm transition text-left">
             <span class="flex items-center gap-2.5">
-              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2"/></svg>
-              <span>Luyện theo phần</span>
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+              <span>Luyện tập</span>
             </span>
-            <span x-show="activeTab === 'practice'" class="w-2 h-2 rounded-full bg-[#C83228]"></span>
+            <span x-show="activeTab === 'practice_books'" class="w-2 h-2 rounded-full bg-[#C83228]"></span>
           </button>
 
           <button @click="switchTab('coop'); sidebarOpen = false;"
@@ -634,10 +634,21 @@
         </div>
       </header>
 
+      <!-- TAB CON CỦA THƯ VIỆN ĐỀ: LUYỆN FULL ĐỀ / LUYỆN TỪNG PHẦN -->
+      <div x-show="activeTab === 'library'" role="tablist" aria-label="Loại luyện trong Thư viện đề"
+        class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 flex gap-2">
+        <button type="button" role="tab" :aria-selected="librarySubTab === 'full'" @click="librarySubTab = 'full'"
+          :class="librarySubTab === 'full' ? 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:text-[#18181B]'"
+          class="px-4 py-2 rounded-xl border text-sm font-semibold transition">Luyện full đề</button>
+        <button type="button" role="tab" :aria-selected="librarySubTab === 'section'" @click="librarySubTab = 'section'"
+          :class="librarySubTab === 'section' ? 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:text-[#18181B]'"
+          class="px-4 py-2 rounded-xl border text-sm font-semibold transition">Luyện từng phần</button>
+      </div>
+
       <!-- =================================================================== -->
       <!-- TAB 1: THƯ VIỆN ĐỀ THI                                              -->
       <!-- =================================================================== -->
-      <main x-show="activeTab === 'library'" class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex-1 space-y-6">
+      <main x-show="activeTab === 'library' && librarySubTab === 'full'" class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex-1 space-y-6">
         <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E5E0D5]">
           <div>
             <h1 class="text-2xl sm:text-3xl font-bold text-[#18181B] tracking-[-0.02em]">Thư viện Đề thi V-ACT</h1>
@@ -658,12 +669,7 @@
               <option value="NONE">Chưa gắn nguồn</option>
               <template x-for="source in examSources" :key="source.id"><option :value="String(source.id)" x-text="source.name"></option></template>
             </select>
-            <select aria-label="Lọc theo loại đề" x-model="libraryRankFilter" class="vact-input w-full sm:w-48 px-3 py-2 text-sm">
-              <option value="ALL">Tất cả loại đề</option>
-              <option value="RANKED">Đề chuẩn tính BXH</option>
-              <option value="PRACTICE">Đề luyện riêng</option>
-            </select>
-            <span class="font-mono text-xs text-[#52525B] tabular-nums" x-text="filteredExams().length + ' / ' + exams.length + ' đề'"></span>
+            <span class="font-mono text-xs text-[#52525B] tabular-nums" x-text="filteredExams().length + ' / ' + libraryExams().length + ' đề'"></span>
           </div>
           <div class="hidden sm:flex items-center gap-4 text-[11px] font-mono text-[#52525B]">
             <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-xs bg-[#18181B]"></span>Ngôn ngữ 60</span>
@@ -764,17 +770,17 @@
       <!-- =================================================================== -->
       <!-- TAB: LUYỆN TẬP THEO TỪNG PHẦN                                       -->
       <!-- =================================================================== -->
-      <main x-show="activeTab === 'practice'" class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex-1 space-y-6">
+      <main x-show="activeTab === 'library' && librarySubTab === 'section'" class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex-1 space-y-6">
         <div class="pb-5 border-b border-[#E5E0D5]">
-          <h1 class="text-2xl sm:text-3xl font-bold text-[#18181B] tracking-[-0.02em]">Luyện tập theo từng phần</h1>
-          <p class="text-sm text-[#52525B] mt-1">Chọn một đề và luyện riêng từng phân môn. Kết quả được lưu độc lập, không làm sai lệch bảng xếp hạng thi đủ đề.</p>
+          <h1 class="text-2xl sm:text-3xl font-bold text-[#18181B] tracking-[-0.02em]">Luyện từng phần</h1>
+          <p class="text-sm text-[#52525B] mt-1">Chọn một đề trong Thư viện đề và luyện riêng từng phân môn. Kết quả được lưu độc lập, không làm sai lệch bảng xếp hạng thi đủ đề.</p>
         </div>
 
         <section class="vact-card p-5 space-y-2.5">
           <label class="block text-xs font-semibold uppercase tracking-wider text-[#52525B]" for="practice-exam-select">Chọn đề muốn luyện</label>
           <select id="practice-exam-select" x-model="practiceExamId" class="vact-input w-full sm:max-w-xl px-3.5 py-2.5 text-sm">
             <option value="">-- Chọn đề thi --</option>
-            <template x-for="ex in exams" :key="ex.id"><option :value="String(ex.id)" x-text="ex.title"></option></template>
+            <template x-for="ex in libraryExams()" :key="ex.id"><option :value="String(ex.id)" x-text="ex.title"></option></template>
           </select>
           <p class="text-xs text-[#52525B]">Mỗi lượt chỉ gồm câu hỏi thuộc phần bạn chọn. Chế độ mặc định là đếm lên, không giới hạn thời gian.</p>
         </section>
@@ -812,6 +818,139 @@
           <div class="font-bold text-[#18181B]">Lưu ý về cấu trúc đề</div>
           <p class="leading-relaxed">Phần Tư duy khoa học vẫn được giữ nguyên theo schema ZIP hiện tại. Website chưa tách Toán logic, thống kê, Sinh học, Lịch sử, Hóa học… thành các nhóm riêng để tránh yêu cầu chuẩn hóa lại toàn bộ file đề đã nhập.</p>
         </div>
+      </main>
+
+      <!-- =================================================================== -->
+      <!-- TAB: LUYỆN TẬP THEO SÁCH (ĐỀ RIÊNG, KHÔNG Ở THƯ VIỆN ĐỀ)             -->
+      <!-- =================================================================== -->
+      <main x-show="activeTab === 'practice_books'" class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex-1 space-y-6">
+        <!-- Kệ sách -->
+        <template x-if="!selectedPracticeBook">
+          <div class="space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#E5E0D5]">
+              <div>
+                <h1 class="text-2xl sm:text-3xl font-bold text-[#18181B] tracking-[-0.02em]">Luyện tập</h1>
+                <p class="text-sm text-[#52525B] mt-1">Chọn một cuốn sách để xem mục lục, rồi bấm vào mục để mở danh sách bài luyện riêng.</p>
+              </div>
+              <div x-show="currentUser?.role === 'admin'" class="flex flex-wrap gap-2 self-start">
+                <button type="button" @click="openNewExamImporter('practice')"
+                  class="vact-btn-ghost px-4 py-2.5 text-sm inline-flex items-center gap-2">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                  <span>Nhập đề luyện riêng</span>
+                </button>
+                <button type="button" @click="openCreatePracticeBook()"
+                  class="vact-btn-primary px-4 py-2.5 text-sm inline-flex items-center gap-2">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                  <span>Tạo sách mới</span>
+                </button>
+              </div>
+            </div>
+
+            <div x-show="practiceBooks.length === 0" class="vact-card p-10 text-center text-sm text-[#52525B]">
+              Chưa có cuốn sách luyện tập nào.
+              <span x-show="currentUser?.role === 'admin'">Bấm “Tạo sách mới” để thêm sách đầu tiên.</span>
+            </div>
+
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+              <template x-for="book in practiceBooks" :key="book.id">
+                <button type="button" @click="openPracticeBook(book.id)"
+                  class="vact-card overflow-hidden text-left hover:border-[#B8AE9A] transition group">
+                  <span class="block aspect-[3/4] bg-[#F3EFE6] overflow-hidden">
+                    <img x-show="book.cover_image" :src="book.cover_image" :alt="'Ảnh bìa ' + book.name" class="w-full h-full object-cover" loading="lazy" />
+                    <span x-show="!book.cover_image" class="w-full h-full flex items-center justify-center p-4 text-center">
+                      <span class="font-bold text-[#18181B] leading-snug" x-text="book.name"></span>
+                    </span>
+                  </span>
+                  <span class="block p-4">
+                    <span class="block font-bold text-sm text-[#18181B] leading-snug break-words" x-text="book.name"></span>
+                    <span class="block text-xs text-[#52525B] mt-1 line-clamp-2" x-text="book.description || 'Chưa có mô tả'"></span>
+                    <span class="block font-mono text-[11px] text-[#71717A] mt-2 tabular-nums" x-text="book.exam_count + ' bài luyện · ' + book.toc.length + ' mục lục'"></span>
+                  </span>
+                </button>
+              </template>
+            </div>
+          </div>
+        </template>
+
+        <!-- Trong sách: mục lục 3 cấp -->
+        <template x-if="selectedPracticeBook && !selectedTocEntry">
+          <div class="space-y-5">
+            <button type="button" @click="closePracticeBook()" class="text-sm font-semibold text-[#18181B] hover:text-[#C83228]">← Tất cả sách</button>
+            <div class="vact-card p-5 sm:p-6 flex flex-col sm:flex-row gap-5">
+              <div class="w-36 sm:w-44 shrink-0 aspect-[3/4] bg-[#F3EFE6] rounded-xl overflow-hidden mx-auto sm:mx-0">
+                <img x-show="selectedPracticeBook.cover_image" :src="selectedPracticeBook.cover_image" :alt="'Ảnh bìa ' + selectedPracticeBook.name" class="w-full h-full object-cover" />
+                <div x-show="!selectedPracticeBook.cover_image" class="w-full h-full flex items-center justify-center p-3 text-center font-bold text-[#18181B]" x-text="selectedPracticeBook.name"></div>
+              </div>
+              <div class="min-w-0 flex-1 space-y-2">
+                <h1 class="text-2xl font-bold text-[#18181B] tracking-[-0.02em] break-words" x-text="selectedPracticeBook.name"></h1>
+                <p class="text-sm text-[#52525B] leading-relaxed" x-text="selectedPracticeBook.description || 'Chưa có mô tả.'"></p>
+                <p class="font-mono text-xs text-[#71717A] tabular-nums" x-text="selectedPracticeBook.exam_count + ' bài luyện · ' + selectedPracticeBook.toc.length + ' mục lục'"></p>
+                <div x-show="currentUser?.role === 'admin'" class="flex flex-wrap gap-2 pt-2">
+                  <button type="button" @click="openCreatePracticeToc(selectedPracticeBook.id)" class="vact-btn-primary px-3.5 py-2 text-xs">Tạo mục lục</button>
+                  <button type="button" @click="openNewExamImporter('practice')" class="vact-btn-ghost px-3.5 py-2 text-xs">Nhập đề luyện riêng</button>
+                  <button type="button" @click="openEditPracticeBook(selectedPracticeBook)" class="vact-btn-ghost px-3.5 py-2 text-xs">Sửa sách</button>
+                  <button type="button" @click="deletePracticeBook(selectedPracticeBook)" class="px-3.5 py-2 text-xs font-semibold text-[#C83228] hover:underline">Xóa sách</button>
+                </div>
+              </div>
+            </div>
+
+            <div x-show="selectedPracticeBook.toc.length === 0" class="vact-card p-8 text-center text-sm text-[#52525B]">
+              Sách chưa có mục lục.
+              <span x-show="currentUser?.role === 'admin'">Bấm “Tạo mục lục” để thêm chương/mục cho sách này.</span>
+            </div>
+            <div class="space-y-1.5">
+              <template x-for="entry in selectedPracticeBook.toc" :key="entry.id">
+                <div class="flex items-center gap-1">
+                  <button type="button" @click="openPracticeToc(entry.id)"
+                    class="vact-card flex-1 min-w-0 flex items-center gap-3 px-4 py-3 text-left hover:border-[#B8AE9A] transition"
+                    :style="'margin-left:' + ((entry.level - 1) * 1.75) + 'rem'">
+                    <span class="font-mono text-xs font-bold px-2 py-1 rounded bg-[#18181B] text-[#FBF9F5] shrink-0 tabular-nums" x-text="entry.full_label"></span>
+                    <span class="font-semibold text-sm text-[#18181B] truncate" x-text="entry.title"></span>
+                    <span class="ml-auto font-mono text-[11px] text-[#71717A] tabular-nums shrink-0" x-text="entry.subtree_exam_count + ' bài'"></span>
+                  </button>
+                  <button x-show="currentUser?.role === 'admin'" type="button" @click="deletePracticeToc(entry)" :aria-label="'Xóa mục lục ' + entry.title"
+                    class="px-2 py-1 text-sm font-bold text-[#C83228] shrink-0">×</button>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
+
+        <!-- Danh sách đề trong một mục lục -->
+        <template x-if="selectedPracticeBook && selectedTocEntry">
+          <div class="space-y-5">
+            <button type="button" @click="closePracticeToc()" class="text-sm font-semibold text-[#18181B] hover:text-[#C83228]">← Mục lục của <span x-text="selectedPracticeBook.name"></span></button>
+            <div class="pb-5 border-b border-[#E5E0D5]">
+              <p class="font-mono text-xs font-bold text-[#71717A]" x-text="selectedTocEntry.full_label"></p>
+              <h1 class="text-2xl sm:text-3xl font-bold text-[#18181B] tracking-[-0.02em] mt-1 break-words" x-text="selectedTocEntry.title"></h1>
+              <p class="text-sm text-[#52525B] mt-1">Các bài luyện riêng trong mục này (và các mục con).</p>
+            </div>
+            <div x-show="trainingExams().length === 0" class="vact-card p-10 text-center text-sm text-[#52525B]">
+              Mục này chưa có bài luyện nào.
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+              <template x-for="ex in trainingExams()" :key="ex.id">
+                <div class="vact-card p-5 flex flex-col justify-between gap-4 min-w-0">
+                  <div>
+                    <span class="font-mono text-[11px] font-semibold px-2.5 py-1 rounded bg-[#F3EFE6] text-[#18181B] tabular-nums" x-text="ex.total_questions + ' CÂU · ' + ex.duration_minutes + ' PHÚT'"></span>
+                    <h2 class="font-bold text-[16px] text-[#18181B] leading-snug mt-2.5 break-words" x-text="ex.title"></h2>
+                    <p class="text-xs text-[#52525B] line-clamp-2 mt-1.5 leading-relaxed" x-text="ex.description"></p>
+                    <span x-show="examFullDraft(ex)" class="inline-block mt-2 text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] tabular-nums"
+                      x-text="'Đang làm dở · ' + (examFullDraft(ex)?.answered_count || 0) + '/' + (examFullDraft(ex)?.total_count || ex.total_questions) + ' câu'"></span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2 pt-4 border-t border-[#E5E0D5]">
+                    <button @click="startExam(ex.id, 'countdown')" :disabled="enteringExamId === ex.id" class="vact-btn-primary py-2.5 px-3 text-xs disabled:opacity-50">Thi Đếm Ngược</button>
+                    <button @click="startExam(ex.id, 'countup')" :disabled="enteringExamId === ex.id" class="vact-btn-ghost py-2.5 px-3 text-xs disabled:opacity-50">Luyện Đếm Lên</button>
+                  </div>
+                  <div x-show="currentUser?.role === 'admin'" class="flex justify-end gap-3">
+                    <button @click="editExistingExam(ex.id)" class="text-xs text-[#18181B] hover:text-[#C83228] underline underline-offset-4 font-medium">Sửa đề</button>
+                    <button @click="deleteExam(ex.id)" class="text-xs text-[#C83228] hover:underline underline-offset-4 font-medium">Xóa đề</button>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
       </main>
 
       <!-- =================================================================== -->
@@ -2152,6 +2291,42 @@
 
       <!-- SUBTAB 4.1: TRÌNH NHẬP ĐỀ TỪ PDF / ZIP -->
       <div x-show="adminSubTab === 'importer'" class="space-y-6">
+        <div class="flex flex-wrap items-center gap-2" role="tablist" aria-label="Loại đề nhập">
+          <button type="button" role="tab" :aria-selected="importKind === 'standard'" @click="switchImportKind('standard')"
+            :class="importKind === 'standard' ? 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:text-[#18181B]'"
+            class="px-4 py-2 rounded-xl border text-sm font-semibold transition">Nhập đề chuẩn</button>
+          <button type="button" role="tab" :aria-selected="importKind === 'practice'" @click="switchImportKind('practice')"
+            :class="importKind === 'practice' ? 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:text-[#18181B]'"
+            class="px-4 py-2 rounded-xl border text-sm font-semibold transition">Nhập đề luyện riêng</button>
+          <span class="text-xs text-[#52525B]" x-show="importKind === 'standard'">Đề vào Thư viện đề (tab Luyện full đề); mặc định tick Tính BXH.</span>
+          <span class="text-xs text-[#52525B]" x-show="importKind === 'practice'">Đề vào sách ở tab Luyện tập; mặc định không tick Tính BXH.</span>
+        </div>
+
+        <div x-show="importKind === 'practice'" class="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-xl bg-[#FDF2F1] border border-[#F2CECB]">
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-[#A8261E] mb-1" for="import-practice-book">Sách luyện tập</label>
+            <select id="import-practice-book" x-model="editorExam.book_id" @change="editorExam.toc_id = ''" class="vact-input w-full px-3 py-2.5 text-sm">
+              <option value="">-- Chọn sách --</option>
+              <template x-for="book in practiceBooks" :key="book.id"><option :value="String(book.id)" x-text="book.name"></option></template>
+            </select>
+            <div class="flex flex-wrap gap-3 mt-1.5">
+              <button type="button" @click="openCreatePracticeBook()" class="text-xs font-semibold text-[#C83228] hover:underline">+ Tạo sách mới</button>
+              <button type="button" @click="loadPracticeBooks()" class="text-xs font-semibold text-[#52525B] hover:underline">Tải lại danh sách</button>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider text-[#A8261E] mb-1" for="import-practice-toc">Mục lục trong sách</label>
+            <select id="import-practice-toc" x-model="editorExam.toc_id" :disabled="!editorExam.book_id" class="vact-input w-full px-3 py-2.5 text-sm disabled:opacity-50">
+              <option value="">-- Chọn sách trước --</option>
+              <template x-for="entry in importTocOptions()" :key="entry.id"><option :value="String(entry.id)" x-text="entry.full_label + ' — ' + entry.title"></option></template>
+            </select>
+            <div class="flex flex-wrap gap-3 mt-1.5">
+              <button type="button" x-show="editorExam.book_id" @click="openCreatePracticeToc(Number(editorExam.book_id))" class="text-xs font-semibold text-[#C83228] hover:underline">+ Tạo mục lục cho sách này</button>
+              <span x-show="editorExam.book_id && importTocOptions().length === 0" class="text-[11px] text-[#A8261E]">Sách chưa có mục lục — tạo mục lục trước khi lưu đề.</span>
+            </div>
+          </div>
+        </div>
+
         <div class="bg-[#EDF7F2] rounded-2xl p-5 border border-[#BBE2CF] space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -2223,13 +2398,16 @@
                 <span x-show="editorExam.counts_for_ranking" class="px-2 py-0.5 rounded bg-[#C83228] text-white font-mono text-[10px] font-bold uppercase">Tính BXH</span>
                 <span x-show="!editorExam.counts_for_ranking" class="px-2 py-0.5 rounded bg-[#F3EFE6] text-[#52525B] border border-[#D0C8B8] font-mono text-[10px] font-semibold">Luyện riêng</span>
               </div>
-              <p class="text-[11px] text-[#52525B] mt-1 leading-relaxed">
-                Tự động tick nếu đề dạng chuẩn (đúng 120 câu, đúng 30 câu mỗi phần) hoặc theo khai báo <code class="px-1 py-0.5 rounded bg-white/80 font-mono text-[10px]">counts_for_ranking</code> trong ZIP dành cho đề chuẩn. Đề lệch phân bổ dù khai báo bật vẫn bị đánh dấu không tính kèm cảnh báo. Admin có thể tick/bỏ tick tùy ý. Đề không tick vẫn tính vào Biểu đồ nhện 4 phần, Độ chính xác và Lịch sử.
+              <p class="text-[11px] text-[#52525B] mt-1 leading-relaxed" x-show="importKind === 'standard'">
+                Tab nhập đề chuẩn mặc định tick sẵn. Hệ thống không còn tự nhận diện theo cấu trúc đề: nếu đề không chuẩn (cần đúng 120 câu, đúng 30 câu mỗi phần) mà vẫn tick, bạn sẽ được cảnh báo trước khi lưu và tự quyết định có tiếp tục nhập hay không. Đề không tick vẫn tính vào Biểu đồ nhện 4 phần, Độ chính xác và Lịch sử.
+              </p>
+              <p class="text-[11px] text-[#52525B] mt-1 leading-relaxed" x-show="importKind === 'practice'">
+                Tab nhập đề luyện riêng mặc định không tick. Đề chỉ hiện ở tab Luyện tập dưới sách/mục lục đã chọn. Muốn đề này tính vào BXH và Điểm TB /1200 thì mới tick thêm tại đây.
               </p>
             </div>
           </label>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-xl bg-[#FBF6E9] border border-[#E5D9BC]">
+          <div x-show="importKind !== 'practice'" class="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-xl bg-[#FBF6E9] border border-[#E5D9BC]">
             <div>
               <label class="block text-xs font-bold uppercase tracking-wider text-[#8E6518] mb-1">Nguồn đề</label>
               <select x-model="editorExam.source_id" class="vact-input w-full px-3 py-2.5 text-sm">
@@ -2360,8 +2538,8 @@
               <button @click="addBlankQuestion()" class="vact-btn-ghost px-3.5 py-2 rounded-xl text-xs font-semibold">
                 + Thêm 1 câu thủ công
               </button>
-              <button @click="saveEditorExam()" class="px-5 py-2.5 rounded-xl bg-[#1F7A5C] hover:bg-[#176148] text-white text-sm font-semibold transition">
-                Lưu Đề Thi Vào Thư Viện
+              <button @click="saveEditorExam()" class="px-5 py-2.5 rounded-xl bg-[#1F7A5C] hover:bg-[#176148] text-white text-sm font-semibold transition"
+                x-text="importKind === 'practice' ? 'Lưu Đề Vào Sách Luyện Tập' : 'Lưu Đề Thi Vào Thư Viện'">
               </button>
             </div>
           </div>
@@ -3166,6 +3344,78 @@
     </div>
   </div>
 
+  <!-- MODAL TẠO/SỬA SÁCH LUYỆN TẬP -->
+  <div x-show="practiceBookModalOpen" @keydown.escape.window="practiceBookModalOpen = false" x-cloak role="dialog" aria-modal="true" :aria-label="practiceBookForm.id ? 'Sửa sách luyện tập' : 'Tạo sách luyện tập'"
+    class="fixed inset-0 z-[70] bg-[#18181B]/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#FBF9F5] rounded-2xl border border-[#D0C8B8] shadow-2xl max-w-md w-full p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
+      <div class="flex items-center justify-between pb-3 border-b border-[#E5E0D5]">
+        <h2 class="text-lg font-bold text-[#18181B]" x-text="practiceBookForm.id ? 'Sửa sách luyện tập' : 'Tạo sách mới'"></h2>
+        <button type="button" @click="practiceBookModalOpen = false" aria-label="Đóng" class="text-[#71717A] hover:text-[#18181B] text-xl">×</button>
+      </div>
+      <form @submit.prevent="submitPracticeBook()" class="space-y-3">
+        <div>
+          <label for="practice-book-cover" class="block text-xs font-semibold text-[#52525B] mb-1">Ảnh bìa sách</label>
+          <input type="file" id="practice-book-cover" accept="image/png,image/jpeg,image/webp" @change="handlePracticeBookCover($event)"
+            class="block w-full text-xs text-[#52525B] file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-[#18181B] file:text-[#FBF9F5]" />
+          <img x-show="practiceBookForm.cover_image" :src="practiceBookForm.cover_image" alt="Xem trước ảnh bìa sách" class="mt-2 w-28 aspect-[3/4] object-cover rounded-lg border border-[#E5E0D5]" />
+          <button type="button" x-show="practiceBookForm.cover_image" @click="practiceBookForm.cover_image = ''" class="text-xs font-semibold text-[#C83228] hover:underline mt-1">Gỡ ảnh bìa</button>
+          <p class="text-[11px] text-[#71717A] mt-1">Ảnh PNG/JPEG/WebP tối đa 1,5 MB. Để trống nếu chưa có bìa.</p>
+        </div>
+        <div>
+          <label for="practice-book-name" class="block text-xs font-semibold text-[#52525B] mb-1">Tên sách <span class="text-[#C83228]">(bắt buộc)</span></label>
+          <input type="text" id="practice-book-name" x-model="practiceBookForm.name" required maxlength="255" autofocus placeholder="VD: Luyện tập Toán — Hàm số"
+            class="vact-input w-full px-3.5 py-2.5 text-sm" />
+        </div>
+        <div>
+          <label for="practice-book-description" class="block text-xs font-semibold text-[#52525B] mb-1">Mô tả</label>
+          <textarea id="practice-book-description" x-model="practiceBookForm.description" rows="3" maxlength="5000" placeholder="Sách này gồm những phần nào, dành cho ai…"
+            class="vact-input w-full px-3.5 py-2.5 text-sm"></textarea>
+        </div>
+        <p x-show="practiceBookError" x-text="practiceBookError" class="text-sm text-[#C83228]"></p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="practiceBookModalOpen = false" class="vact-btn-ghost px-4 py-2 rounded-xl text-sm font-semibold">Hủy</button>
+          <button type="submit" :disabled="isSavingPracticeBook || !practiceBookForm.name.trim()" class="vact-btn-primary px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-50"
+            x-text="isSavingPracticeBook ? 'Đang lưu...' : (practiceBookForm.id ? 'Lưu sách' : 'Tạo sách')"></button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL TẠO MỤC LỤC TRONG SÁCH -->
+  <div x-show="practiceTocModalOpen" @keydown.escape.window="practiceTocModalOpen = false" x-cloak role="dialog" aria-modal="true" aria-label="Tạo mục lục trong sách"
+    class="fixed inset-0 z-[70] bg-[#18181B]/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-[#FBF9F5] rounded-2xl border border-[#D0C8B8] shadow-2xl max-w-md w-full p-6 space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-[#E5E0D5]">
+        <h2 class="text-lg font-bold text-[#18181B]">Tạo mục lục</h2>
+        <button type="button" @click="practiceTocModalOpen = false" aria-label="Đóng" class="text-[#71717A] hover:text-[#18181B] text-xl">×</button>
+      </div>
+      <form @submit.prevent="submitPracticeToc()" class="space-y-3">
+        <p class="text-xs text-[#52525B]" x-text="'Sách: ' + (practiceTocForm.bookName || '')"></p>
+        <div>
+          <label for="practice-toc-parent" class="block text-xs font-semibold text-[#52525B] mb-1">Nằm trong mục (chọn cấp độ)</label>
+          <select id="practice-toc-parent" x-model="practiceTocForm.parent_id" class="vact-input w-full px-3.5 py-2.5 text-sm">
+            <option value="">Cấp 1 — Chương chính (số La mã: I, II, III…)</option>
+            <template x-for="entry in tocParentOptions()" :key="entry.id">
+              <option :value="String(entry.id)" x-text="entry.full_label + ' — ' + entry.title + levelHint(entry.level)"></option>
+            </template>
+          </select>
+          <p class="text-[11px] text-[#71717A] mt-1" x-text="tocLevelHintText()"></p>
+        </div>
+        <div>
+          <label for="practice-toc-title" class="block text-xs font-semibold text-[#52525B] mb-1">Tên mục lục <span class="text-[#C83228]">(bắt buộc)</span></label>
+          <input type="text" id="practice-toc-title" x-model="practiceTocForm.title" required maxlength="255" autofocus placeholder="VD: Hàm số bậc nhất"
+            class="vact-input w-full px-3.5 py-2.5 text-sm" />
+        </div>
+        <p x-show="practiceTocError" x-text="practiceTocError" class="text-sm text-[#C83228]"></p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="practiceTocModalOpen = false" class="vact-btn-ghost px-4 py-2 rounded-xl text-sm font-semibold">Hủy</button>
+          <button type="submit" :disabled="isSavingPracticeToc || !practiceTocForm.title.trim()" class="vact-btn-primary px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-50"
+            x-text="isSavingPracticeToc ? 'Đang tạo...' : 'Tạo mục lục'"></button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL ĐỔI MẬT KHẨU TÀI KHOẢN -->
   <div x-show="accountModalOpen" @keydown.escape.window="accountModalOpen = false" x-cloak role="dialog" aria-modal="true" aria-labelledby="account-modal-title"
     class="fixed inset-0 z-[60] bg-[#18181B]/70 backdrop-blur-sm flex items-center justify-center p-4">
@@ -3732,9 +3982,22 @@
 
         activeTab: 'library',
         adminSubTab: 'importer',
+        librarySubTab: 'full',
+        importKind: 'standard',
         pendingRoutePath: '',
 
         exams: [],
+        practiceBooks: [],
+        selectedPracticeBook: null,
+        selectedTocEntry: null,
+        practiceBookModalOpen: false,
+        practiceBookForm: { id: null, name: '', description: '', cover_image: '' },
+        practiceBookError: '',
+        isSavingPracticeBook: false,
+        practiceTocModalOpen: false,
+        practiceTocForm: { book_id: null, bookName: '', title: '', parent_id: '' },
+        practiceTocError: '',
+        isSavingPracticeToc: false,
         examSources: [],
         librarySourceFilter: 'ALL',
         libraryRankFilter: 'ALL',
@@ -3942,7 +4205,7 @@
         ],
 
         // Admin Importer & PDF.js
-        editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, source_id: '', counts_for_ranking: false, questions: [] },
+        editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, source_id: '', book_id: '', toc_id: '', counts_for_ranking: true, questions: [] },
         countsForRankingTouched: false,
         pdfSourceMode: 'combined',
         pdfSlots: {
@@ -4137,8 +4400,9 @@
         },
 
         tabToPath(tab, subTab = null) {
-          if (tab === 'library') return '/';
-          if (tab === 'practice') return '/practice';
+          if (tab === 'library') return this.librarySubTab === 'section' ? '/library/section' : '/';
+          if (tab === 'practice') return '/library/section';
+          if (tab === 'practice_books') return '/training';
           if (tab === 'coop') {
             if (this.coopRoom?.code) return '/room/' + encodeURIComponent(this.coopRoom.code);
             return '/coop';
@@ -4267,6 +4531,11 @@
         },
 
         async switchTab(tab, updateUrl = true) {
+          // Đường dẫn cũ /practice: luyện từng phần giờ là tab con của Thư viện đề.
+          if (tab === 'practice') {
+            this.librarySubTab = 'section';
+            tab = 'library';
+          }
           if (this.coopRoom && tab !== 'coop') {
             const confirmed = await this.confirmAction({
               title: 'Rời phòng Coop?',
@@ -4288,7 +4557,8 @@
           }
 
           if (tab === 'library') await this.loadLibrary();
-          if (tab === 'practice') await this.loadLibrary();
+          // loadLibrary() cũng nạp danh sách sách để sẵn sàng cho tab nhập luyện riêng.
+          if (tab === 'practice_books') await this.loadLibrary();
           if (tab === 'coop') { if (!this.exams.length) await this.loadLibrary(); await this.loadCoopHome(); }
           if (tab === 'mistakes') await this.loadMistakes();
           if (tab === 'study_notes') await this.loadStudyNotes();
@@ -4365,10 +4635,16 @@
             return this.switchTab('admin', false);
           }
 
+          // 3b. Tab con Luyện từng phần trong Thư viện đề (đường cũ /practice vẫn dùng được)
+          if (path === '/library/section' || path === '/practice') {
+            this.librarySubTab = 'section';
+            return this.switchTab('library', false);
+          }
+
           // 4. Ánh xạ các Tab thông thường
           const routeMap = {
             '/': 'library',
-            '/practice': 'practice',
+            '/training': 'practice_books',
             '/coop': 'coop',
             '/dashboard': 'dashboard',
             '/mistakes': 'mistakes',
@@ -4517,14 +4793,18 @@
             const sourceData = await sourcesResp.json();
             this.examSources = sourceData.sources || [];
           }
+          await this.loadPracticeBooks();
+        },
+
+        // Đề ở Thư viện đề (full + từng phần): mọi đề chưa nằm trong sách luyện tập.
+        libraryExams() {
+          return this.exams.filter(ex => !ex.book_id);
         },
 
         filteredExams() {
-          return this.exams.filter(ex => {
+          return this.libraryExams().filter(ex => {
             if (this.librarySourceFilter === 'NONE' && ex.source_id) return false;
             if (this.librarySourceFilter !== 'ALL' && this.librarySourceFilter !== 'NONE' && String(ex.source_id || '') !== String(this.librarySourceFilter)) return false;
-            if (this.libraryRankFilter === 'RANKED' && !ex.counts_for_ranking) return false;
-            if (this.libraryRankFilter === 'PRACTICE' && ex.counts_for_ranking) return false;
             return true;
           });
         },
@@ -4552,6 +4832,246 @@
           if (!resp.ok) return;
           const data = await resp.json();
           this.examSources = data.sources || [];
+        },
+
+        async loadPracticeBooks() {
+          const resp = await fetch('/api/practice-books', { headers: this.headers() });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          this.practiceBooks = data.books || [];
+          // Làm mới sách/mục đang mở sau khi tải lại (ví dụ vừa tạo mục lục ở tab nhập).
+          if (this.selectedPracticeBook) {
+            const freshBook = this.practiceBooks.find(b => b.id === this.selectedPracticeBook.id) || null;
+            this.selectedPracticeBook = freshBook;
+            if (this.selectedTocEntry && freshBook) {
+              this.selectedTocEntry = freshBook.toc.find(t => t.id === this.selectedTocEntry.id) || null;
+            } else if (!freshBook) {
+              this.selectedTocEntry = null;
+            }
+          }
+        },
+
+        openPracticeBook(bookId) {
+          this.selectedPracticeBook = this.practiceBooks.find(b => b.id === bookId) || null;
+          this.selectedTocEntry = null;
+        },
+
+        closePracticeBook() {
+          this.selectedPracticeBook = null;
+          this.selectedTocEntry = null;
+        },
+
+        openPracticeToc(entryId) {
+          if (!this.selectedPracticeBook) return;
+          this.selectedTocEntry = this.selectedPracticeBook.toc.find(t => t.id === entryId) || null;
+        },
+
+        closePracticeToc() {
+          this.selectedTocEntry = null;
+        },
+
+        // Bài luyện trong mục đã chọn, kể cả các mục con (nhãn đầy đủ I.1 bao hàm I.1.a...).
+        trainingExams() {
+          if (!this.selectedPracticeBook || !this.selectedTocEntry) return [];
+          const prefix = this.selectedTocEntry.full_label + '.';
+          const tocIds = new Set(
+            this.selectedPracticeBook.toc
+              .filter(t => t.full_label === this.selectedTocEntry.full_label || t.full_label.startsWith(prefix))
+              .map(t => t.id)
+          );
+          return this.exams.filter(ex => ex.book_id === this.selectedPracticeBook.id && tocIds.has(ex.toc_id));
+        },
+
+        openCreatePracticeBook() {
+          this.practiceBookForm = { id: null, name: '', description: '', cover_image: '' };
+          this.practiceBookError = '';
+          this.practiceBookModalOpen = true;
+        },
+
+        openEditPracticeBook(book) {
+          this.practiceBookForm = { id: book.id, name: book.name, description: book.description || '', cover_image: book.cover_image || '' };
+          this.practiceBookError = '';
+          this.practiceBookModalOpen = true;
+        },
+
+        handlePracticeBookCover(event) {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+            this.practiceBookError = 'Ảnh bìa chỉ nhận PNG, JPEG hoặc WebP.';
+            event.target.value = '';
+            return;
+          }
+          if (file.size > 1_500_000) {
+            this.practiceBookError = 'Ảnh bìa vượt quá 1,5 MB. Hãy nén ảnh nhỏ hơn rồi tải lại.';
+            event.target.value = '';
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => { this.practiceBookForm.cover_image = String(reader.result || ''); };
+          reader.readAsDataURL(file);
+          event.target.value = '';
+        },
+
+        async submitPracticeBook() {
+          if (!this.practiceBookForm.name.trim()) {
+            this.practiceBookError = 'Tên sách là bắt buộc.';
+            return;
+          }
+          this.isSavingPracticeBook = true;
+          this.practiceBookError = '';
+          try {
+            const isEdit = Boolean(this.practiceBookForm.id);
+            const resp = await fetch(
+              isEdit ? `/api/admin/practice-books/${this.practiceBookForm.id}` : '/api/admin/practice-books',
+              {
+                method: isEdit ? 'PATCH' : 'POST',
+                headers: this.headers(),
+                body: JSON.stringify({
+                  name: this.practiceBookForm.name.trim(),
+                  description: this.practiceBookForm.description,
+                  cover_image: this.practiceBookForm.cover_image || null
+                })
+              }
+            );
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Không thể lưu sách luyện tập.');
+            await this.loadPracticeBooks();
+            const savedBook = data.book;
+            if (this.importKind === 'practice' && this.activeTab === 'admin' && savedBook) {
+              this.editorExam.book_id = String(savedBook.id);
+              this.editorExam.toc_id = '';
+            }
+            if (this.selectedPracticeBook && savedBook && this.selectedPracticeBook.id === savedBook.id) {
+              this.selectedPracticeBook = savedBook;
+            }
+            this.practiceBookModalOpen = false;
+            this.notifySuccess(isEdit ? 'Đã lưu sách luyện tập.' : `Đã tạo sách “${savedBook?.name || ''}”.`);
+          } catch (error) {
+            this.practiceBookError = error.message || 'Không thể lưu sách luyện tập.';
+          } finally {
+            this.isSavingPracticeBook = false;
+          }
+        },
+
+        async deletePracticeBook(book) {
+          const confirmed = await this.confirmAction({
+            title: 'Xóa sách luyện tập?',
+            message: `Xóa sách “${book.name}” và toàn bộ mục lục của sách? Các đề trong sách sẽ được gỡ khỏi sách (không bị xóa) và quay lại Thư viện đề.`,
+            confirmText: 'Xóa sách',
+            cancelText: 'Hủy bỏ',
+            isDestructive: true
+          });
+          if (!confirmed) return;
+          const resp = await fetch(`/api/admin/practice-books/${book.id}`, { method: 'DELETE', headers: this.headers() });
+          if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            return alert(err.detail || 'Không thể xóa sách luyện tập.');
+          }
+          this.closePracticeBook();
+          await this.loadPracticeBooks();
+          await this.loadLibrary();
+        },
+
+        tocParentOptions() {
+          const book = this.practiceBooks.find(b => b.id === Number(this.practiceTocForm.book_id));
+          return book ? book.toc.filter(t => t.level < 3) : [];
+        },
+
+        levelHint(level) {
+          return level === 1 ? ' → thêm mục cấp 2 (số)' : ' → thêm mục cấp 3 (chữ cái thường)';
+        },
+
+        tocLevelHintText() {
+          if (!this.practiceTocForm.parent_id) return 'Mục mới là cấp 1, đánh số La mã (I, II, III…).';
+          const book = this.practiceBooks.find(b => b.id === Number(this.practiceTocForm.book_id));
+          const parent = book?.toc.find(t => t.id === Number(this.practiceTocForm.parent_id));
+          if (!parent) return '';
+          return parent.level === 1
+            ? 'Mục mới là cấp 2, đánh số thường (1, 2, 3…) theo cha của nó.'
+            : 'Mục mới là cấp 3, đánh chữ cái thường (a, b, c…) theo cha của nó.';
+        },
+
+        openCreatePracticeToc(bookId, presetParentId = '') {
+          const book = this.practiceBooks.find(b => b.id === Number(bookId));
+          this.practiceTocForm = {
+            book_id: Number(bookId),
+            bookName: book?.name || '',
+            title: '',
+            parent_id: presetParentId ? String(presetParentId) : ''
+          };
+          this.practiceTocError = '';
+          this.practiceTocModalOpen = true;
+        },
+
+        async submitPracticeToc() {
+          if (!this.practiceTocForm.title.trim()) {
+            this.practiceTocError = 'Tên mục lục là bắt buộc.';
+            return;
+          }
+          this.isSavingPracticeToc = true;
+          this.practiceTocError = '';
+          try {
+            const resp = await fetch(`/api/admin/practice-books/${this.practiceTocForm.book_id}/toc`, {
+              method: 'POST',
+              headers: this.headers(),
+              body: JSON.stringify({
+                title: this.practiceTocForm.title.trim(),
+                parent_id: this.practiceTocForm.parent_id ? Number(this.practiceTocForm.parent_id) : null
+              })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Không thể tạo mục lục.');
+            await this.loadPracticeBooks();
+            // Đang ở tab nhập luyện riêng: chọn luôn mục vừa tạo.
+            if (this.activeTab === 'admin' && this.importKind === 'practice' && data.entry) {
+              this.editorExam.book_id = String(data.entry.book_id);
+              this.editorExam.toc_id = String(data.entry.id);
+            }
+            this.practiceTocModalOpen = false;
+            this.notifySuccess(`Đã tạo mục lục ${data.entry?.full_label || ''}.`);
+          } catch (error) {
+            this.practiceTocError = error.message || 'Không thể tạo mục lục.';
+          } finally {
+            this.isSavingPracticeToc = false;
+          }
+        },
+
+        async deletePracticeToc(entry) {
+          const confirmed = await this.confirmAction({
+            title: 'Xóa mục lục?',
+            message: `Xóa mục “${entry.full_label} — ${entry.title}” cùng các mục con? Các đề trong những mục này sẽ được gỡ khỏi mục lục (vẫn nằm trong sách).`,
+            confirmText: 'Xóa mục lục',
+            cancelText: 'Hủy bỏ',
+            isDestructive: true
+          });
+          if (!confirmed || !this.selectedPracticeBook) return;
+          const resp = await fetch(
+            `/api/admin/practice-books/${this.selectedPracticeBook.id}/toc/${entry.id}`,
+            { method: 'DELETE', headers: this.headers() }
+          );
+          if (!resp.ok) {
+            const err = await resp.json().catch(() => ({}));
+            return alert(err.detail || 'Không thể xóa mục lục.');
+          }
+          await this.loadPracticeBooks();
+          await this.loadLibrary();
+        },
+
+        importTocOptions() {
+          const book = this.practiceBooks.find(b => b.id === Number(this.editorExam.book_id));
+          return book ? book.toc : [];
+        },
+
+        switchImportKind(kind) {
+          this.importKind = kind;
+          this.countsForRankingTouched = false;
+          this.editorExam.counts_for_ranking = kind === 'standard';
+          if (kind === 'standard') {
+            this.editorExam.book_id = '';
+            this.editorExam.toc_id = '';
+          }
+          if (kind === 'practice') this.loadPracticeBooks();
         },
 
         async createExamSource() {
@@ -7391,14 +7911,17 @@
           return required.every(sec => questions.filter(q => q?.section === sec).length === 30);
         },
 
-        async openNewExamImporter() {
+        async openNewExamImporter(kind = 'standard') {
+          this.importKind = kind === 'practice' ? 'practice' : 'standard';
           this.editorExam = {
             id: null,
             title: '',
             description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM (120 câu - 150 phút)',
             duration_minutes: 150,
             source_id: '',
-            counts_for_ranking: false,
+            book_id: '',
+            toc_id: '',
+            counts_for_ranking: this.importKind === 'standard',
             questions: []
           };
           this.countsForRankingTouched = false;
@@ -7413,18 +7936,23 @@
           this.activeTab = 'admin';
           this.adminSubTab = 'importer';
           await this.loadExamSources();
+          await this.loadPracticeBooks();
         },
 
         async editExistingExam(examId) {
           const resp = await fetch(`/api/admin/exams/${examId}`, { headers: this.headers() });
           if (!resp.ok) return;
           const data = await resp.json();
+          await this.loadPracticeBooks();
+          this.importKind = data.book_id ? 'practice' : 'standard';
           this.editorExam = {
             id: data.id,
             title: data.title,
             description: data.description,
             duration_minutes: data.duration_minutes,
             source_id: data.source_id ? String(data.source_id) : '',
+            book_id: data.book_id ? String(data.book_id) : '',
+            toc_id: data.toc_id ? String(data.toc_id) : '',
             counts_for_ranking: Boolean(data.counts_for_ranking),
             questions: data.questions || []
           };
@@ -7505,14 +8033,20 @@
               description: data.exam.description || '',
               duration_minutes: data.exam.duration_minutes || 150,
               source_id: '',
-              counts_for_ranking: Boolean(data.exam.counts_for_ranking),
+              book_id: this.importKind === 'practice' ? (this.editorExam.book_id || '') : '',
+              toc_id: this.importKind === 'practice' ? (this.editorExam.toc_id || '') : '',
+              // Không còn tự nhận diện theo cấu trúc đề: mặc định theo tab nhập hiện tại.
+              counts_for_ranking: this.importKind === 'standard',
               questions: data.exam.questions
             };
-            this.countsForRankingTouched = true;
+            this.countsForRankingTouched = false;
             this.packageImportWarnings = data.warnings || [];
             const source = data.manifest?.source ? ` · Nguồn: ${data.manifest.source}` : '';
             const rankLabel = this.editorExam.counts_for_ranking ? 'Tính BXH' : 'Đề luyện riêng (không tính BXH)';
-            this.packageImportStatus = `Đã nạp bản xem trước: ${this.editorExam.questions.length} câu (${rankLabel})${source}. Hãy rà soát nội dung/đáp án/ảnh rồi bấm “Lưu Đề Thi Vào Thư Viện”. Chưa có dữ liệu nào được lưu vào database.`;
+            const standardNote = this.isStandardVactExam(this.editorExam.questions)
+              ? ''
+              : ' Lưu ý: đề chưa chuẩn (cần 120 câu, đúng 30 câu/mỗi phần).';
+            this.packageImportStatus = `Đã nạp bản xem trước: ${this.editorExam.questions.length} câu (${rankLabel})${source}.${standardNote} Hãy rà soát nội dung/đáp án/ảnh rồi lưu đề. Chưa có dữ liệu nào được lưu vào database.`;
             this.parseStatusText = '';
             this.parseErrorText = '';
             this.pdfFailedStartPage = null;
@@ -7881,9 +8415,7 @@
               }
 
               this.editorExam.questions.sort((a, b) => a.number - b.number);
-              if (!this.countsForRankingTouched) {
-                this.editorExam.counts_for_ranking = this.isStandardVactExam(this.editorExam.questions);
-              }
+              // Cờ Tính BXH giữ nguyên theo tab nhập, không tự đổi theo cấu trúc đề.
               const needsReview = this.countNeedsReviewQuestions();
               this.pdfFailedStartPage = null;
               this.pdfFailedEndPage = null;
@@ -8022,19 +8554,42 @@
             image_data: null,
             explanation_image_data: null
           });
-          if (!this.countsForRankingTouched) {
-            this.editorExam.counts_for_ranking = this.isStandardVactExam(this.editorExam.questions);
-          }
+          // Cờ Tính BXH giữ nguyên theo tab nhập, không tự đổi theo cấu trúc đề.
         },
 
         async saveEditorExam() {
           if (!this.editorExam.title.trim()) return alert('Vui lòng nhập tên đề thi.');
           if (this.editorExam.questions.length === 0) return alert('Đề thi cần có ít nhất 1 câu hỏi.');
           if (this.editorExam.questions.length > 300) return alert('Một đề thi không được vượt quá 300 câu.');
+          const isPractice = this.importKind === 'practice';
+          if (isPractice) {
+            if (!this.editorExam.book_id) return alert('Hãy chọn sách luyện tập chứa đề này (hoặc bấm “Tạo sách mới”).');
+            if (!this.editorExam.toc_id) return alert('Hãy chọn mục lục trong sách cho đề luyện riêng.');
+          }
+          // Tab nhập chuẩn mà vẫn tick BXH dù đề không chuẩn: cảnh báo để admin tự quyết định tiếp tục nhập.
+          if (!isPractice && this.editorExam.book_id) {
+            this.editorExam.book_id = '';
+            this.editorExam.toc_id = '';
+          }
+          if (!isPractice && this.editorExam.counts_for_ranking && !this.isStandardVactExam(this.editorExam.questions)) {
+            const sectionCounts = ['Tiếng Việt', 'Tiếng Anh', 'Toán học', 'Tư duy khoa học']
+              .map(sec => `${sec}: ${this.editorExam.questions.filter(q => q.section === sec).length}`)
+              .join(' · ');
+            const confirmed = await this.confirmAction({
+              title: 'Đề chưa chuẩn nhưng vẫn tính BXH?',
+              message: `Đề hiện có ${this.editorExam.questions.length} câu (${sectionCounts}). Đề chuẩn cần đúng 120 câu, đúng 30 câu mỗi phần. Bạn vẫn muốn lưu và tính Bảng xếp hạng / Điểm TB /1200 cho đề này chứ?`,
+              confirmText: 'Vẫn lưu & tính BXH',
+              cancelText: 'Không lưu',
+              isDestructive: false
+            });
+            if (!confirmed) return;
+          }
           const examPayload = {
             ...this.editorExam,
+            book_id: isPractice && this.editorExam.book_id ? Number(this.editorExam.book_id) : null,
+            toc_id: isPractice && this.editorExam.toc_id ? Number(this.editorExam.toc_id) : null,
             counts_for_ranking: Boolean(this.editorExam.counts_for_ranking),
-            source_id: this.editorExam.source_id ? Number(this.editorExam.source_id) : null
+            source_id: !isPractice && this.editorExam.source_id ? Number(this.editorExam.source_id) : null
           };
           const resp = await fetch('/api/admin/exams', {
             method: 'POST',
@@ -8045,9 +8600,18 @@
             const err = await resp.json().catch(() => ({}));
             return alert(err.detail || 'Lỗi khi lưu đề thi.');
           }
-          alert('Đã lưu đề thi vào Thư viện thành công!');
+          const saved = await resp.json().catch(() => ({}));
           await this.loadLibrary();
-          this.switchTab('library');
+          if (isPractice && saved.book_id) {
+            alert('Đã lưu đề luyện riêng vào sách thành công!');
+            await this.switchTab('practice_books');
+            this.openPracticeBook(saved.book_id);
+            if (saved.toc_id) this.openPracticeToc(saved.toc_id);
+          } else {
+            alert('Đã lưu đề thi vào Thư viện thành công!');
+            this.librarySubTab = 'full';
+            this.switchTab('library');
+          }
         },
 
         // ===================================================================

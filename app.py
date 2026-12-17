@@ -180,6 +180,28 @@ class ExamSource(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class PracticeBook(Base):
+    """Sách luyện tập (tab Luyện tập): admin tải ảnh bìa thủ công, không có -> hiện bìa mặc định."""
+    __tablename__ = "practice_books"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=False, default="")
+    cover_image = Column(Text, nullable=True)  # data URI WebP/PNG/JPEG do admin tải lên
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PracticeTocEntry(Base):
+    """Mục lục trong sách: cấp 1 số La mã, cấp 2 số, cấp 3 chữ cái thường (suy từ mục cha)."""
+    __tablename__ = "practice_toc_entries"
+    id = Column(Integer, primary_key=True, index=True)
+    book_id = Column(Integer, ForeignKey("practice_books.id", ondelete="CASCADE"), nullable=False, index=True)
+    parent_id = Column(Integer, ForeignKey("practice_toc_entries.id", ondelete="CASCADE"), nullable=True, index=True)
+    title = Column(String(255), nullable=False)
+    level = Column(Integer, nullable=False, default=1)  # 1..3
+    position = Column(Integer, nullable=False, default=0)  # thứ tự trong cùng một cha
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class Exam(Base):
     __tablename__ = "exams"
     id = Column(Integer, primary_key=True, index=True)
@@ -189,6 +211,9 @@ class Exam(Base):
     total_questions = Column(Integer, default=120)
     questions_json = Column(Text, nullable=False)  # Lưu mảng JSON câu hỏi + ảnh WebP Base64
     source_id = Column(Integer, ForeignKey("exam_sources.id", ondelete="SET NULL"), nullable=True, index=True)
+    # Đề luyện riêng nằm trong sách/mục lục -> chỉ hiện ở tab Luyện tập, không nằm ở Thư viện đề.
+    book_id = Column(Integer, ForeignKey("practice_books.id", ondelete="SET NULL"), nullable=True, index=True)
+    toc_id = Column(Integer, ForeignKey("practice_toc_entries.id", ondelete="SET NULL"), nullable=True, index=True)
     counts_for_ranking = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -426,6 +451,21 @@ def migrate_schema():
             connection.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_exams_source_id ON exams (source_id)"
             ))
+        if "book_id" not in exam_columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE exams ADD COLUMN book_id INTEGER "
+                    "REFERENCES practice_books(id) ON DELETE SET NULL"
+                ))
+        if "toc_id" not in exam_columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE exams ADD COLUMN toc_id INTEGER "
+                    "REFERENCES practice_toc_entries(id) ON DELETE SET NULL"
+                ))
+        with engine.begin() as connection:
+            connection.execute(text("CREATE INDEX IF NOT EXISTS ix_exams_book_id ON exams (book_id)"))
+            connection.execute(text("CREATE INDEX IF NOT EXISTS ix_exams_toc_id ON exams (toc_id)"))
         if "counts_for_ranking" not in exam_columns:
             with engine.begin() as connection:
                 connection.execute(text(
@@ -724,6 +764,105 @@ def is_standard_vact_exam(questions: List[Dict[str, Any]]) -> bool:
         name = normalize_section_name(q.get("section"))
         counts[name] = counts.get(name, 0) + 1
     return counts == {name: 30 for name in VALID_SECTIONS}
+
+
+def _roman_numeral(value: int) -> str:
+    numerals = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+                (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+    result: List[str] = []
+    remaining = max(int(value), 0)
+    for amount, symbol in numerals:
+        while remaining >= amount:
+            result.append(symbol)
+            remaining -= amount
+    return "".join(result) or "I"
+
+
+def _letter_label(value: int) -> str:
+    """1 -> a, 26 -> z, 27 -> aa (đủ cho mục cấp 3)."""
+    label = ""
+    remaining = max(int(value), 1)
+    while remaining > 0:
+        remaining, remainder = divmod(remaining - 1, 26)
+        label = chr(ord("a") + remainder) + label
+    return label
+
+
+def _toc_level_label(level: int, sibling_index: int) -> str:
+    """sibling_index bắt đầu từ 1: cấp 1 La mã, cấp 2 số, cấp 3 chữ cái thường."""
+    if level == 1:
+        return _roman_numeral(sibling_index)
+    if level == 2:
+        return str(sibling_index)
+    return _letter_label(sibling_index)
+
+
+def _practice_book_dict(db: Session, book: PracticeBook) -> dict:
+    entries = (
+        db.query(PracticeTocEntry)
+        .filter(PracticeTocEntry.book_id == book.id)
+        .order_by(PracticeTocEntry.position.asc(), PracticeTocEntry.id.asc())
+        .all()
+    )
+    direct_counts: Dict[int, int] = dict(
+        db.query(Exam.toc_id, func.count(Exam.id))
+        .filter(Exam.book_id == book.id, Exam.toc_id.isnot(None))
+        .group_by(Exam.toc_id)
+        .all()
+    )
+    book_exam_count = db.query(func.count(Exam.id)).filter(Exam.book_id == book.id).scalar() or 0
+
+    children: Dict[Optional[int], List[PracticeTocEntry]] = {}
+    for entry in entries:
+        children.setdefault(entry.parent_id, []).append(entry)
+
+    # Gắn nhãn theo thứ tự anh em + nhãn đầy đủ theo đường dẫn (I.1.b), đổi sang thứ tự DFS để hiển thị phẳng.
+    flat: List[dict] = []
+
+    def _walk(parent_id: Optional[int], prefix: str) -> int:
+        subtree_total = 0
+        for index, entry in enumerate(children.get(parent_id, []), start=1):
+            label = _toc_level_label(entry.level, index)
+            full_label = f"{prefix}.{label}" if prefix else label
+            child_total = _walk(entry.id, full_label)
+            own = direct_counts.get(entry.id, 0)
+            subtree_total += own + child_total
+            flat.append({
+                "id": entry.id,
+                "parent_id": entry.parent_id,
+                "book_id": entry.book_id,
+                "title": entry.title,
+                "level": entry.level,
+                "position": entry.position,
+                "label": label,
+                "full_label": full_label,
+                "exam_count": own,
+                "subtree_exam_count": own + child_total,
+            })
+        return subtree_total
+
+    _walk(None, "")
+    # _walk gom theo hậu duệ-trước; đảo lại theo từng nhánh bằng cách sắp xếp theo full_label path đã khó,
+    # nên dựng lại thứ tự DFS đúng bằng ngăn xếp.
+    ordered: List[dict] = []
+    by_id = {item["id"]: item for item in flat}
+
+    def _dfs(parent_id: Optional[int]) -> None:
+        siblings = [e for e in entries if e.parent_id == parent_id]
+        for entry in siblings:
+            ordered.append(by_id[entry.id])
+            _dfs(entry.id)
+
+    _dfs(None)
+    return {
+        "id": book.id,
+        "name": book.name,
+        "description": book.description or "",
+        "cover_image": book.cover_image,
+        "created_at": format_datetime_vn(book.created_at) if book.created_at else None,
+        "exam_count": int(book_exam_count),
+        "toc": ordered,
+    }
 
 
 def _scale_score_half_up(numerator: int, denominator: int, scale: int = 300) -> int:
@@ -1129,34 +1268,27 @@ def parse_vact_exam_package(zip_bytes: bytes) -> dict:
             warnings.append(msg)
             confirmation_warnings.append(msg)
 
-        auto_ranked = is_standard_vact_exam(preview_questions)
+        # Đã chia tab nhập chuẩn/luyện riêng ở frontend nên preview không còn tự nhận diện
+        # chuẩn/riêng hay tự ép cờ BXH theo cấu trúc đề. Chỉ giữ lại khai báo trong manifest
+        # (nếu có) để frontend tham chiếu; mặc định áp dụng theo tab nhập (chuẩn: tick, riêng: không).
+        # Đề không chuẩn vẫn được cảnh báo để admin tự quyết định khi lưu ở tab nhập chuẩn.
+        standard_shaped = is_standard_vact_exam(preview_questions)
         declared_ranking = manifest.get("counts_for_ranking")
         if not isinstance(declared_ranking, bool):
             declared_ranking = manifest.get("is_ranked")
-        # Manifest may opt OUT (false) anywhere, but may only opt IN (true) for a
-        # standard exam (120q, exactly 30/section). A skewed 120 declaring true is
-        # marked not-counted with a warning; admin can still tick manually in the editor.
-        if declared_ranking is True and not auto_ranked:
-            counts_for_ranking = False
-            msg = (
-                "manifest khai báo bật Tính bảng xếp hạng nhưng đề không chuẩn "
-                "(cần đúng 120 câu, đúng 30 câu mỗi phần) nên hệ thống đánh dấu KHÔNG tính BXH; "
-                "admin có thể tự tick lại trong trình biên tập nếu cố ý."
-            )
-            warnings.append(msg)
-            confirmation_warnings.append(msg)
-        elif isinstance(declared_ranking, bool):
-            counts_for_ranking = declared_ranking
-        else:
-            counts_for_ranking = auto_ranked
+        counts_for_ranking = declared_ranking if isinstance(declared_ranking, bool) else standard_shaped
 
         present_sections = [s for s in VALID_SECTIONS if any(q.get("section") == s for q in preview_questions)]
-        if not auto_ranked:
+        if not standard_shaped:
             sec_label = ", ".join(present_sections) if present_sections else "chưa rõ phân môn"
-            warnings.append(
-                f"Đề có {len(preview_questions)} câu ({sec_label}) — không thuộc dạng chuẩn 120 câu 4 phần"
-                + " nên mặc định không tính vào Bảng xếp hạng."
+            msg = (
+                f"Đề có {len(preview_questions)} câu ({sec_label}) — không chuẩn (cần đúng 120 câu, "
+                "đúng 30 câu mỗi phần). Nếu nhập ở tab Đề chuẩn và vẫn tick Tính BXH, hãy cân nhắc kỹ "
+                "trước khi tiếp tục lưu."
             )
+            # Chỉ là cảnh báo thường ở preview: quyết định tiếp tục hay không nằm ở lúc lưu
+            # trong tab nhập chuẩn (frontend hỏi xác nhận nếu vẫn tick BXH với đề không chuẩn).
+            warnings.append(msg)
 
         source = str(manifest.get("source") or "").strip()[:500]
         return {
@@ -1625,12 +1757,36 @@ class ExamSourceUpdateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
 
+class PracticeBookCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=5000)
+    cover_image: Optional[str] = None
+
+
+class PracticeBookUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    description: Optional[str] = Field(default=None, max_length=5000)
+    cover_image: Optional[str] = None
+
+
+class PracticeTocCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    parent_id: Optional[int] = None
+
+
+class PracticeTocUpdateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
+
+
 class SaveExamRequest(BaseModel):
     id: Optional[int] = None
     title: str
     description: str = ""
     duration_minutes: int = 150
     source_id: Optional[int] = None
+    # Sách/mục lục của đề luyện riêng; trống = đề chuẩn ở Thư viện đề.
+    book_id: Optional[int] = None
+    toc_id: Optional[int] = None
     counts_for_ranking: Optional[bool] = None
     questions: List[Dict[str, Any]]
 
@@ -1832,6 +1988,8 @@ def api_list_exams(current_user: User = Depends(get_current_user), db: Session =
         Exam.duration_minutes,
         Exam.total_questions,
         Exam.source_id,
+        Exam.book_id,
+        Exam.toc_id,
         Exam.counts_for_ranking,
         Exam.created_at
     ).order_by(Exam.id.desc()).all()
@@ -1964,6 +2122,8 @@ def api_list_exams(current_user: User = Depends(get_current_user), db: Session =
             "counts_for_ranking": bool(ex.counts_for_ranking),
             "created_at": format_datetime_vn(ex.created_at),
             "source_id": ex.source_id,
+            "book_id": ex.book_id,
+            "toc_id": ex.toc_id,
             "source_name": source_name_by_id.get(ex.source_id) if ex.source_id else None,
             "section_counts": section_counts,
             "attempt_count": len(full_subs),
@@ -2173,6 +2333,8 @@ def api_get_exam(exam_id: int, current_user: User = Depends(get_current_user), d
         "duration_minutes": ex.duration_minutes,
         "total_questions": len(public_questions),
         "counts_for_ranking": bool(ex.counts_for_ranking),
+        "book_id": ex.book_id,
+        "toc_id": ex.toc_id,
         "questions": public_questions
     }
 
@@ -2194,6 +2356,8 @@ def api_admin_get_exam(
         "duration_minutes": ex.duration_minutes,
         "total_questions": len(questions),
         "source_id": ex.source_id,
+        "book_id": ex.book_id,
+        "toc_id": ex.toc_id,
         "counts_for_ranking": bool(ex.counts_for_ranking),
         "questions": questions
     }
@@ -2263,6 +2427,172 @@ def api_delete_exam_source(
         raise HTTPException(status_code=404, detail="Không tìm thấy nguồn đề.")
     db.query(Exam).filter(Exam.source_id == source_id).update({Exam.source_id: None}, synchronize_session=False)
     db.delete(source)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/practice-books")
+def api_list_practice_books(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    books = db.query(PracticeBook).order_by(PracticeBook.id.asc()).all()
+    return {"books": [_practice_book_dict(db, book) for book in books]}
+
+
+@app.post("/api/admin/practice-books")
+def api_create_practice_book(
+    req: PracticeBookCreateRequest,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    name = " ".join(req.name.strip().split())
+    if not name:
+        raise HTTPException(status_code=400, detail="Tên sách là bắt buộc.")
+    cover = _validate_base64_image_field(req.cover_image, "Ảnh bìa sách") if req.cover_image else None
+    book = PracticeBook(name=name, description=req.description or "", cover_image=cover)
+    db.add(book)
+    db.commit()
+    db.refresh(book)
+    return {"ok": True, "book": _practice_book_dict(db, book)}
+
+
+@app.patch("/api/admin/practice-books/{book_id}")
+def api_update_practice_book(
+    book_id: int,
+    req: PracticeBookUpdateRequest,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    book = db.query(PracticeBook).filter(PracticeBook.id == book_id).first()
+    if not book:
+        raise HTTPException(status_code=404, detail="Không tìm thấy sách luyện tập.")
+    if req.name is not None:
+        name = " ".join(req.name.strip().split())
+        if not name:
+            raise HTTPException(status_code=400, detail="Tên sách là bắt buộc.")
+        book.name = name
+    if req.description is not None:
+        book.description = req.description
+    if req.cover_image is not None:
+        book.cover_image = _validate_base64_image_field(req.cover_image, "Ảnh bìa sách") if req.cover_image else None
+    db.commit()
+    db.refresh(book)
+    return {"ok": True, "book": _practice_book_dict(db, book)}
+
+
+@app.delete("/api/admin/practice-books/{book_id}")
+def api_delete_practice_book(
+    book_id: int,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    book = db.query(PracticeBook).filter(PracticeBook.id == book_id).first()
+    if not book:
+        raise HTTPException(status_code=404, detail="Không tìm thấy sách luyện tập.")
+    # Gỡ đề khỏi sách (không xóa đề), xóa mục lục kèm sách.
+    db.query(Exam).filter(Exam.book_id == book_id).update(
+        {Exam.book_id: None, Exam.toc_id: None}, synchronize_session=False
+    )
+    db.query(PracticeTocEntry).filter(PracticeTocEntry.book_id == book_id).delete(synchronize_session=False)
+    db.delete(book)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/admin/practice-books/{book_id}/toc")
+def api_create_practice_toc_entry(
+    book_id: int,
+    req: PracticeTocCreateRequest,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    book = db.query(PracticeBook).filter(PracticeBook.id == book_id).first()
+    if not book:
+        raise HTTPException(status_code=404, detail="Không tìm thấy sách luyện tập.")
+    title = " ".join(req.title.strip().split())
+    if not title:
+        raise HTTPException(status_code=400, detail="Tên mục lục là bắt buộc.")
+    level = 1
+    if req.parent_id is not None:
+        parent = db.query(PracticeTocEntry).filter(PracticeTocEntry.id == req.parent_id).first()
+        if not parent or parent.book_id != book_id:
+            raise HTTPException(status_code=400, detail="Mục lục cha không thuộc sách này.")
+        level = parent.level + 1
+        if level > 3:
+            raise HTTPException(status_code=400, detail="Mục lục chỉ có tối đa 3 cấp (La mã → số → chữ cái thường).")
+    last_position = (
+        db.query(func.max(PracticeTocEntry.position))
+        .filter(PracticeTocEntry.book_id == book_id, PracticeTocEntry.parent_id.is_(req.parent_id))
+        .scalar()
+    )
+    entry = PracticeTocEntry(
+        book_id=book_id,
+        parent_id=req.parent_id,
+        title=title,
+        level=level,
+        position=(last_position or 0) + 1,
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    book_dict = _practice_book_dict(db, book)
+    created = next(item for item in book_dict["toc"] if item["id"] == entry.id)
+    return {"ok": True, "entry": created}
+
+
+@app.patch("/api/admin/practice-books/{book_id}/toc/{entry_id}")
+def api_update_practice_toc_entry(
+    book_id: int,
+    entry_id: int,
+    req: PracticeTocUpdateRequest,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    entry = (
+        db.query(PracticeTocEntry)
+        .filter(PracticeTocEntry.id == entry_id, PracticeTocEntry.book_id == book_id)
+        .first()
+    )
+    if not entry:
+        raise HTTPException(status_code=404, detail="Không tìm thấy mục lục.")
+    if req.title is not None:
+        title = " ".join(req.title.strip().split())
+        if not title:
+            raise HTTPException(status_code=400, detail="Tên mục lục là bắt buộc.")
+        entry.title = title
+    db.commit()
+    book = db.query(PracticeBook).filter(PracticeBook.id == book_id).first()
+    book_dict = _practice_book_dict(db, book)
+    updated = next(item for item in book_dict["toc"] if item["id"] == entry_id)
+    return {"ok": True, "entry": updated}
+
+
+@app.delete("/api/admin/practice-books/{book_id}/toc/{entry_id}")
+def api_delete_practice_toc_entry(
+    book_id: int,
+    entry_id: int,
+    admin: User = Depends(get_admin_user),
+    db: Session = Depends(get_db)
+):
+    entry = (
+        db.query(PracticeTocEntry)
+        .filter(PracticeTocEntry.id == entry_id, PracticeTocEntry.book_id == book_id)
+        .first()
+    )
+    if not entry:
+        raise HTTPException(status_code=404, detail="Không tìm thấy mục lục.")
+    descendant_ids = [entry.id]
+    frontier = [entry.id]
+    while frontier:
+        child_ids = [
+            row.id
+            for row in db.query(PracticeTocEntry.id).filter(PracticeTocEntry.parent_id.in_(frontier)).all()
+        ]
+        descendant_ids.extend(child_ids)
+        frontier = child_ids
+    db.query(Exam).filter(Exam.toc_id.in_(descendant_ids)).update({Exam.toc_id: None}, synchronize_session=False)
+    db.query(PracticeTocEntry).filter(PracticeTocEntry.id.in_(descendant_ids)).delete(synchronize_session=False)
     db.commit()
     return {"ok": True}
 
@@ -4411,8 +4741,24 @@ def api_admin_save_exam(
         raise HTTPException(status_code=400, detail="Thời gian làm bài phải nằm trong khoảng 1–300 phút.")
     if req.source_id is not None and not db.query(ExamSource.id).filter(ExamSource.id == req.source_id).first():
         raise HTTPException(status_code=400, detail="Nguồn đề được chọn không tồn tại. Hãy tải lại danh sách nguồn.")
+    # Đề luyện riêng phải nằm trong một cuốn sách + một mục lục thuộc sách đó.
+    # Không còn cơ chế tự nhận diện chuẩn/riêng theo cấu trúc đề: tab nhập ở frontend quyết định mặc định tick.
+    if req.book_id is not None:
+        if not db.query(PracticeBook.id).filter(PracticeBook.id == req.book_id).first():
+            raise HTTPException(status_code=400, detail="Sách luyện tập được chọn không tồn tại. Hãy tải lại danh sách sách.")
+        if req.toc_id is None:
+            raise HTTPException(status_code=400, detail="Hãy chọn mục lục trong sách cho đề luyện riêng.")
+        toc = db.query(PracticeTocEntry).filter(PracticeTocEntry.id == req.toc_id).first()
+        if not toc or toc.book_id != req.book_id:
+            raise HTTPException(status_code=400, detail="Mục lục được chọn không thuộc sách đã chọn.")
+    elif req.toc_id is not None:
+        raise HTTPException(status_code=400, detail="Hãy chọn sách trước khi chọn mục lục.")
     sorted_q = validate_exam_questions(req.questions)
-    counts_for_ranking = bool(req.counts_for_ranking) if isinstance(req.counts_for_ranking, bool) else is_standard_vact_exam(sorted_q)
+    if isinstance(req.counts_for_ranking, bool):
+        counts_for_ranking = bool(req.counts_for_ranking)
+    else:
+        # Mặc định theo loại tab nhập: đề chuẩn tick BXH, đề luyện riêng trong sách thì không.
+        counts_for_ranking = req.book_id is None
     serialized_questions = json.dumps(sorted_q, ensure_ascii=False)
     if len(serialized_questions.encode("utf-8")) > MAX_SERIALIZED_EXAM_BYTES:
         raise HTTPException(status_code=413, detail="Dữ liệu đề thi quá lớn (tối đa 35 MB). Hãy giảm dung lượng ảnh.")
@@ -4426,6 +4772,8 @@ def api_admin_save_exam(
         ex.total_questions = len(sorted_q)
         ex.questions_json = serialized_questions
         ex.source_id = req.source_id
+        ex.book_id = req.book_id
+        ex.toc_id = req.toc_id
         ex.counts_for_ranking = counts_for_ranking
     else:
         ex = Exam(
@@ -4435,13 +4783,21 @@ def api_admin_save_exam(
             total_questions=len(sorted_q),
             questions_json=serialized_questions,
             source_id=req.source_id,
+            book_id=req.book_id,
+            toc_id=req.toc_id,
             counts_for_ranking=counts_for_ranking,
         )
         db.add(ex)
     db.commit()
     db.refresh(ex)
     _EXAM_SECTION_COUNTS_CACHE.pop(ex.id, None)
-    return {"ok": True, "exam_id": ex.id, "counts_for_ranking": bool(ex.counts_for_ranking)}
+    return {
+        "ok": True,
+        "exam_id": ex.id,
+        "counts_for_ranking": bool(ex.counts_for_ranking),
+        "book_id": ex.book_id,
+        "toc_id": ex.toc_id,
+    }
 
 
 @app.delete("/api/admin/exams/{exam_id}")

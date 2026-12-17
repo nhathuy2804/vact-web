@@ -77,10 +77,11 @@ chmod +x VACT_Launcher_Linux.sh
 ## 1. Tính năng
 
 ### Làm đề và luyện tập
-- **Thư viện đề**: đề 120 câu hoặc đề test ngắn; mỗi câu đúng 10 điểm (đề 120 câu tối đa 1.200 điểm).
+- **Thư viện đề**: hai tab con **Luyện full đề** và **Luyện từng phần**; đề 120 câu hoặc đề test ngắn; mỗi câu đúng 10 điểm (đề 120 câu tối đa 1.200 điểm). Đề luyện riêng trong sách không nằm ở Thư viện đề.
+- **Luyện tập theo sách**: tab riêng **Luyện tập** gồm các cuốn sách (ảnh bìa admin tải thủ công) → mục lục 3 cấp (La mã → số → chữ cái thường) → danh sách bài luyện riêng trong mục.
 - **Phòng thi cá nhân**: đồng hồ đếm ngược 150 phút, phiếu trả lời OMR chia bốn nhóm, đánh dấu câu phân vân, tự động nộp khi hết giờ.
 - **Tiếp tục bài làm**: bản nháp tự lưu `localStorage` và đồng bộ lên server theo từng user + đề + phạm vi (`GET/PUT/DELETE /api/exams/{exam_id}/draft`), gồm đáp án, câu phân vân, highlight và nét bảng trắng. Card đề và tab Luyện theo phần hiện tag **Đang làm dở · x/y câu**; mở trên máy khác vẫn làm tiếp được. Rời phòng thi thì đồng hồ tạm dừng, thời gian ngoài phòng không bị trừ.
-- **Luyện theo phần**: chọn một đề rồi luyện riêng Tiếng Việt (1–30), Tiếng Anh (31–60), Toán học (61–90) hoặc Tư duy khoa học (91–120). Chế độ đếm lên, lưu thành lượt riêng, không cộng vào số lần thi đủ đề hay điểm trung bình bảng xếp hạng.
+- **Luyện từng phần** (tab con của Thư viện đề): chọn một đề rồi luyện riêng Tiếng Việt (1–30), Tiếng Anh (31–60), Toán học (61–90) hoặc Tư duy khoa học (91–120). Chế độ đếm lên, lưu thành lượt riêng, không cộng vào số lần thi đủ đề hay điểm trung bình bảng xếp hạng.
 - **Nguồn/nhãn đề**: Admin tự tạo thẻ nguồn (ví dụ `Empire`); thẻ hiển thị trên card đề, hỗ trợ lọc theo từng nguồn hoặc đề chưa gắn nguồn.
 - **Báo lỗi câu hỏi**: nút **Báo sai** ngay trên từng câu gửi kèm tên đề và số câu về trang Quản trị.
 
@@ -94,7 +95,7 @@ chmod +x VACT_Launcher_Linux.sh
 - **Gia sư AI theo ngữ cảnh câu hỏi**: gõ “Giải câu 61”, backend tra câu từ database và gửi văn bản/đoạn dẫn/phương án cho model chat. Mặc định chỉ gửi văn bản; khi người dùng tick **Kèm ảnh câu hỏi**, tối đa 4 ảnh (đề bài, lời giải, phương án) được gửi sang model thị giác. API tải đề về trình duyệt luôn loại `correct_answer` và `explanation`; đáp án/lời giải chính thức chỉ được lấy ở backend.
 - **Sổ tay AI**: bôi chọn văn bản trong câu hỏi/phương án (tối đa 800 ký tự) → AI tạo bốn trường `expression`, `meaning_vi`, `usage`, `example`; hoặc mở tab **Lưu ghi chú AI** trong bong bóng gia sư để nhập từ khóa/thuật ngữ và để AI điền sẵn. Lưu vào bảng `ai_study_notes`, sửa/xóa từng mục, lọc theo phần, chọn nhiều và **xóa hàng loạt** (`POST /api/ai-notes/batch-delete`).
 - **Sổ tay lỗi sai**: câu sai, bỏ trống hoặc đánh dấu phân vân được đưa vào danh sách ôn tập; làm lại đúng và bỏ đánh dấu thì mục cũ được gỡ. Lọc theo phần và trạng thái ôn tập; đánh dấu **Đã nắm vững**, ghi chú cá nhân, chọn nhiều và **xóa hàng loạt** (`POST /api/mistakes/batch-delete`).
-- **Dashboard**: biểu đồ radar độ chính xác theo bốn phần, bảng xếp hạng trung bình chuẩn hóa % giữa các lần nộp (kèm quy đổi thang 1.200 điểm). Bảng xếp hạng và Điểm TB /1.200 chỉ tính từ các đề gắn cờ **Tính bảng xếp hạng** (tự tick với đề chuẩn 120 câu, đúng 30 câu/mỗi phần; admin tick/bỏ tick được). Đề luyện riêng từng phần/chuyên đề (tối đa 300 câu, vẫn 10đ/câu) không tính BXH và /1.200, nhưng vẫn tính vào biểu đồ radar, độ chính xác từng phần, lịch sử và sổ tay lỗi sai; điểm của đề riêng hiển thị thêm kết quả quy đổi tam suất thang 300.
+- **Dashboard**: biểu đồ radar độ chính xác theo bốn phần, bảng xếp hạng trung bình chuẩn hóa % giữa các lần nộp (kèm quy đổi thang 1.200 điểm). Bảng xếp hạng và Điểm TB /1.200 chỉ tính từ các đề gắn cờ **Tính bảng xếp hạng**. Nhập đề tách 2 tab: **Nhập đề chuẩn** mặc định tick sẵn, **Nhập đề luyện riêng** mặc định không tick (gắn vào sách/mục lục); hệ thống không tự nhận diện chuẩn/riêng theo cấu trúc đề — nhập ở tab chuẩn mà đề không chuẩn (≠120 câu/30 mỗi phần) vẫn tick thì sẽ bị cảnh báo để admin tự quyết định có lưu hay không. Đề luyện riêng từng phần/chuyên đề (tối đa 300 câu, vẫn 10đ/câu) không tính BXH và /1.200, nhưng vẫn tính vào biểu đồ radar, độ chính xác từng phần, lịch sử và sổ tay lỗi sai; điểm của đề riêng hiển thị thêm kết quả quy đổi tam suất thang 300.
 
 ### Lịch sử, góp ý và dữ liệu cá nhân
 - Tab Lịch sử: xóa từng lượt làm bài (`DELETE /api/submissions/{id}`) hoặc xóa toàn bộ (`DELETE /api/submissions`); chỉ tác động tài khoản hiện tại.
