@@ -180,6 +180,21 @@ class ExamSource(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+# Nhãn nguồn mặc định cho đề luyện riêng trong sách, để lọc/tìm nhanh ở Phòng Coop.
+PRACTICE_EXAM_SOURCE_NAME = "Đề luyện tập"
+
+
+def _ensure_practice_exam_source(db: Session) -> ExamSource:
+    """Lấy hoặc tạo thẻ nguồn 'Đề luyện tập' trong phiên hiện tại (caller tự commit)."""
+    normalized = PRACTICE_EXAM_SOURCE_NAME.casefold()
+    source = db.query(ExamSource).filter(ExamSource.normalized_name == normalized).first()
+    if source is None:
+        source = ExamSource(name=PRACTICE_EXAM_SOURCE_NAME, normalized_name=normalized)
+        db.add(source)
+        db.flush()
+    return source
+
+
 class PracticeBook(Base):
     """Sách luyện tập (tab Luyện tập): admin tải ảnh bìa thủ công, không có -> hiện bìa mặc định."""
     __tablename__ = "practice_books"
@@ -466,6 +481,31 @@ def migrate_schema():
         with engine.begin() as connection:
             connection.execute(text("CREATE INDEX IF NOT EXISTS ix_exams_book_id ON exams (book_id)"))
             connection.execute(text("CREATE INDEX IF NOT EXISTS ix_exams_toc_id ON exams (toc_id)"))
+        # Backfill nhãn mặc định cho đề luyện riêng đã nhập trước khi có cơ chế này:
+        # chỉ tạo thẻ nguồn khi thật sự có đề trong sách chưa gắn nguồn (tránh thẻ rỗng).
+        with engine.begin() as connection:
+            needs_label = connection.execute(text(
+                "SELECT 1 FROM exams WHERE book_id IS NOT NULL AND source_id IS NULL LIMIT 1"
+            )).fetchone()
+            if needs_label:
+                normalized = PRACTICE_EXAM_SOURCE_NAME.casefold()
+                row = connection.execute(
+                    text("SELECT id FROM exam_sources WHERE normalized_name = :normalized"),
+                    {"normalized": normalized},
+                ).fetchone()
+                if row is None:
+                    connection.execute(
+                        text("INSERT INTO exam_sources (name, normalized_name) VALUES (:name, :normalized)"),
+                        {"name": PRACTICE_EXAM_SOURCE_NAME, "normalized": normalized},
+                    )
+                    row = connection.execute(
+                        text("SELECT id FROM exam_sources WHERE normalized_name = :normalized"),
+                        {"normalized": normalized},
+                    ).fetchone()
+                connection.execute(
+                    text("UPDATE exams SET source_id = :source_id WHERE book_id IS NOT NULL AND source_id IS NULL"),
+                    {"source_id": row[0]},
+                )
         if "counts_for_ranking" not in exam_columns:
             with engine.begin() as connection:
                 connection.execute(text(
@@ -2491,9 +2531,18 @@ def api_delete_practice_book(
     if not book:
         raise HTTPException(status_code=404, detail="Không tìm thấy sách luyện tập.")
     # Gỡ đề khỏi sách (không xóa đề), xóa mục lục kèm sách.
-    db.query(Exam).filter(Exam.book_id == book_id).update(
-        {Exam.book_id: None, Exam.toc_id: None}, synchronize_session=False
+    # Đề quay lại Thư viện đề thì bỏ nhãn mặc định "Đề luyện tập" nếu đang mang nhãn đó.
+    practice_source = (
+        db.query(ExamSource)
+        .filter(ExamSource.normalized_name == PRACTICE_EXAM_SOURCE_NAME.casefold())
+        .first()
     )
+    book_exams = db.query(Exam).filter(Exam.book_id == book_id)
+    if practice_source is not None:
+        book_exams.filter(Exam.source_id == practice_source.id).update(
+            {Exam.source_id: None}, synchronize_session=False
+        )
+    book_exams.update({Exam.book_id: None, Exam.toc_id: None}, synchronize_session=False)
     db.query(PracticeTocEntry).filter(PracticeTocEntry.book_id == book_id).delete(synchronize_session=False)
     db.delete(book)
     db.commit()
@@ -4763,6 +4812,11 @@ def api_admin_save_exam(
     serialized_questions = json.dumps(sorted_q, ensure_ascii=False)
     if len(serialized_questions.encode("utf-8")) > MAX_SERIALIZED_EXAM_BYTES:
         raise HTTPException(status_code=413, detail="Dữ liệu đề thi quá lớn (tối đa 35 MB). Hãy giảm dung lượng ảnh.")
+    # Đề luyện riêng mặc định gắn nhãn "Đề luyện tập" để tạo Phòng Coop lọc theo nhãn cho dễ;
+    # admin vẫn gửi source_id tường minh từ API thì tôn trọng lựa chọn đó.
+    effective_source_id = req.source_id
+    if req.book_id is not None and effective_source_id is None:
+        effective_source_id = _ensure_practice_exam_source(db).id
     if req.id:
         ex = db.query(Exam).filter(Exam.id == req.id).first()
         if not ex:
@@ -4772,7 +4826,7 @@ def api_admin_save_exam(
         ex.duration_minutes = req.duration_minutes
         ex.total_questions = len(sorted_q)
         ex.questions_json = serialized_questions
-        ex.source_id = req.source_id
+        ex.source_id = effective_source_id
         ex.book_id = req.book_id
         ex.toc_id = req.toc_id
         ex.counts_for_ranking = counts_for_ranking
@@ -4783,7 +4837,7 @@ def api_admin_save_exam(
             duration_minutes=req.duration_minutes,
             total_questions=len(sorted_q),
             questions_json=serialized_questions,
-            source_id=req.source_id,
+            source_id=effective_source_id,
             book_id=req.book_id,
             toc_id=req.toc_id,
             counts_for_ranking=counts_for_ranking,
@@ -4792,12 +4846,18 @@ def api_admin_save_exam(
     db.commit()
     db.refresh(ex)
     _EXAM_SECTION_COUNTS_CACHE.pop(ex.id, None)
+    source_name = None
+    if ex.source_id is not None:
+        source_row = db.query(ExamSource.name).filter(ExamSource.id == ex.source_id).first()
+        source_name = source_row[0] if source_row else None
     return {
         "ok": True,
         "exam_id": ex.id,
         "counts_for_ranking": bool(ex.counts_for_ranking),
         "book_id": ex.book_id,
         "toc_id": ex.toc_id,
+        "source_id": ex.source_id,
+        "source_name": source_name,
     }
 
 

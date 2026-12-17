@@ -78,7 +78,7 @@ chmod +x VACT_Launcher_Linux.sh
 
 ### Làm đề và luyện tập
 - **Thư viện đề**: hai tab con **Luyện full đề** và **Luyện từng phần**; đề 120 câu hoặc đề test ngắn; mỗi câu đúng 10 điểm (đề 120 câu tối đa 1.200 điểm). Đề luyện riêng trong sách không nằm ở Thư viện đề.
-- **Luyện tập theo sách**: tab riêng **Luyện tập** gồm các cuốn sách (ảnh bìa admin tải thủ công) → mục lục 3 cấp (La mã → số → chữ cái thường) → danh sách bài luyện riêng trong mục.
+- **Luyện tập theo sách**: tab riêng **Luyện tập** gồm các cuốn sách (ảnh bìa admin tải thủ công) → mục lục 3 cấp (La mã → số → chữ cái thường) → danh sách bài luyện riêng trong mục. Đề luyện riêng mặc định gắn nhãn nguồn **Đề luyện tập** để lọc nhanh khi tạo Phòng Coop (Coop lọc đề theo nhãn nguồn).
 - **Phòng thi cá nhân**: đồng hồ đếm ngược 150 phút, phiếu trả lời OMR chia bốn nhóm, đánh dấu câu phân vân, tự động nộp khi hết giờ.
 - **Tiếp tục bài làm**: bản nháp tự lưu `localStorage` và đồng bộ lên server theo từng user + đề + phạm vi (`GET/PUT/DELETE /api/exams/{exam_id}/draft`), gồm đáp án, câu phân vân, highlight và nét bảng trắng. Card đề và tab Luyện theo phần hiện tag **Đang làm dở · x/y câu**; mở trên máy khác vẫn làm tiếp được. Rời phòng thi thì đồng hồ tạm dừng, thời gian ngoài phòng không bị trừ.
 - **Luyện từng phần** (tab con của Thư viện đề): chọn một đề rồi luyện riêng Tiếng Việt (1–30), Tiếng Anh (31–60), Toán học (61–90) hoặc Tư duy khoa học (91–120). Chế độ đếm lên, lưu thành lượt riêng, không cộng vào số lần thi đủ đề hay điểm trung bình bảng xếp hạng.

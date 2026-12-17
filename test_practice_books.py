@@ -73,6 +73,7 @@ class PracticeBooksTests(unittest.TestCase):
             db.query(vact_app.Exam).delete()
             db.query(vact_app.PracticeTocEntry).delete()
             db.query(vact_app.PracticeBook).delete()
+            db.query(vact_app.ExamSource).delete()
             db.commit()
 
     def _create_book(self, name="Sách Toán luyện tập"):
@@ -199,6 +200,89 @@ class PracticeBooksTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertTrue(r.json()["counts_for_ranking"])
         self.assertIsNone(r.json()["book_id"])
+
+    def test_practice_exam_gets_default_luyen_tap_source_label_for_coop(self):
+        book = self._create_book()
+        toc = self._create_toc(book["id"], "Chương 1")
+        r = self.client.post(
+            "/api/admin/exams",
+            headers=self.admin_headers,
+            json={
+                "title": "Đề luyện riêng gắn nhãn",
+                "duration_minutes": 30,
+                "book_id": book["id"],
+                "toc_id": toc["id"],
+                "questions": [_make_question(1)],
+            },
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json().get("source_name"), "Đề luyện tập")
+
+        exam = next(
+            e for e in self.client.get("/api/exams", headers=self.admin_headers).json()["exams"]
+            if e["title"] == "Đề luyện riêng gắn nhãn"
+        )
+        self.assertEqual(exam["source_name"], "Đề luyện tập")
+        self.assertIsNotNone(exam["source_id"])
+
+        # Coop lọc theo nhãn nguồn: nhãn "Đề luyện tập" phải tìm thấy đúng đề này.
+        sources = self.client.get("/api/exam-sources", headers=self.admin_headers).json()["sources"]
+        label = next(s for s in sources if s["name"] == "Đề luyện tập")
+        self.assertEqual(label["exam_count"], 1)
+        self.assertEqual(exam["source_id"], label["id"])
+
+        # Đề chuẩn không bị gắn nhãn mặc định.
+        r2 = self.client.post(
+            "/api/admin/exams",
+            headers=self.admin_headers,
+            json={"title": "Đề chuẩn không nhãn", "duration_minutes": 30, "questions": [_make_question(1)]},
+        )
+        self.assertEqual(r2.status_code, 200, r2.text)
+        standard = next(
+            e for e in self.client.get("/api/exams", headers=self.admin_headers).json()["exams"]
+            if e["title"] == "Đề chuẩn không nhãn"
+        )
+        self.assertIsNone(standard["source_id"])
+
+    def test_backfill_labels_existing_practice_exams_without_source(self):
+        book = self._create_book()
+        toc = self._create_toc(book["id"], "Chương 1")
+        with vact_app.SessionLocal() as db:
+            db.add(
+                vact_app.Exam(
+                    title="Đề riêng cũ chưa có nhãn",
+                    duration_minutes=30,
+                    total_questions=1,
+                    questions_json="[]",
+                    book_id=book["id"],
+                    toc_id=toc["id"],
+                    source_id=None,
+                )
+            )
+            db.add(
+                vact_app.Exam(
+                    title="Đề chuẩn cũ",
+                    duration_minutes=30,
+                    total_questions=1,
+                    questions_json="[]",
+                    book_id=None,
+                    source_id=None,
+                )
+            )
+            db.commit()
+        vact_app.migrate_schema()
+        with vact_app.SessionLocal() as db:
+            practice = db.query(vact_app.Exam).filter_by(title="Đề riêng cũ chưa có nhãn").one()
+            self.assertIsNotNone(practice.source_id)
+            self.assertEqual(db.query(vact_app.ExamSource).filter_by(id=practice.source_id).one().name, "Đề luyện tập")
+            standard = db.query(vact_app.Exam).filter_by(title="Đề chuẩn cũ").one()
+            self.assertIsNone(standard.source_id)
+        # Chạy lại migration không tạo trùng thẻ nguồn.
+        vact_app.migrate_schema()
+        with vact_app.SessionLocal() as db:
+            self.assertEqual(
+                db.query(vact_app.ExamSource).filter_by(normalized_name="đề luyện tập").count(), 1
+            )
 
     def test_toc_parent_filter_uses_equality_not_is_for_postgres(self):
         # Postgres rejects "parent_id IS $1::INTEGER" (SQLite tests could not catch it).
