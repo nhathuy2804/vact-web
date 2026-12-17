@@ -200,6 +200,13 @@ class PracticeBooksTests(unittest.TestCase):
         self.assertTrue(r.json()["counts_for_ranking"])
         self.assertIsNone(r.json()["book_id"])
 
+    def test_toc_parent_filter_uses_equality_not_is_for_postgres(self):
+        # Postgres rejects "parent_id IS $1::INTEGER" (SQLite tests could not catch it).
+        # The max-position query must compare with == (None still becomes IS NULL).
+        source = Path("app.py").read_text(encoding="utf-8")
+        self.assertNotIn(".is_(req.parent_id)", source)
+        self.assertIn("PracticeTocEntry.parent_id == req.parent_id", source)
+
     def test_frontend_template_has_library_subtabs_training_and_import_kinds(self):
         html = Path("templates/index.html").read_text(encoding="utf-8")
         for needle in [

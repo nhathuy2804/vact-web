@@ -2523,7 +2523,8 @@ def api_create_practice_toc_entry(
             raise HTTPException(status_code=400, detail="Mục lục chỉ có tối đa 3 cấp (La mã → số → chữ cái thường).")
     last_position = (
         db.query(func.max(PracticeTocEntry.position))
-        .filter(PracticeTocEntry.book_id == book_id, PracticeTocEntry.parent_id.is_(req.parent_id))
+        # == None tự dịch thành IS NULL; is_(1) thành "IS $1" gây lỗi cú pháp trên PostgreSQL.
+        .filter(PracticeTocEntry.book_id == book_id, PracticeTocEntry.parent_id == req.parent_id)
         .scalar()
     )
     entry = PracticeTocEntry(
