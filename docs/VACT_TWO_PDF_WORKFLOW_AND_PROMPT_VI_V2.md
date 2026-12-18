@@ -71,7 +71,7 @@ Mỗi câu phải có:
 
 - `number`: số câu duy nhất.
 - `section`: đúng phân môn.
-- `passage`: đoạn dẫn chung, nếu có.
+- `passage`: đoạn dẫn chung, nếu có. Chỉ dẫn nhóm (directions/preamble, VD "Questions 36-40: Each of the following sentences has one error...") là phần nhiệm vụ làm bài chứ không phải đoạn dẫn: giữ nguyên văn (gồm nhãn dải "Questions X-Y:") ở đầu `passage`, giống hệt trên mọi câu trong dải (không nêu dải thì chỉ câu đầu tiên ngay sau), rồi mới đến đoạn dẫn dùng chung nếu có: `**<chỉ dẫn>**\n\n<đoạn dùng chung>`. Không đặt chỉ dẫn vào `stem`, không bỏ sót, không diễn đạt lại.
 - `stem`: nội dung câu hỏi.
 - `options`: đủ A, B, C, D.
 - `correct_answer`: importer V-ACT v4 hiện bắt buộc A/B/C/D. Nếu nguồn không xác minh được đáp án, tuyệt đối không điền đáp án giả; đưa câu đó vào `unresolved_questions.json` ngoài danh sách import và báo gói là chưa đủ điều kiện dùng chính thức. Muốn giữ đủ 120 câu mà chưa có đáp án, cần nâng cấp importer để hỗ trợ `correct_answer: null` + `needs_review: true` và bỏ qua câu đó khi chấm.

@@ -320,6 +320,7 @@ class CoopRoom(Base):
     duration_minutes = Column(Integer, nullable=True)
     timer_mode = Column(String(20), nullable=False, default="countdown")  # countdown or countup
     flagged_questions = Column(Text, nullable=False, default="[]")
+    outcome = Column(String(20), nullable=True)  # submitted (graded) or drafted (ended without submitting)
 
 
 class CoopRoomMember(Base):
@@ -369,6 +370,8 @@ class Feedback(Base):
     content = Column(Text, nullable=False)
     status = Column(String(30), default="pending", nullable=False)  # pending, reviewed, resolved, dismissed
     admin_response = Column(Text, nullable=True)
+    responded_at = Column(DateTime, nullable=True)
+    student_seen_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
@@ -440,6 +443,12 @@ def migrate_schema():
         if "question_number" not in feedback_columns:
             with engine.begin() as connection:
                 connection.execute(text("ALTER TABLE feedbacks ADD COLUMN question_number INTEGER NULL"))
+        if "responded_at" not in feedback_columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE feedbacks ADD COLUMN responded_at DATETIME NULL"))
+        if "student_seen_at" not in feedback_columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE feedbacks ADD COLUMN student_seen_at DATETIME NULL"))
     if "coop_rooms" in table_names:
         coop_columns = {column["name"] for column in inspector.get_columns("coop_rooms")}
         if "scope_name" not in coop_columns:
@@ -454,6 +463,9 @@ def migrate_schema():
         if "flagged_questions" not in coop_columns:
             with engine.begin() as connection:
                 connection.execute(text("ALTER TABLE coop_rooms ADD COLUMN flagged_questions TEXT NOT NULL DEFAULT '[]'"))
+        if "outcome" not in coop_columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE coop_rooms ADD COLUMN outcome VARCHAR(20) NULL"))
     if "exams" in table_names:
         exam_columns = {column["name"] for column in inspector.get_columns("exams")}
         if "source_id" not in exam_columns:
@@ -3602,6 +3614,9 @@ def _cleanup_stale_room_members(db: Session, room: CoopRoom) -> None:
         if remaining:
             room.host_user_id = remaining[0].user_id
             db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"Chủ phòng đã mất kết nối; {remaining[0].display_name} được chuyển quyền chủ phòng."))
+    # Everyone disconnected: end the room unsubmitted and save per-member drafts.
+    if stale and room.status == "active" and not _room_active_members(db, room.id):
+        _finish_coop_room_as_drafts(db, room, members=list(stale))
 
 
 def _room_active_members(db: Session, room_id: int):
@@ -3692,6 +3707,7 @@ def _room_state_payload(db: Session, room: CoopRoom, current_user: User, after_m
             "scope_name": getattr(room, "scope_name", "full") or "full",
             "max_members": room.max_members,
             "status": room.status,
+            "outcome": getattr(room, "outcome", None),
             "host_user_id": room.host_user_id,
             "is_host": room.host_user_id == current_user.id or current_user.role == "admin",
             "current_user_id": current_user.id,
@@ -3806,10 +3822,106 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
             section_scores_json=json.dumps(section_stats, ensure_ascii=False),
             answers_json=json.dumps(normalized_answers, ensure_ascii=False), scope_name=scope_name
         ))
+    # Submitting the room consumes the shared sheet: drop each graded member's
+    # matching solo draft so the resume prompt does not resurrect stale answers.
+    for member in members:
+        db.query(ExamDraft).filter(
+            ExamDraft.user_id == member.user_id,
+            ExamDraft.exam_id == exam.id,
+            ExamDraft.scope_name == scope_name,
+        ).delete(synchronize_session=False)
+    room.outcome = "submitted"
     room.status = "finished"
     room.finished_at = _utcnow_naive()
     db.commit()
     return {"ok": True, "total_questions": len(questions), "members_graded": len(members), "correct_answer_count": len(answers), "scope_name": scope_name}
+
+
+def _finish_coop_room_as_drafts(db: Session, room: CoopRoom, members=None) -> dict:
+    """End a room without grading: copy the shared sheet into each member's solo draft.
+
+    The draft is frozen at the end moment (countdown keeps the remaining seconds,
+    countup keeps the elapsed seconds) and is independent from then on.
+    """
+    if room.status == "finished":
+        return {"ok": True, "already_finished": True, "outcome": getattr(room, "outcome", None)}
+    exam = db.query(Exam).filter(Exam.id == room.exam_id).first()
+    room.outcome = "drafted"
+    room.status = "finished"
+    room.finished_at = _utcnow_naive()
+    if not exam:
+        db.commit()
+        return {"ok": True, "outcome": "drafted", "drafts_saved": 0, "exam_missing": True}
+    all_questions = json.loads(exam.questions_json or "[]")
+    scope_name = getattr(room, "scope_name", "full") or "full"
+    questions = _coop_scope_questions(all_questions, scope_name)
+    valid_numbers = {int(q.get("number")) for q in questions if q.get("number") is not None}
+    normalized_answers: Dict[str, str] = {}
+    for a in db.query(CoopRoomAnswer).filter(CoopRoomAnswer.room_id == room.id).all():
+        ans = (a.answer or "").upper()
+        if a.question_number in valid_numbers and ans in {"A", "B", "C", "D"}:
+            normalized_answers[str(a.question_number)] = ans
+    try:
+        flagged = [int(n) for n in json.loads(getattr(room, "flagged_questions", "[]") or "[]") if int(n) in valid_numbers]
+    except Exception:
+        flagged = []
+    elapsed_seconds = max(0, int((_utcnow_naive() - room.started_at).total_seconds())) if room.started_at else 0
+    room_duration = getattr(room, "duration_minutes", None) or _coop_duration_minutes(exam, all_questions, scope_name)
+    timer_mode = getattr(room, "timer_mode", "countdown") or "countdown"
+    if timer_mode == "countdown":
+        elapsed_seconds = min(elapsed_seconds, room_duration * 60)
+        timer_seconds = max(0, room_duration * 60 - elapsed_seconds)
+    else:
+        timer_seconds = elapsed_seconds
+    if members is None:
+        members = db.query(CoopRoomMember).filter(
+            CoopRoomMember.room_id == room.id,
+            CoopRoomMember.left_at.is_(None),
+        ).all()
+    drafts_saved = 0
+    if normalized_answers:
+        payload_values = {
+            "mode": timer_mode,
+            "timer_seconds": timer_seconds,
+            "answers_json": json.dumps(normalized_answers, ensure_ascii=False),
+            "bookmarks_json": json.dumps(flagged, ensure_ascii=False),
+            "highlights_json": "{}",
+            "whiteboard_data_json": "[]",
+            "answered_count": len(normalized_answers),
+            "updated_at": _utcnow_naive(),
+        }
+        for member in members:
+            row = db.query(ExamDraft).filter(
+                ExamDraft.user_id == member.user_id,
+                ExamDraft.exam_id == exam.id,
+                ExamDraft.scope_name == scope_name,
+            ).first()
+            if row:
+                for k, v in payload_values.items():
+                    setattr(row, k, v)
+                drafts_saved += 1
+                continue
+            try:
+                with db.begin_nested():
+                    db.add(ExamDraft(
+                        user_id=member.user_id,
+                        exam_id=exam.id,
+                        scope_name=scope_name,
+                        **payload_values,
+                    ))
+                drafts_saved += 1
+            except IntegrityError:
+                row = db.query(ExamDraft).filter(
+                    ExamDraft.user_id == member.user_id,
+                    ExamDraft.exam_id == exam.id,
+                    ExamDraft.scope_name == scope_name,
+                ).first()
+                if row:
+                    for k, v in payload_values.items():
+                        setattr(row, k, v)
+                    drafts_saved += 1
+    db.commit()
+    return {"ok": True, "outcome": "drafted", "drafts_saved": drafts_saved, "answered_count": len(normalized_answers), "scope_name": scope_name}
 
 
 @app.get("/api/coop/my-rooms")
@@ -3828,6 +3940,7 @@ def api_coop_my_rooms(current_user: User = Depends(get_current_user), db: Sessio
             "exam_title": exam.title if exam else "Đề đã xóa",
             "scope_name": getattr(room, "scope_name", "full") or "full",
             "status": room.status,
+            "outcome": getattr(room, "outcome", None),
             "max_members": room.max_members,
             "member_count": len(active),
             "is_member": bool(prior_membership),
@@ -3904,6 +4017,8 @@ async def api_coop_join_room(request: Request, req: CoopJoinRoomRequest, current
     if room.status == "finished":
         raise HTTPException(status_code=409, detail="Phòng này đã kết thúc.")
     _cleanup_stale_room_members(db, room)
+    if room.status == "finished":
+        raise HTTPException(status_code=409, detail="Phòng này đã kết thúc.")
     member = db.query(CoopRoomMember).filter(CoopRoomMember.room_id == room.id, CoopRoomMember.user_id == current_user.id).first()
     active_members = _room_active_members(db, room.id)
     if not active_members:
@@ -3956,12 +4071,13 @@ async def api_coop_room_state(room_id: int, after_message_id: int = 0, current_u
         room = db.query(CoopRoom).filter(CoopRoom.id == room_id).with_for_update().first()
         if member and member.left_at is not None:
             _cleanup_stale_room_members(db, room)
-            active_now = _room_active_members(db, room.id)
-            if len(active_now) >= room.max_members:
-                raise HTTPException(status_code=409, detail=f"Phòng đã đủ {room.max_members} thành viên.")
-            member.left_at = None
-            member.joined_at = _utcnow_naive()
-            db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{member.display_name} đã kết nối lại phòng."))
+            if room.status != "finished":
+                active_now = _room_active_members(db, room.id)
+                if len(active_now) >= room.max_members:
+                    raise HTTPException(status_code=409, detail=f"Phòng đã đủ {room.max_members} thành viên.")
+                member.left_at = None
+                member.joined_at = _utcnow_naive()
+                db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{member.display_name} đã kết nối lại phòng."))
         if member:
             member.last_seen_at = _utcnow_naive()
         _cleanup_stale_room_members(db, room)
@@ -4395,12 +4511,34 @@ async def api_coop_finish_room(room_id: int, current_user: User = Depends(get_cu
     return result
 
 
+@app.post("/api/coop/rooms/{room_id}/finish-draft")
+async def api_coop_finish_room_as_drafts(room_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    room = db.query(CoopRoom).filter(CoopRoom.id == room_id).with_for_update().first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phòng.")
+    _active_room_member(db, room.id, current_user.id)
+    if room.host_user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Chỉ chủ phòng mới được kết thúc phòng.")
+    if room.status == "finished":
+        raise HTTPException(status_code=409, detail="Phòng đã kết thúc.")
+    if room.status != "active":
+        raise HTTPException(status_code=409, detail="Phòng chưa bắt đầu nên chưa thể kết thúc.")
+    if room.ai_busy_until and room.ai_busy_until > _utcnow_naive():
+        raise HTTPException(status_code=409, detail="Vui lòng đợi trợ lý AI trả lời xong rồi mới kết thúc phòng.")
+    result = _finish_coop_room_as_drafts(db, room)
+    db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content="Phòng đã kết thúc mà chưa nộp. Phiếu trả lời chung đã được lưu thành bài làm dở cho từng thành viên."))
+    db.commit()
+    await _broadcast_coop_refresh(room.id)
+    return result
+
+
 @app.post("/api/coop/rooms/{room_id}/leave")
 async def api_coop_leave_room(room_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     room = db.query(CoopRoom).filter(CoopRoom.id == room_id).first()
     if not room:
         return {"ok": True}
     member = db.query(CoopRoomMember).filter(CoopRoomMember.room_id == room.id, CoopRoomMember.user_id == current_user.id, CoopRoomMember.left_at.is_(None)).first()
+    active_before_leave = _room_active_members(db, room.id) if (member and room.status == "active") else []
     if member:
         member.left_at = _utcnow_naive()
         db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{member.display_name} đã rời phòng."))
@@ -4411,6 +4549,10 @@ async def api_coop_leave_room(room_id: int, current_user: User = Depends(get_cur
                 room.host_user_id = remaining[0].user_id
             if remaining:
                 db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content=f"{remaining[0].display_name} trở thành chủ phòng mới."))
+        # Last member out: end the room unsubmitted and save per-member drafts.
+        if room.status == "active" and not _room_active_members(db, room.id):
+            _finish_coop_room_as_drafts(db, room, members=active_before_leave)
+            db.add(CoopRoomMessage(room_id=room.id, user_id=None, display_name="V-ACT", role="system", content="Phòng đã kết thúc mà chưa nộp. Phiếu trả lời chung đã được lưu thành bài làm dở cho từng thành viên."))
     db.commit()
     await _broadcast_coop_refresh(room.id)
     return {"ok": True}
@@ -4628,6 +4770,10 @@ def api_get_my_feedbacks(
     db: Session = Depends(get_db)
 ):
     fbs = db.query(Feedback).filter(Feedback.user_id == current_user.id).order_by(Feedback.created_at.desc()).limit(50).all()
+
+    def _is_unread(f) -> bool:
+        return bool(f.responded_at and (not f.student_seen_at or f.responded_at > f.student_seen_at))
+
     return {
         "feedbacks": [
             {
@@ -4640,11 +4786,32 @@ def api_get_my_feedbacks(
                 "content": f.content,
                 "status": f.status,
                 "admin_response": f.admin_response,
+                "responded_at": f.responded_at.isoformat() if f.responded_at else None,
+                "student_seen_at": f.student_seen_at.isoformat() if f.student_seen_at else None,
+                "is_unread_response": _is_unread(f),
                 "created_at": f.created_at.isoformat()
             }
             for f in fbs
-        ]
+        ],
+        "unread_response_count": sum(1 for f in fbs if _is_unread(f)),
     }
+
+
+@app.post("/api/feedback/my/mark-seen")
+def api_mark_my_feedbacks_seen(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    now = datetime.utcnow()
+    rows = db.query(Feedback).filter(
+        Feedback.user_id == current_user.id,
+        Feedback.responded_at.isnot(None),
+    ).all()
+    for f in rows:
+        if not f.student_seen_at or f.responded_at > f.student_seen_at:
+            f.student_seen_at = now
+    db.commit()
+    return {"ok": True, "unread_response_count": 0}
 
 
 @app.get("/api/admin/feedbacks")
@@ -4656,6 +4823,9 @@ def api_admin_get_feedbacks(
     total_count = len(fbs)
     avg_rating = round(sum(f.rating for f in fbs) / total_count, 1) if total_count > 0 else 5.0
     pending_count = sum(1 for f in fbs if f.status == "pending")
+    status_counts = {"pending": 0, "reviewed": 0, "resolved": 0, "dismissed": 0}
+    for f in fbs:
+        status_counts[f.status] = status_counts.get(f.status, 0) + 1
 
     rating_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
     category_counts = {}
@@ -4671,6 +4841,7 @@ def api_admin_get_feedbacks(
         "total_count": total_count,
         "average_rating": avg_rating,
         "pending_count": pending_count,
+        "status_counts": status_counts,
         "rating_counts": rating_counts,
         "category_counts": category_counts,
     }
@@ -4680,6 +4851,7 @@ def api_admin_get_feedbacks(
         "total_count": total_count,
         "average_rating": avg_rating,
         "pending_count": pending_count,
+        "status_counts": status_counts,
         "rating_counts": rating_counts,
         "category_counts": category_counts,
         "feedbacks": [
@@ -4719,6 +4891,14 @@ def api_admin_update_feedback(
     fb.status = req.status
     if req.admin_response is not None:
         fb.admin_response = req.admin_response.strip()
+        if fb.admin_response:
+            fb.responded_at = datetime.utcnow()
+            fb.student_seen_at = None
+            if fb.status == "pending":
+                fb.status = "reviewed"
+        else:
+            fb.responded_at = None
+            fb.student_seen_at = None
     fb.updated_at = datetime.utcnow()
     db.commit()
     return {"ok": True}

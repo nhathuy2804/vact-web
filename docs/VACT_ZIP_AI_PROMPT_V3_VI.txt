@@ -36,6 +36,7 @@ Trước khi tạo JSON:
 3. Với câu kéo dài qua trang, đọc các trang liền kề cùng lúc. Không chia ngữ cảnh ở giữa câu hoặc giữa đoạn dẫn và câu hỏi.
 4. Với nhóm câu dùng chung đoạn dẫn, gắn đầy đủ passage vào từng câu thuộc nhóm đó.
 5. Đối chiếu số câu đầu/cuối mỗi trang và số câu đầu/cuối mỗi batch để tránh sót hoặc ghép nhầm.
+6. Kiểm kê riêng các chỉ dẫn nhóm (preamble/directions) trong PDF ĐỀ ở mọi phần — VD "Questions 36-40: Each of the following sentences has one error (A, B, C, or D). Find it and blacken your choice on your answer sheet.", "Dựa vào thông tin dưới đây để trả lời các câu...". Ghi vào bảng ánh xạ: nguyên văn chỉ dẫn (gồm cả nhãn dải câu "Questions X-Y:"/"Câu X-Y:"), dải câu áp dụng (hoặc "chỉ câu đầu tiên ngay sau" nếu chỉ dẫn không nêu dải), trang nguồn. Chỉ dẫn nhóm KHÔNG phải đoạn văn dùng chung và KHÔNG được bỏ sót chỉ vì nó không thuộc stem của riêng câu nào.
 
 B. TRÍCH XUẤT CÂU HỎI
 Mỗi câu gồm:
@@ -43,7 +44,7 @@ Mỗi câu gồm:
 - section chính xác theo số câu:
   1–30 = "Tiếng Việt"; 31–60 = "Tiếng Anh";
   61–90 = "Toán học"; 91–120 = "Tư duy khoa học".
-- passage: đoạn thông tin dùng chung; không có thì "".
+- passage: đoạn thông tin dùng chung; không có thì "". Chỉ dẫn nhóm (mục A.6) đặt ở ĐẦU trường passage, nguyên văn 100% như PDF (gồm nhãn "Questions X-Y:", kể cả cụm "blacken your choice on your answer sheet"), giữ định dạng **in đậm** như nguồn, và gắn GIỐNG HỆT vào mọi câu trong dải; chỉ dẫn không nêu dải chỉ gắn vào câu đầu tiên ngay sau nó. Khi vừa có chỉ dẫn vừa có đoạn dùng chung: passage = "**<chỉ dẫn>**\n\n<đoạn dùng chung>"; khi chỉ có chỉ dẫn: passage = "**<chỉ dẫn>**". KHÔNG đặt chỉ dẫn nhóm vào stem. Website chỉ hiển thị một passage giống hệt nhau ở câu đầu của dãy liên tiếp, nên việc gắn giống hệt vào từng câu trong dải là bắt buộc, không phải trùng lặp thừa.
 - stem: chỉ phần nội dung câu hỏi, không bao gồm A/B/C/D, đáp án hoặc lời giải.
 - options: đủ bốn trường A, B, C, D; mỗi trường chỉ chứa nội dung phương án tương ứng.
 - correct_answer: chữ cái A/B/C/D có căn cứ trong đáp án/lời giải nguồn.
@@ -86,6 +87,7 @@ Trước khi đóng ZIP, quét toàn bộ stem, passage, options và explanation
 - Cấm ký tự Private Use Area U+E000–U+F8FF (thường là ký tự lỗi font như , , ).
 - Không để nội dung “Lời giải”, “Đáp án đúng”, hoặc “Dựa vào thông tin dưới đây...” bị dính vào options.
 - Không để đoạn dẫn của câu tiếp theo hoặc footer/số trang lọt vào explanation.
+- Đối chiếu bảng kiểm kê chỉ dẫn nhóm (mục A.6): mọi chỉ dẫn phải xuất hiện nguyên văn ở đầu passage của MỌI câu trong dải của nó và giống hệt nhau trong dải; thiếu ở một câu, khác nhau giữa các câu trong dải, hoặc nhãn dải không khớp tập câu mang chỉ dẫn đều phải sửa trước khi đóng ZIP.
 - Phương án A/B/C/D không được chứa lời giải hoặc nội dung của câu khác.
 - Với câu Toán, mọi biểu thức có cấu trúc toán (log, sin, cos, tan, lim, căn, phân số, số mũ, chỉ số, bất phương trình...) phải được viết LaTeX có delimiter. Không để text parser flatten công thức.
 - Nếu phát hiện ký tự lỗi, công thức không rõ hoặc nội dung dính ranh giới, phải quay lại ảnh trang gốc để dựng lại; không chỉ xóa ký tự rồi giữ phần còn lại.

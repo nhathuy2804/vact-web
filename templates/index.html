@@ -161,9 +161,11 @@
     dialog:modal { overscroll-behavior: contain; }
     dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
     ::selection { background: #C83228; color: #FBF9F5; }
-    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; accent-color: #C83228; }
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; accent-color: #C83228; scroll-padding-bottom: 6.5rem; }
     body {
       overflow-x: hidden;
+      /* Room so the last content can scroll clear of the floating tutor button on every page. */
+      padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
       background-color: var(--vact-paper);
       color: var(--vact-ink);
       font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
@@ -237,6 +239,16 @@
       transition: background-color 150ms ease;
     }
     .vact-btn-lacquer:hover:not(:disabled) { background: #27272A; }
+    /* Floating tutor button: lightly translucent over page content, solidifies on hover/focus. */
+    .vact-tutor-fab {
+      background: rgba(24, 24, 27, 0.78);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+      color: #FBF9F5;
+      border: 1px solid rgba(251, 249, 245, 0.25);
+      transition: background-color 150ms ease;
+    }
+    .vact-tutor-fab:hover:not(:disabled), .vact-tutor-fab:focus-visible { background: rgba(24, 24, 27, 0.92); }
     .vact-btn-ghost {
       background: #FFFFFF;
       color: var(--vact-ink);
@@ -385,6 +397,13 @@
           <div class="flex justify-between text-[11px] font-mono text-[#52525B]">
             <span>NN 60 CÂU</span><span>TH 30 CÂU</span><span>KH 30 CÂU</span>
           </div>
+          <div class="mt-3 text-center">
+            <a href="https://github.com/nhathuy2804/vact-web" target="_blank" rel="noopener noreferrer"
+              class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#52525B] hover:text-[#C83228] underline underline-offset-4">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+              Mã nguồn trên GitHub
+            </a>
+          </div>
         </div>
       </div>
     </div>
@@ -447,6 +466,13 @@
           </span>
         </div>
         <p class="mt-3 text-center text-xs text-[#71717A]">Tài khoản quản trị được khởi tạo riêng khi triển khai máy chủ.</p>
+        <div class="mt-3 text-center">
+          <a href="https://github.com/nhathuy2804/vact-web" target="_blank" rel="noopener noreferrer"
+            class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#52525B] hover:text-[#C83228] underline underline-offset-4">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+            Mã nguồn trên GitHub
+          </a>
+        </div>
       </div>
     </div>
   </div>
@@ -557,6 +583,8 @@
               <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
               <span>Góp ý & Đánh giá</span>
             </span>
+            <span x-show="myFeedbackUnreadCount > 0" x-text="myFeedbackUnreadCount"
+              class="px-2 py-0.5 bg-[#C83228] text-[#FBF9F5] font-mono text-[11px] font-bold rounded tabular-nums"></span>
             <span x-show="activeTab === 'feedback'" class="w-2 h-2 rounded-full bg-[#C83228]"></span>
           </button>
 
@@ -594,11 +622,16 @@
           <span>V-ACT • Chuẩn 2026</span>
           <span class="font-mono text-[#71717A]">1200 Đ</span>
         </div>
+        <a href="https://github.com/nhathuy2804/vact-web" target="_blank" rel="noopener noreferrer"
+          class="flex items-center gap-1.5 text-[11px] text-[#A1A1AA] hover:text-[#FBF9F5] transition">
+          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+          <span class="font-mono">nhathuy2804/vact-web</span>
+        </a>
       </div>
     </aside>
 
     <!-- Overlay khi mở sidebar trên màn hình di động -->
-    <div x-show="sidebarOpen" @click="sidebarOpen = false" x-cloak class="fixed inset-0 bg-[#18181B]/60 z-30 md:hidden"></div>
+    <div x-show="sidebarOpen" @click="toggleSidebar()" x-cloak class="fixed inset-0 bg-[#18181B]/60 z-30 md:hidden"></div>
 
     <!-- CỘT NỘI DUNG CHÍNH (TOPBAR + MAIN VIEWS) -->
     <div id="main-view-container" class="flex-1 min-w-0 flex flex-col" tabindex="-1">
@@ -607,7 +640,7 @@
       <header x-show="activeTab !== 'exam_room'" class="bg-[#FBF9F5]/95 backdrop-blur border-b border-[#E5E0D5] sticky top-0 z-20">
         <div class="w-full px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-3">
           <div class="flex items-center gap-2 sm:gap-3 min-w-0">
-            <button @click="sidebarOpen = !sidebarOpen" :aria-expanded="sidebarOpen ? 'true' : 'false'" aria-controls="main-sidebar" class="md:hidden p-2 rounded-lg text-[#18181B] hover:bg-[#F3EFE6] transition shrink-0" aria-label="Mở menu">
+            <button @click="toggleSidebar()" :aria-expanded="sidebarOpen ? 'true' : 'false'" aria-controls="main-sidebar" class="md:hidden p-2 rounded-lg text-[#18181B] hover:bg-[#F3EFE6] transition shrink-0" aria-label="Mở menu">
               <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
             </button>
             <div class="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.06em] text-[#52525B] min-w-0 truncate">
@@ -623,6 +656,10 @@
               <div class="text-sm font-semibold text-[#18181B]" x-text="currentUser?.full_name"></div>
               <div class="text-[11px] text-[#52525B]" x-text="currentUser?.role === 'admin' ? 'Quản trị viên (Admin)' : 'Thành viên'"></div>
             </div>
+            <a href="https://github.com/nhathuy2804/vact-web" target="_blank" rel="noopener noreferrer"
+              class="vact-btn-ghost p-2 inline-flex items-center justify-center shrink-0" aria-label="Mã nguồn V-ACT trên GitHub" title="Mã nguồn trên GitHub: nhathuy2804/vact-web">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+            </a>
             <button @click="accountModalOpen = true; passwordForm = { current_password: '', new_password: '', confirm_password: '' }; passwordMessage = ''; passwordError = ''"
               class="vact-btn-ghost px-2.5 sm:px-3 py-1.5 text-xs whitespace-nowrap">
               <span class="sm:hidden">Mật khẩu</span><span class="hidden sm:inline">Đổi mật khẩu</span>
@@ -637,11 +674,11 @@
       <!-- TAB CON CỦA THƯ VIỆN ĐỀ: LUYỆN FULL ĐỀ / LUYỆN TỪNG PHẦN -->
       <div x-show="activeTab === 'library'" role="tablist" aria-label="Loại luyện trong Thư viện đề"
         class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 flex gap-2">
-        <button type="button" role="tab" :aria-selected="librarySubTab === 'full'" @click="librarySubTab = 'full'"
-          :class="librarySubTab === 'full' ? 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:text-[#18181B]'"
+        <button type="button" role="tab" :aria-selected="librarySubTab === 'full'" @click="setLibrarySubTab('full')"
+          :class="librarySubTab === 'full' ? 'bg-[#C83228] text-[#FBF9F5] border-[#C83228] shadow-sm hover:bg-[#A8261E]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:text-[#18181B] hover:border-[#B8AE9A]'"
           class="px-4 py-2 rounded-xl border text-sm font-semibold transition">Luyện full đề</button>
-        <button type="button" role="tab" :aria-selected="librarySubTab === 'section'" @click="librarySubTab = 'section'"
-          :class="librarySubTab === 'section' ? 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:text-[#18181B]'"
+        <button type="button" role="tab" :aria-selected="librarySubTab === 'section'" @click="setLibrarySubTab('section')"
+          :class="librarySubTab === 'section' ? 'bg-[#C83228] text-[#FBF9F5] border-[#C83228] shadow-sm hover:bg-[#A8261E]' : 'bg-white text-[#52525B] border-[#E5E0D5] hover:text-[#18181B] hover:border-[#B8AE9A]'"
           class="px-4 py-2 rounded-xl border text-sm font-semibold transition">Luyện từng phần</button>
       </div>
 
@@ -777,12 +814,24 @@
         </div>
 
         <section class="vact-card p-5 space-y-2.5">
-          <label class="block text-xs font-semibold uppercase tracking-wider text-[#52525B]" for="practice-exam-select">Chọn đề muốn luyện</label>
-          <select id="practice-exam-select" x-model="practiceExamId" class="vact-input w-full sm:max-w-xl px-3.5 py-2.5 text-sm">
-            <option value="">-- Chọn đề thi --</option>
-            <template x-for="ex in libraryExams()" :key="ex.id"><option :value="String(ex.id)" x-text="ex.title"></option></template>
-          </select>
-          <p class="text-xs text-[#52525B]">Mỗi lượt chỉ gồm câu hỏi thuộc phần bạn chọn. Chế độ mặc định là đếm lên, không giới hạn thời gian.</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:max-w-3xl">
+            <div class="space-y-1.5">
+              <label class="block text-xs font-semibold uppercase tracking-wider text-[#52525B]" for="practice-source-filter">Lọc theo tag / nguồn đề</label>
+              <select id="practice-source-filter" x-model="practiceSourceFilter" @change="onPracticeSourceFilterChange()" class="vact-input w-full px-3.5 py-2.5 text-sm">
+                <option value="ALL">Tất cả tag</option>
+                <option value="NONE">Chưa gắn tag</option>
+                <template x-for="source in examSources" :key="source.id"><option :value="String(source.id)" x-text="source.name"></option></template>
+              </select>
+            </div>
+            <div class="space-y-1.5">
+              <label class="block text-xs font-semibold uppercase tracking-wider text-[#52525B]" for="practice-exam-select">Chọn đề muốn luyện</label>
+              <select id="practice-exam-select" x-model="practiceExamId" class="vact-input w-full px-3.5 py-2.5 text-sm">
+                <option value="">-- Chọn đề thi --</option>
+                <template x-for="ex in filteredPracticeExams()" :key="ex.id"><option :value="String(ex.id)" x-text="ex.title + (ex.source_name ? ' · ' + ex.source_name : '')"></option></template>
+              </select>
+            </div>
+          </div>
+          <p class="text-xs text-[#52525B]">Mỗi lượt chỉ gồm câu hỏi thuộc phần bạn chọn. Chế độ mặc định là đếm lên, không giới hạn thời gian. <span class="font-mono tabular-nums" x-text="filteredPracticeExams().length + ' / ' + libraryExams().length + ' đề trong Thư viện'"></span></p>
         </section>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -933,14 +982,27 @@
                 <div class="vact-card p-5 flex flex-col justify-between gap-4 min-w-0">
                   <div>
                     <span class="font-mono text-[11px] font-semibold px-2.5 py-1 rounded bg-[#F3EFE6] text-[#18181B] tabular-nums" x-text="ex.total_questions + ' CÂU · ' + ex.duration_minutes + ' PHÚT'"></span>
+                    <!-- TAG TRẠNG THÁI HOÀN THÀNH ĐỀ (đồng bộ với Thư viện đề) -->
+                    <div class="flex flex-wrap items-center gap-1.5 mt-2.5 min-w-0">
+                      <span x-show="ex.is_fully_completed"
+                        class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#EDF7F2] text-[#1F7A5C] border border-[#CBE7D8] tabular-nums"
+                        x-text="ex.best_score !== null && ex.best_score !== undefined ? ('Đã làm · ' + ex.best_score + '/' + ex.max_score + 'đ' + (!ex.counts_for_ranking && ex.best_score_300 !== null ? ' (~' + ex.best_score_300 + '/300)' : '')) : 'Đã làm (' + (ex.completed_section_count || 4) + '/' + (ex.total_section_count || 4) + ' phần)'"></span>
+                      <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) > 0"
+                        class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] max-w-full truncate"
+                        :title="ex.completion_tag"
+                        x-text="ex.completion_tag"></span>
+                      <span x-show="examFullDraft(ex)"
+                        class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] tabular-nums"
+                        x-text="'Đang làm dở · ' + (examFullDraft(ex)?.answered_count || 0) + '/' + (examFullDraft(ex)?.total_count || ex.total_questions) + ' câu'"></span>
+                      <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) === 0 && !examFullDraft(ex)"
+                        class="text-[11px] font-semibold px-2.5 py-0.5 rounded bg-[#F3EFE6] text-[#52525B]">Chưa làm</span>
+                    </div>
                     <h2 class="font-bold text-[16px] text-[#18181B] leading-snug mt-2.5 break-words" x-text="ex.title"></h2>
                     <span x-show="ex.source_name" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#FDF2F1] border border-[#F2CECB] text-[#A8261E] text-[11px] font-semibold mt-1.5">
                       <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>
                       <span x-text="ex.source_name"></span>
                     </span>
                     <p class="text-xs text-[#52525B] line-clamp-2 mt-1.5 leading-relaxed" x-text="ex.description"></p>
-                    <span x-show="examFullDraft(ex)" class="inline-block mt-2 text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] tabular-nums"
-                      x-text="'Đang làm dở · ' + (examFullDraft(ex)?.answered_count || 0) + '/' + (examFullDraft(ex)?.total_count || ex.total_questions) + ' câu'"></span>
                   </div>
                   <div class="grid grid-cols-2 gap-2 pt-4 border-t border-[#E5E0D5]">
                     <button @click="startExam(ex.id, 'countdown')" :disabled="enteringExamId === ex.id" class="vact-btn-primary py-2.5 px-3 text-xs disabled:opacity-50">Thi Đếm Ngược</button>
@@ -1149,7 +1211,7 @@
                   <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'waiting'" @click="startCoopRoom()" :disabled="coopStarting" class="px-3.5 py-2 rounded-lg bg-[#1F7A5C] hover:bg-[#176148] text-[#FBF9F5] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition">
                     <span x-text="coopStarting ? 'Đang bắt đầu…' : 'Bắt đầu'"></span>
                   </button>
-                  <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'active'" @click="finishCoopRoom()" class="vact-btn-primary px-3.5 py-2 text-xs">Kết thúc & chấm điểm</button>
+                  <button x-show="coopRoom.host_user_id === currentUser?.id && coopRoom.status === 'active'" @click="coopEndChoice = 'submit'; coopEndModalOpen = true;" class="vact-btn-primary px-3.5 py-2 text-xs">Kết thúc phòng</button>
                   <button x-show="coopRoom.host_user_id === currentUser?.id || currentUser?.role === 'admin'" @click="deleteCoopRoom(coopRoom.id)" class="px-3 py-2 rounded-lg bg-[#FDF2F1] hover:bg-[#F9E1DF] border border-[#F2CECB] text-[#C83228] text-xs font-semibold transition" title="Xóa toàn bộ dữ liệu phòng thi">
                     Xóa phòng
                   </button>
@@ -1169,8 +1231,8 @@
             </div>
 
             <div x-show="coopRoom.status === 'finished'" class="vact-card p-6 text-center space-y-3 bg-[#EDF7F2] border-[#CBE7D8]">
-              <h2 class="font-bold text-lg text-[#18181B]">Phòng đã kết thúc</h2>
-              <p class="text-sm text-[#52525B]">Kết quả của các thành viên đã được ghi vào Lịch sử cá nhân.</p>
+              <h2 class="font-bold text-lg text-[#18181B]" x-text="coopRoom.outcome === 'drafted' ? 'Phòng đã kết thúc không nộp' : 'Phòng đã kết thúc'"></h2>
+              <p class="text-sm text-[#52525B]" x-text="coopRoom.outcome === 'drafted' ? 'Phiếu dùng chung đã được lưu thành bài làm dở riêng cho từng thành viên. Mở đề trong Thư viện / Luyện tập để làm tiếp độc lập.' : 'Kết quả của các thành viên đã được ghi vào Lịch sử cá nhân.'"></p>
               <div class="flex flex-wrap items-center justify-center gap-3 pt-1">
                 <button @click="coopReviewMode = !coopReviewMode" class="px-4 py-2 rounded-lg bg-[#1F7A5C] hover:bg-[#176148] text-[#FBF9F5] text-xs font-bold transition">
                   <span x-text="coopReviewMode ? 'Thu gọn bài làm' : 'Xem lại bài làm & đáp án chi tiết'"></span>
@@ -2868,7 +2930,9 @@
               </div>
               <div class="text-sm text-[#18181B]" x-text="fb.content"></div>
               <div x-show="fb.admin_response" class="mt-2 p-3 rounded-lg bg-[#FBF6E9] border border-[#E5D9BC] text-xs text-[#5C410E]">
-                <span class="font-bold">Phản hồi từ Admin:</span> <span x-text="fb.admin_response"></span>
+                <span class="font-bold">Phản hồi từ Admin:</span>
+                <span x-show="fb.is_unread_response" class="ml-1 px-1.5 py-0.5 rounded bg-[#C83228] text-[#FBF9F5] text-[10px] font-bold align-middle">Mới</span>
+                <span x-text="fb.admin_response"></span>
               </div>
             </div>
           </template>
@@ -2892,7 +2956,7 @@
       </div>
 
       <!-- KPI Summary Cards -->
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-4">
         <div class="vact-card p-5 rounded-2xl">
           <div class="text-[11px] text-[#71717A] font-semibold uppercase tracking-wider">Điểm đánh giá TB</div>
           <div class="text-2xl sm:text-3xl font-extrabold text-[#B48327] font-mono tabular-nums mt-1.5 flex items-center gap-1.5">
@@ -2907,16 +2971,49 @@
           <div class="text-[11px] text-[#71717A] mt-1">Lượt phản hồi từ học sinh</div>
         </div>
         <div class="vact-card p-5 rounded-2xl">
-          <div class="text-[11px] text-[#71717A] font-semibold uppercase tracking-wider">Đang chờ xử lý</div>
-          <div class="text-2xl sm:text-3xl font-extrabold text-[#C83228] font-mono tabular-nums mt-1.5" x-text="adminFeedbackSummary.pending_count || 0"></div>
-          <div class="text-[11px] text-[#71717A] mt-1">Chưa đánh dấu hoàn thành</div>
-        </div>
-        <div class="vact-card p-5 rounded-2xl">
           <div class="text-[11px] text-[#71717A] font-semibold uppercase tracking-wider">Báo lỗi đề / giải</div>
           <div class="text-2xl sm:text-3xl font-extrabold text-[#8E6518] font-mono tabular-nums mt-1.5" x-text="adminFeedbackSummary.category_counts?.exam_error || 0"></div>
           <div class="text-[11px] text-[#71717A] mt-1">Cần đối chiếu file PDF gốc</div>
         </div>
       </div>
+
+      <!-- Bộ đếm theo trạng thái (bấm vào thẻ để lọc danh sách bên dưới) -->
+      <section aria-label="Số lượng góp ý theo trạng thái">
+        <div class="flex items-baseline justify-between gap-2 mb-2.5">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-[#52525B]">Theo trạng thái xử lý</h2>
+          <span class="text-[11px] text-[#71717A]">Bấm một thẻ để lọc danh sách</span>
+        </div>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <button type="button" @click="adminFeedbackFilterStatus = 'pending'" :aria-pressed="adminFeedbackFilterStatus === 'pending'"
+            class="vact-card p-4 rounded-2xl text-left hover:border-[#B8AE9A] transition"
+            :class="adminFeedbackFilterStatus === 'pending' ? 'ring-2 ring-[#C83228] ring-offset-1' : ''">
+            <div class="text-[11px] text-[#71717A] font-semibold uppercase tracking-wider">Đang chờ</div>
+            <div class="text-2xl font-extrabold text-[#C83228] font-mono tabular-nums mt-1" x-text="adminFeedbackSummary.status_counts?.pending || 0"></div>
+            <div class="text-[11px] text-[#71717A] mt-0.5">Chưa có người tiếp nhận</div>
+          </button>
+          <button type="button" @click="adminFeedbackFilterStatus = 'reviewed'" :aria-pressed="adminFeedbackFilterStatus === 'reviewed'"
+            class="vact-card p-4 rounded-2xl text-left hover:border-[#B8AE9A] transition"
+            :class="adminFeedbackFilterStatus === 'reviewed' ? 'ring-2 ring-[#B48327] ring-offset-1' : ''">
+            <div class="text-[11px] text-[#71717A] font-semibold uppercase tracking-wider">Đã tiếp nhận</div>
+            <div class="text-2xl font-extrabold text-[#8E6518] font-mono tabular-nums mt-1" x-text="adminFeedbackSummary.status_counts?.reviewed || 0"></div>
+            <div class="text-[11px] text-[#71717A] mt-0.5">Đang xử lý / đã phản hồi</div>
+          </button>
+          <button type="button" @click="adminFeedbackFilterStatus = 'resolved'" :aria-pressed="adminFeedbackFilterStatus === 'resolved'"
+            class="vact-card p-4 rounded-2xl text-left hover:border-[#B8AE9A] transition"
+            :class="adminFeedbackFilterStatus === 'resolved' ? 'ring-2 ring-[#1F7A5C] ring-offset-1' : ''">
+            <div class="text-[11px] text-[#71717A] font-semibold uppercase tracking-wider">Đã xử lý</div>
+            <div class="text-2xl font-extrabold text-[#1F7A5C] font-mono tabular-nums mt-1" x-text="adminFeedbackSummary.status_counts?.resolved || 0"></div>
+            <div class="text-[11px] text-[#71717A] mt-0.5">Hoàn thành, không cần theo dõi</div>
+          </button>
+          <button type="button" @click="adminFeedbackFilterStatus = 'dismissed'" :aria-pressed="adminFeedbackFilterStatus === 'dismissed'"
+            class="vact-card p-4 rounded-2xl text-left hover:border-[#B8AE9A] transition"
+            :class="adminFeedbackFilterStatus === 'dismissed' ? 'ring-2 ring-[#52525B] ring-offset-1' : ''">
+            <div class="text-[11px] text-[#71717A] font-semibold uppercase tracking-wider">Đã bỏ qua</div>
+            <div class="text-2xl font-extrabold text-[#52525B] font-mono tabular-nums mt-1" x-text="adminFeedbackSummary.status_counts?.dismissed || 0"></div>
+            <div class="text-[11px] text-[#71717A] mt-0.5">Đóng / không xử lý tiếp</div>
+          </button>
+        </div>
+      </section>
 
       <!-- Feedbacks List & Filter -->
       <div class="vact-card rounded-2xl p-4 sm:p-6 space-y-4">
@@ -2982,6 +3079,17 @@
         </div>
       </div>
     </main>
+
+      <footer x-show="activeTab !== 'exam_room'" class="border-t border-[#E5E0D5]">
+        <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#71717A]">
+          <span class="font-mono">V-ACT Private Practice · Chuẩn ĐGNL ĐHQG TP.HCM 2026</span>
+          <a href="https://github.com/nhathuy2804/vact-web" target="_blank" rel="noopener noreferrer"
+            class="inline-flex items-center gap-1.5 font-semibold text-[#52525B] hover:text-[#C83228] underline underline-offset-4">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+            Mã nguồn: nhathuy2804/vact-web
+          </a>
+        </div>
+      </footer>
       </div> <!-- end flex-1 min-w-0 flex flex-col -->
     </div> <!-- end flex-1 flex w-full relative -->
 
@@ -3027,7 +3135,7 @@
     <div x-show="gateUnlocked && currentUser" x-cloak class="fixed bottom-5 right-5 z-40">
       <!-- Nút mở bong bóng -->
       <button x-show="!aiChatOpen" @click="openAiChat()"
-        class="vact-btn-lacquer flex items-center gap-2 px-4 py-3 rounded-full font-semibold text-sm shadow-xl border border-white/10">
+        class="vact-tutor-fab flex items-center gap-2 px-4 py-3 rounded-full font-semibold text-sm shadow-lg">
         <svg class="w-4 h-4 text-[#C83228]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z"/></svg>
         <span>Gia sư AI V-ACT</span>
       </button>
@@ -3904,6 +4012,43 @@
     </div>
   </dialog>
 
+  <!-- MODAL KẾT THÚC PHÒNG COOP: NỘP CẢ PHÒNG (CHẤM ĐIỂM) HAY LƯU NHÁP -->
+  <div x-show="coopEndModalOpen" x-cloak class="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-4 bg-[#18181B]/60 backdrop-blur-sm"
+    @click.self="coopEndModalOpen = false" @keydown.escape.window="coopEndModalOpen = false">
+    <div class="w-full max-w-md bg-[#FBF9F5] rounded-2xl border border-[#D0C8B8] shadow-2xl overflow-hidden p-5 sm:p-6 space-y-4"
+      role="dialog" aria-modal="true" aria-labelledby="coop-end-title">
+      <div class="space-y-1">
+        <h2 id="coop-end-title" class="text-base sm:text-lg font-bold text-[#18181B]">Kết thúc phòng Coop?</h2>
+        <p class="text-xs sm:text-sm text-[#52525B] leading-relaxed">Chọn cách kết thúc phòng. Hành động này không thể hoàn tác.</p>
+      </div>
+      <div class="space-y-2.5" role="radiogroup" aria-label="Cách kết thúc phòng">
+        <label class="flex gap-3 p-3.5 rounded-xl border cursor-pointer transition"
+          :class="coopEndChoice === 'submit' ? 'border-[#C83228] bg-[#FDF2F1]' : 'border-[#E5E0D5] bg-white hover:border-[#B8AE9A]'">
+          <input type="radio" value="submit" x-model="coopEndChoice" class="mt-0.5 accent-[#C83228]" />
+          <span class="min-w-0">
+            <span class="block font-bold text-sm text-[#18181B]">Nộp cả phòng &amp; chấm điểm</span>
+            <span class="block text-xs text-[#52525B] leading-relaxed mt-0.5">Ghi điểm phiếu dùng chung cho mọi thành viên vào Lịch sử/BXH. Nháp solo cũ đúng phạm vi này của từng người sẽ bị xóa.</span>
+          </span>
+        </label>
+        <label class="flex gap-3 p-3.5 rounded-xl border cursor-pointer transition"
+          :class="coopEndChoice === 'draft' ? 'border-[#B48327] bg-[#FBF6E9]' : 'border-[#E5E0D5] bg-white hover:border-[#B8AE9A]'">
+          <input type="radio" value="draft" x-model="coopEndChoice" class="mt-0.5 accent-[#B48327]" />
+          <span class="min-w-0">
+            <span class="block font-bold text-sm text-[#18181B]">Kết thúc không nộp (lưu nháp)</span>
+            <span class="block text-xs text-[#52525B] leading-relaxed mt-0.5">Không chấm điểm. Phiếu dùng chung hiện tại được lưu thành bài làm dở riêng cho từng thành viên để làm tiếp độc lập.</span>
+          </span>
+        </label>
+      </div>
+      <div class="flex justify-end items-center gap-2.5 pt-3 border-t border-[#E5E0D5]">
+        <button type="button" @click="coopEndModalOpen = false" :disabled="coopEnding"
+          class="vact-btn-ghost px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold">Hủy</button>
+        <button type="button" @click="confirmCoopEnd()" :disabled="coopEnding"
+          class="vact-btn-primary px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold disabled:opacity-50"
+          x-text="coopEnding ? 'Đang kết thúc…' : 'Xác nhận kết thúc'"></button>
+      </div>
+    </div>
+  </div>
+
   <!-- ===================================================================== -->
   <!-- LOGIC ỨNG DỤNG (ALPINE.JS + PDF.JS AUTO-CROP + KATEX)                 -->
   <!-- ===================================================================== -->
@@ -4005,6 +4150,7 @@
         isSavingPracticeToc: false,
         examSources: [],
         librarySourceFilter: 'ALL',
+        practiceSourceFilter: 'ALL',
         libraryRankFilter: 'ALL',
         practiceExamId: '',
         practiceParts: [
@@ -4107,6 +4253,9 @@
         dashboardLoading: false,
         dashboardError: '',
         coopRoom: null,
+        coopEndModalOpen: false,
+        coopEndChoice: 'submit',
+        coopEnding: false,
         coopReviewMode: false,
         coopRoomQuestions: [],
         coopMembers: [],
@@ -4132,6 +4281,10 @@
           { id: 'general', name: '⭐ Đánh giá chung & Tổng quan', desc: 'Nhận xét chung về hệ thống và độ hài lòng' }
         ],
         myFeedbacks: [],
+        myFeedbackUnreadCount: 0,
+        reviewAttemptId: null,
+        navProgrammaticBack: false,
+        drawerHistoryPushed: false,
         adminFeedbacks: [],
         // Loading States
         globalLoading: false,
@@ -4145,6 +4298,7 @@
           total_count: 0,
           average_rating: 5.0,
           pending_count: 0,
+          status_counts: { pending: 0, reviewed: 0, resolved: 0, dismissed: 0 },
           rating_counts: {},
           category_counts: {}
         },
@@ -4266,6 +4420,7 @@
         passwordError: '',
 
         async initApp() {
+          this.seedHistoryParents();
           // Seamless non-blocking Toast bridge overriding window.alert (Modern Web Guidance)
           window.alert = (msg) => {
             const text = String(msg || '');
@@ -4284,7 +4439,7 @@
           });
           window.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.sidebarOpen && window.innerWidth < 768) {
-              this.sidebarOpen = false;
+              this.toggleSidebar();
             }
             if (['exam_room', 'coop'].includes(this.activeTab) && this.whiteboardOpen && !this.whiteboardMinimized && this.selectedWhiteboardItemId) {
               if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -4319,8 +4474,8 @@
                 this.startTimerLoop();
               }
             });
-            window.addEventListener('popstate', () => {
-              this.applyRouteFromUrl(false);
+            window.addEventListener('popstate', (event) => {
+              this.handlePopState(event);
             });
             window.addEventListener('resize', () => {
               if (this.whiteboardOpen) this.resizeWhiteboardCanvas();
@@ -4391,7 +4546,7 @@
               // 2. Chạy tải ngầm các dữ liệu phụ không gây cản trở trải nghiệm ban đầu
               Promise.all([
                 this.loadStudyNotes(),
-                this.currentUser?.role === 'admin' ? this.loadAdminFeedbacks() : null
+                this.currentUser?.role === 'admin' ? this.loadAdminFeedbacks() : this.loadMyFeedbacks()
               ]).catch(() => {});
             } catch (e) {
               this.logout();
@@ -4404,10 +4559,69 @@
           }
         },
 
+        currentPath() {
+          return (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+        },
+
+        // Leveled history: descending actions push, same-level switches replace.
+        pushNavPath(path, stateObj = null) {
+          if (!path || this.currentPath() === path) return;
+          history.pushState(stateObj || { vactPath: path }, '', path);
+        },
+
+        replaceNavPath(path, stateObj = null) {
+          if (!path || this.currentPath() === path) return;
+          history.replaceState(stateObj || { vactPath: path }, '', path);
+        },
+
+        // Deep link as the first entry: seed parent entries below so Back goes up a level.
+        seedHistoryParents() {
+          if (this._historySeeded) return;
+          this._historySeeded = true;
+          const path = this.currentPath();
+          const chain = [];
+          let m;
+          if ((m = path.match(/^\/training\/book\/(\d+)\/toc\/(\d+)$/))) chain.push('/training', `/training/book/${m[1]}`);
+          else if ((m = path.match(/^\/training\/book\/(\d+)$/))) chain.push('/training');
+          else if (/^\/(?:coop\/)?room\/[A-Za-z0-9]+$/i.test(path)) chain.push('/coop');
+          else if (/^\/exam\/\d+$/.test(path)) chain.push('/');
+          else if (/^\/history\/\d+$/.test(path)) chain.push('/history');
+          else if (path === '/admin/users' || path === '/admin/settings') chain.push('/admin');
+          else if (path === '/library/section') chain.push('/');
+          if (!chain.length) return;
+          if (history.state && history.state.vactSeeded) return;
+          chain.forEach(p => history.pushState({ vactSeededParent: true }, '', p));
+          history.replaceState({ vactSeeded: true }, '', path);
+        },
+
+        setLibrarySubTab(sub) {
+          this.librarySubTab = sub;
+          this.replaceNavPath(this.tabToPath('library'));
+        },
+
+        toggleSidebar() {
+          const next = !this.sidebarOpen;
+          this.sidebarOpen = next;
+          if (next) {
+            // Mobile only (button is md:hidden): Back first closes the drawer.
+            this.drawerHistoryPushed = true;
+            history.pushState({ drawer: true }, '', window.location.pathname);
+          } else if (this.drawerHistoryPushed) {
+            this.drawerHistoryPushed = false;
+            history.back();
+          }
+        },
+
         tabToPath(tab, subTab = null) {
           if (tab === 'library') return this.librarySubTab === 'section' ? '/library/section' : '/';
           if (tab === 'practice') return '/library/section';
-          if (tab === 'practice_books') return '/training';
+          if (tab === 'practice_books') {
+            if (this.selectedPracticeBook && this.selectedTocEntry) {
+              return `/training/book/${this.selectedPracticeBook.id}/toc/${this.selectedTocEntry.id}`;
+            }
+            if (this.selectedPracticeBook) return `/training/book/${this.selectedPracticeBook.id}`;
+            return '/training';
+          }
           if (tab === 'coop') {
             if (this.coopRoom?.code) return '/room/' + encodeURIComponent(this.coopRoom.code);
             return '/coop';
@@ -4415,7 +4629,7 @@
           if (tab === 'dashboard') return '/dashboard';
           if (tab === 'mistakes') return '/mistakes';
           if (tab === 'study_notes') return '/study-notes';
-          if (tab === 'history') return '/history';
+          if (tab === 'history') return (this.reviewMode && this.reviewAttemptId) ? '/history/' + this.reviewAttemptId : '/history';
           if (tab === 'feedback') return '/feedback';
           if (tab === 'admin_feedback') return '/admin/feedback';
           if (tab === 'admin') {
@@ -4510,7 +4724,7 @@
             await this.applyRouteFromUrl(true);
             Promise.all([
               this.loadStudyNotes(),
-              this.currentUser?.role === 'admin' ? this.loadAdminFeedbacks() : null
+              this.currentUser?.role === 'admin' ? this.loadAdminFeedbacks() : this.loadMyFeedbacks()
             ]).catch(() => {});
           } catch (e) {
             this.authError = 'Không thể kết nối máy chủ.';
@@ -4530,9 +4744,7 @@
           this.currentUser = null;
           this.currentExam = null;
           this.activeTab = 'library';
-          if (window.location.pathname !== '/') {
-            history.pushState(null, '', '/');
-          }
+          this.replaceNavPath('/');
         },
 
         async switchTab(tab, updateUrl = true) {
@@ -4549,16 +4761,16 @@
               isDestructive: true
             });
             if (!confirmed) return;
-            await this.leaveCoopRoom(false);
+            await this.leaveCoopRoom(false, true);
           }
           this.sidebarOpen = false;
+          this.drawerHistoryPushed = false;
           this.activeTab = tab;
 
           if (updateUrl) {
-            const targetPath = this.tabToPath(tab);
-            if (window.location.pathname !== targetPath) {
-              history.pushState({ tab, subTab: this.adminSubTab }, '', targetPath);
-            }
+            // Same-level tab switch: replace, so Back goes up a level instead of
+            // walking through every tab ever visited.
+            this.replaceNavPath(this.tabToPath(tab), { tab, subTab: this.adminSubTab });
           }
 
           if (tab === 'library') await this.loadLibrary();
@@ -4568,7 +4780,7 @@
           if (tab === 'mistakes') await this.loadMistakes();
           if (tab === 'study_notes') await this.loadStudyNotes();
           if (tab === 'history') await this.loadSubmissions();
-          if (tab === 'feedback') await this.loadMyFeedbacks();
+          if (tab === 'feedback') { await this.loadMyFeedbacks(); await this.markMyFeedbacksSeen(); }
           if (tab === 'admin_feedback') await this.loadAdminFeedbacks();
           if (tab !== 'exam_room') this.clearStudySelection();
           if (tab === 'dashboard') await this.loadDashboard();
@@ -4581,15 +4793,88 @@
           if (sub === 'settings') this.loadAdminSettings();
           if (updateUrl && this.activeTab === 'admin') {
             const targetPath = sub === 'importer' ? '/admin' : '/admin/' + sub;
-            if (window.location.pathname !== targetPath) {
-              history.pushState({ tab: 'admin', subTab: sub }, '', targetPath);
-            }
+            this.pushNavPath(targetPath, { tab: 'admin', subTab: sub });
           }
         },
 
-        async applyRouteFromUrl(isInitial = false) {
+        async handlePopState(event) {
+          if (this.sidebarOpen && event?.state?.drawer) {
+            this.sidebarOpen = false;
+            this.drawerHistoryPushed = false;
+            return;
+          }
+          if (this.sidebarOpen) {
+            this.sidebarOpen = false;
+            this.drawerHistoryPushed = false;
+          }
+          // Serialize rapid Back taps so async guards/prompts never overlap.
+          this._popQueue = (this._popQueue || Promise.resolve()).then(() => this.applyRouteFromUrl(false, true));
+          return this._popQueue;
+        },
+
+        // Back/Forward guards: leaving an exam or coop room via browser Back must
+        // confirm + clean up exactly like the in-app exit buttons.
+        async guardPopLeave(path) {
+          const programmatic = this.navProgrammaticBack;
+          this.navProgrammaticBack = false;
+          const examIdInPath = path.match(/^\/exam\/(\d+)$/)?.[1];
+          const isSameExamPath = !!(examIdInPath && this.currentExam && Number(examIdInPath) === this.currentExam.id);
+          const roomMatch = path.match(/^\/(?:coop\/)?room\/([A-Za-z0-9]+)$/i);
+          const isSameRoomPath = !!(roomMatch && this.coopRoom?.code && roomMatch[1].toUpperCase() === String(this.coopRoom.code).toUpperCase());
+          if (this.activeTab === 'exam_room' && !isSameExamPath) {
+            if (this.reviewMode || this.examSubmitted) {
+              this.reviewMode = false;
+              this.reviewAttemptId = null;
+              this.examSubmitted = false;
+              this.currentExam = null;
+              this.userAnswers = {};
+              this.submissionResult = null;
+              this.examHighlights = {};
+              this.whiteboardStrokes = [];
+            } else if (this.currentExam) {
+              if (!programmatic) {
+                const ok = await this.confirmAction({
+                  title: 'Rời phòng thi?',
+                  message: 'Bài làm sẽ được lưu nháp và đồng hồ sẽ tạm dừng. Bạn có thể tiếp tục sau.\nBạn có muốn rời phòng thi?',
+                  confirmText: 'Lưu nháp & Rời đi',
+                  cancelText: 'Ở lại làm bài',
+                  isDestructive: false
+                });
+                if (!ok) {
+                  this.pushNavPath('/exam/' + this.currentExam.id, { tab: 'exam_room', examId: this.currentExam.id });
+                  return false;
+                }
+              }
+              await this.saveExamDraft({ syncServer: true, immediate: true });
+              this.practiceScope = 'full';
+              this.currentExam = null;
+            }
+            if (this.timerInterval) clearInterval(this.timerInterval);
+            this.timerInterval = null;
+          }
+          if (this.coopRoom && !isSameRoomPath) {
+            if (this.coopRoom.status === 'active' && !programmatic) {
+              const ok = await this.confirmAction({
+                title: 'Rời phòng Coop?',
+                message: 'Bạn đang ở trong phòng Coop. Rời giao diện này sẽ rời phòng và không còn nhận cập nhật trực tiếp. Tiếp tục?',
+                confirmText: 'Rời phòng',
+                isDestructive: true
+              });
+              if (!ok) {
+                this.pushNavPath('/room/' + encodeURIComponent(this.coopRoom.code), { tab: 'coop', roomCode: this.coopRoom.code });
+                return false;
+              }
+            }
+            await this.leaveCoopRoom(false, true);
+          }
+          return true;
+        },
+
+        async applyRouteFromUrl(isInitial = false, fromPop = false) {
           const rawPath = window.location.pathname || '/';
           const path = rawPath.replace(/\/+$/, '') || '/';
+
+          if (fromPop && !(await this.guardPopLeave(path))) return;
 
           // 1. Kiểm tra URL phòng thi Coop: /room/{code} hoặc /coop/room/{code}
           const roomMatch = path.match(/^\/(?:coop\/)?room\/([A-Za-z0-9]+)$/i);
@@ -4613,6 +4898,37 @@
               }
             } else {
               this.pendingRoutePath = path;
+            }
+            return;
+          }
+
+          // 2b. Sách / mục lục luyện tập: /training/book/{id}[/toc/{entryId}]
+          const trainingMatch = path.match(/^\/training\/book\/(\d+)(?:\/toc\/(\d+))?$/);
+          if (trainingMatch) {
+            if (!(this.token && this.gateUnlocked)) {
+              this.pendingRoutePath = path;
+              return;
+            }
+            await this.loadLibrary();
+            const book = this.practiceBooks.find(b => b.id === Number(trainingMatch[1])) || null;
+            this.selectedPracticeBook = book;
+            this.selectedTocEntry = (book && trainingMatch[2])
+              ? (book.toc.find(t => t.id === Number(trainingMatch[2])) || null)
+              : null;
+            await this.switchTab('practice_books', false);
+            return;
+          }
+
+          // 2c. Xem lại bài đã nộp: /history/{attemptId}
+          const reviewMatch = path.match(/^\/history\/(\d+)$/);
+          if (reviewMatch) {
+            if (!(this.token && this.gateUnlocked)) {
+              this.pendingRoutePath = path;
+              return;
+            }
+            const attemptId = Number(reviewMatch[1]);
+            if (!this.reviewMode || this.reviewAttemptId !== attemptId) {
+              await this.reviewSubmission(attemptId);
             }
             return;
           }
@@ -4660,7 +4976,11 @@
           };
 
           const targetTab = routeMap[path] || 'library';
-          if (targetTab !== this.activeTab || isInitial) {
+          if (fromPop && path === '/training') {
+            this.selectedPracticeBook = null;
+            this.selectedTocEntry = null;
+          }
+          if (targetTab !== this.activeTab || isInitial || (fromPop && targetTab === 'coop')) {
             await this.switchTab(targetTab, false);
           }
         },
@@ -4814,6 +5134,21 @@
           });
         },
 
+        // Đề cho tab "Luyện từng phần", lọc theo tag riêng của tab này.
+        filteredPracticeExams() {
+          return this.libraryExams().filter(ex => {
+            if (this.practiceSourceFilter === 'NONE' && ex.source_id) return false;
+            if (this.practiceSourceFilter !== 'ALL' && this.practiceSourceFilter !== 'NONE' && String(ex.source_id || '') !== String(this.practiceSourceFilter)) return false;
+            return true;
+          });
+        },
+
+        onPracticeSourceFilterChange() {
+          if (this.practiceExamId && !this.filteredPracticeExams().some(ex => String(ex.id) === String(this.practiceExamId))) {
+            this.practiceExamId = '';
+          }
+        },
+
         examSectionGroupCount(ex, group) {
           const sc = ex?.section_counts || {};
           if (group === 'LANG') return Number(sc['Tiếng Việt'] || 0) + Number(sc['Tiếng Anh'] || 0);
@@ -4859,20 +5194,43 @@
         openPracticeBook(bookId) {
           this.selectedPracticeBook = this.practiceBooks.find(b => b.id === bookId) || null;
           this.selectedTocEntry = null;
+          if (this.selectedPracticeBook) this.pushNavPath(`/training/book/${bookId}`);
         },
 
         closePracticeBook() {
+          const wasDeep = /^\/training\/book\/\d+/.test(this.currentPath());
           this.selectedPracticeBook = null;
           this.selectedTocEntry = null;
+          if (wasDeep) {
+            history.back();
+            setTimeout(() => {
+              if (/^\/training\/book\/\d+/.test(this.currentPath())) this.replaceNavPath('/training');
+            }, 300);
+          } else {
+            this.replaceNavPath('/training');
+          }
         },
 
         openPracticeToc(entryId) {
           if (!this.selectedPracticeBook) return;
           this.selectedTocEntry = this.selectedPracticeBook.toc.find(t => t.id === entryId) || null;
+          if (this.selectedTocEntry) {
+            this.pushNavPath(`/training/book/${this.selectedPracticeBook.id}/toc/${entryId}`);
+          }
         },
 
         closePracticeToc() {
+          const wasDeep = /\/toc\/\d+$/.test(this.currentPath());
+          const bookId = this.selectedPracticeBook?.id;
           this.selectedTocEntry = null;
+          if (wasDeep) {
+            history.back();
+            setTimeout(() => {
+              if (/\/toc\/\d+$/.test(this.currentPath()) && bookId) this.replaceNavPath(`/training/book/${bookId}`);
+            }, 300);
+          } else if (bookId) {
+            this.replaceNavPath(`/training/book/${bookId}`);
+          }
         },
 
         // Bài luyện trong mục đã chọn, kể cả các mục con (nhãn đầy đủ I.1 bao hàm I.1.a...).
@@ -5338,9 +5696,7 @@
           this.saveExamDraft({ syncServer: restoredFromLocal, immediate: restoredFromLocal });
 
           this.activeTab = 'exam_room';
-          if (window.location.pathname !== '/exam/' + examId) {
-            history.pushState({ tab: 'exam_room', examId }, '', '/exam/' + examId);
-          }
+          this.pushNavPath('/exam/' + examId, { tab: 'exam_room', examId });
           this.$nextTick(() => {
             this.renderAllMath();
             if (restoredDraft) this.applyStoredHighlights();
@@ -5663,7 +6019,19 @@
           if (this.timerInterval) clearInterval(this.timerInterval);
           this.timerInterval = null;
           this.practiceScope = 'full';
-          this.switchTab('library');
+          if (/^\/exam\/\d+$/.test(this.currentPath())) {
+            this.navProgrammaticBack = true;
+            history.back();
+            setTimeout(() => {
+              if (this.navProgrammaticBack) {
+                this.navProgrammaticBack = false;
+                this.currentExam = null;
+                this.switchTab('library');
+              }
+            }, 350);
+          } else {
+            this.switchTab('library');
+          }
         },
 
         scrollToQuestion(qNum) {
@@ -5814,9 +6182,7 @@
             this.activeTab = 'coop';
             if (this.coopRoom?.code) {
               const roomPath = '/room/' + encodeURIComponent(this.coopRoom.code);
-              if (window.location.pathname !== roomPath) {
-                history.pushState({ tab: 'coop', roomCode: this.coopRoom.code }, '', roomPath);
-              }
+              this.pushNavPath(roomPath, { tab: 'coop', roomCode: this.coopRoom.code });
             }
             this.startCoopPolling();
             this.$nextTick(() => this.renderAllMath());
@@ -6160,15 +6526,19 @@
           }
         },
 
-        async finishCoopRoom() {
-          if (!this.coopRoom) return;
-          const ok = await this.confirmAction({
-            title: 'Kết thúc phòng Coop?',
-            message: 'Kết thúc phòng và chấm điểm chung cho tất cả thành viên đã tham gia?',
-            confirmText: 'Kết thúc & Chấm điểm',
-            isDestructive: false
-          });
-          if (!ok) return;
+        async confirmCoopEnd() {
+          if (!this.coopRoom || this.coopEnding) return;
+          const choice = this.coopEndChoice;
+          this.coopEndModalOpen = false;
+          if (choice === 'draft') {
+            await this.finishCoopRoomDraft();
+          } else {
+            await this.submitCoopRoom();
+          }
+        },
+
+        async submitCoopRoom() {
+          this.coopEnding = true;
           this.showGlobalLoading('Đang kết thúc phòng…', 'Đang chấm điểm và tổng kết kết quả thi...');
           try {
             const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/finish`, { method: 'POST', headers: this.headers() });
@@ -6176,11 +6546,29 @@
             if (!resp.ok) return alert(data.detail || 'Không thể kết thúc phòng.');
             await this.pollCoopRoom();
           } finally {
+            this.coopEnding = false;
             this.hideGlobalLoading();
           }
         },
 
-        async leaveCoopRoom(confirmLeave = true) {
+        async finishCoopRoomDraft() {
+          this.coopEnding = true;
+          this.showGlobalLoading('Đang kết thúc phòng…', 'Đang lưu bài làm dở cho từng thành viên...');
+          try {
+            const resp = await fetch(`/api/coop/rooms/${this.coopRoom.id}/finish-draft`, { method: 'POST', headers: this.headers() });
+            const data = await resp.json();
+            if (!resp.ok) return alert(data.detail || 'Không thể kết thúc phòng.');
+            await this.pollCoopRoom();
+            if (typeof this.notifySuccess === 'function') {
+              this.notifySuccess(`Phòng đã kết thúc không nộp. Đã lưu nháp cho ${data.drafts_saved || 0} thành viên.`);
+            }
+          } finally {
+            this.coopEnding = false;
+            this.hideGlobalLoading();
+          }
+        },
+
+        async leaveCoopRoom(confirmLeave = true, skipPush = false) {
           if (!this.coopRoom) return;
           if (confirmLeave) {
             const ok = await this.confirmAction({
@@ -6195,8 +6583,17 @@
           this.stopCoopPolling();
           try { await fetch(`/api/coop/rooms/${roomId}/leave`, { method: 'POST', headers: this.headers() }); } catch (_) {}
           this.coopRoom = null; this.coopRoomQuestions = []; this.coopMembers = []; this.coopAnswers = {}; this.coopMessages = []; this.coopLastMessageId = 0;
-          if (window.location.pathname.startsWith('/room/') || window.location.pathname.startsWith('/coop/room/')) {
-            history.pushState({ tab: 'coop' }, '', '/coop');
+          if (!skipPush && (window.location.pathname.startsWith('/room/') || window.location.pathname.startsWith('/coop/room/'))) {
+            this.navProgrammaticBack = true;
+            history.back();
+            setTimeout(() => {
+              if (this.navProgrammaticBack) {
+                this.navProgrammaticBack = false;
+                this.replaceNavPath('/coop', { tab: 'coop' });
+              }
+            }, 350);
+          } else if (!skipPush) {
+            this.replaceNavPath('/coop', { tab: 'coop' });
           }
           if (confirmLeave) await this.loadCoopHome();
         },
@@ -7299,6 +7696,8 @@
             this.whiteboardQuestion = null;
 
             this.activeTab = 'exam_room';
+            this.reviewAttemptId = attemptId;
+            this.pushNavPath('/history/' + attemptId, { tab: 'history', reviewAttemptId: attemptId });
             window.scrollTo({ top: 0, behavior: 'smooth' });
 
             this.$nextTick(() => {
@@ -7312,14 +7711,27 @@
         },
 
         exitReviewMode() {
+          const wasReviewPath = /^\/history\/\d+$/.test(this.currentPath());
           this.reviewMode = false;
+          this.reviewAttemptId = null;
           this.examSubmitted = false;
           this.currentExam = null;
           this.userAnswers = {};
           this.submissionResult = null;
           this.examHighlights = {};
           this.whiteboardStrokes = [];
-          this.switchTab('history');
+          if (wasReviewPath) {
+            this.navProgrammaticBack = true;
+            history.back();
+            setTimeout(() => {
+              if (this.navProgrammaticBack) {
+                this.navProgrammaticBack = false;
+                this.switchTab('history');
+              }
+            }, 350);
+          } else {
+            this.switchTab('history');
+          }
         },
 
         async generateStudyNoteFromSelection() {
@@ -7940,6 +8352,7 @@
           this.packageImportWarnings = [];
           this.activeTab = 'admin';
           this.adminSubTab = 'importer';
+          this.replaceNavPath(this.tabToPath('admin', 'importer'));
           await this.loadExamSources();
           await this.loadPracticeBooks();
         },
@@ -7964,6 +8377,7 @@
           this.countsForRankingTouched = true;
           this.activeTab = 'admin';
           this.adminSubTab = 'importer';
+          this.replaceNavPath(this.tabToPath('admin', 'importer'));
         },
 
         async deleteExam(examId) {
@@ -8851,8 +9265,23 @@
             if (!resp.ok) return;
             const data = await resp.json();
             this.myFeedbacks = data.feedbacks || [];
+            this.myFeedbackUnreadCount = typeof data.unread_response_count === 'number'
+              ? data.unread_response_count
+              : this.myFeedbacks.filter(f => f.is_unread_response).length;
           } catch (e) {
             console.error('Lỗi tải danh sách góp ý của tôi:', e);
+          }
+        },
+
+        async markMyFeedbacksSeen() {
+          if (!this.myFeedbackUnreadCount) return;
+          try {
+            const resp = await fetch('/api/feedback/my/mark-seen', { method: 'POST', headers: this.headers() });
+            if (!resp.ok) return;
+            this.myFeedbackUnreadCount = 0;
+            await this.loadMyFeedbacks();
+          } catch (e) {
+            console.error('Lỗi đánh dấu phản hồi đã xem:', e);
           }
         },
 
@@ -8866,6 +9295,7 @@
               total_count: data.total_count || 0,
               average_rating: data.average_rating || 5.0,
               pending_count: data.pending_count || 0,
+              status_counts: data.status_counts || { pending: data.pending_count || 0, reviewed: 0, resolved: 0, dismissed: 0 },
               rating_counts: data.rating_counts || {},
               category_counts: data.category_counts || {}
             };
@@ -8899,7 +9329,7 @@
               headers: this.headers(),
               body: JSON.stringify({
                 status: fb.status,
-                admin_response: fb.admin_response
+                admin_response: fb._replyDraft !== undefined && fb._replyDraft !== null ? fb._replyDraft : fb.admin_response
               })
             });
             if (resp.ok) {
