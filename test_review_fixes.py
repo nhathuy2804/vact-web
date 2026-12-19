@@ -387,9 +387,13 @@ class ReviewFixesTests(unittest.TestCase):
         # Section practice: source/tag filter.
         self.assertIn('id="practice-source-filter"', html)
         self.assertIn("filteredPracticeExams()", html)
-        # Tutor FAB: translucent + global bottom scroll room.
+        # Tutor FAB: translucent + bottom scroll room in the content column only;
+        # sidebar is fixed so it never drifts with the extra scroll room.
         self.assertIn("vact-tutor-fab", html)
         self.assertIn("scroll-padding-bottom", html)
+        self.assertIn("#main-view-container { padding-bottom:", html)
+        self.assertIn("md:ml-[264px]", html)
+        self.assertNotIn("md:sticky", html)
         # GitHub repo links: topbar, gate page, sidebar footer, login page, page footer.
         self.assertGreaterEqual(html.count("https://github.com/nhathuy2804/vact-web"), 5)
         # Full/section sub-tab active state is no longer near-black lacquer.
