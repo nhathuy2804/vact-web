@@ -169,10 +169,6 @@
       font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
       -webkit-font-smoothing: antialiased;
     }
-    /* Extra end-of-scroll room ONLY in the right content column, so the last
-       content can scroll clear of the floating tutor button. The left sidebar
-       is fixed and must never drift with this padding. */
-    #main-view-container { padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px)); }
     input, textarea, select { caret-color: var(--vact-cinnabar); }
     button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
       outline: 2px solid var(--vact-cinnabar);
@@ -3083,6 +3079,10 @@
       </div>
     </main>
 
+      <!-- Extra scroll room above the footer: content can scroll clear of the
+           floating tutor button, while the footer stays flush with the page bottom. -->
+      <div aria-hidden="true" class="h-20 shrink-0"></div>
+
       <footer x-show="activeTab !== 'exam_room'" class="border-t border-[#E5E0D5]">
         <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#71717A]">
           <span class="font-mono">V-ACT Private Practice · Chuẩn ĐGNL ĐHQG TP.HCM 2026</span>
@@ -3135,7 +3135,7 @@
     <!-- =================================================================== -->
     <!-- BONG BÓNG CHAT AI TRỢ GIÚP (FLOATING AI TUTOR)                      -->
     <!-- =================================================================== -->
-    <div x-show="gateUnlocked && currentUser" x-cloak class="fixed bottom-5 right-5 z-40">
+    <div x-show="gateUnlocked && currentUser" x-cloak class="fixed right-5 z-40" style="bottom: calc(4rem + env(safe-area-inset-bottom, 0px))">
       <!-- Nút mở bong bóng -->
       <button x-show="!aiChatOpen" @click="openAiChat()"
         class="vact-tutor-fab flex items-center gap-2 px-4 py-3 rounded-full font-semibold text-sm shadow-lg">

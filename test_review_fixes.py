@@ -391,7 +391,11 @@ class ReviewFixesTests(unittest.TestCase):
         # sidebar is fixed so it never drifts with the extra scroll room.
         self.assertIn("vact-tutor-fab", html)
         self.assertIn("scroll-padding-bottom", html)
-        self.assertIn("#main-view-container { padding-bottom:", html)
+        # Blank scroll room sits between content and footer (footer flush at the
+        # page bottom); tutor FAB is raised into that blank so it never covers it.
+        self.assertNotIn("#main-view-container { padding-bottom:", html)
+        self.assertIn('aria-hidden="true" class="h-20 shrink-0"', html)
+        self.assertIn("bottom: calc(4rem + env(safe-area-inset-bottom, 0px))", html)
         self.assertIn("md:ml-[264px]", html)
         self.assertNotIn("md:sticky", html)
         # GitHub repo links: topbar, gate page, sidebar footer, login page, page footer.
