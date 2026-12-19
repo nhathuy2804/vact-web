@@ -449,6 +449,14 @@ class ReviewFixesTests(unittest.TestCase):
                     bad_async.append(node.name)
         self.assertEqual(bad_async, [])
 
+        # Raw migration DDL must stay PostgreSQL-compatible (Render), not just SQLite:
+        # TIMESTAMP exists in both dialects, DATETIME does not exist in PostgreSQL.
+        app_source = app_path.read_text(encoding="utf-8")
+        self.assertIn("ADD COLUMN responded_at TIMESTAMP NULL", app_source)
+        self.assertIn("ADD COLUMN student_seen_at TIMESTAMP NULL", app_source)
+        self.assertNotIn("ADD COLUMN responded_at DATETIME", app_source)
+        self.assertNotIn("ADD COLUMN student_seen_at DATETIME", app_source)
+
         html = (Path(__file__).resolve().parent / "templates" / "index.html").read_text(encoding="utf-8")
         self.assertIn('<meta name="robots" content="index,follow,max-image-preview:large" />', html)
         self.assertIn('<link rel="canonical" href="__PUBLIC_BASE_URL__/" />', html)

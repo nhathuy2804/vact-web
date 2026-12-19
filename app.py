@@ -445,10 +445,10 @@ def migrate_schema():
                 connection.execute(text("ALTER TABLE feedbacks ADD COLUMN question_number INTEGER NULL"))
         if "responded_at" not in feedback_columns:
             with engine.begin() as connection:
-                connection.execute(text("ALTER TABLE feedbacks ADD COLUMN responded_at DATETIME NULL"))
+                connection.execute(text("ALTER TABLE feedbacks ADD COLUMN responded_at TIMESTAMP NULL"))
         if "student_seen_at" not in feedback_columns:
             with engine.begin() as connection:
-                connection.execute(text("ALTER TABLE feedbacks ADD COLUMN student_seen_at DATETIME NULL"))
+                connection.execute(text("ALTER TABLE feedbacks ADD COLUMN student_seen_at TIMESTAMP NULL"))
     if "coop_rooms" in table_names:
         coop_columns = {column["name"] for column in inspector.get_columns("coop_rooms")}
         if "scope_name" not in coop_columns:
