@@ -149,6 +149,10 @@ class StudyNotesMarkdownTests(unittest.TestCase):
         self.assertIn("toggleExpandStudyNote(", html)
         self.assertIn("createNotePreviewMode", html)
         self.assertIn("autoResizeTextarea(", html)
+        # Collapsed preview must render Markdown (not raw x-text) and clamp to 2 lines.
+        self.assertIn('x-html="renderRichText(note.meaning_vi', html)
+        self.assertIn("vact-note-preview", html)
+        self.assertNotIn('x-text="studyNotePreview(note)"', html)
 
 
 if __name__ == "__main__":

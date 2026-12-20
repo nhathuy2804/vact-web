@@ -312,6 +312,10 @@
     .vact-note-markdown hr { border-color: #E5E0D5; margin: 0.6rem 0; }
     .vact-note-inline { max-width: none; }
     .vact-note-inline p { display: inline; margin: 0; }
+    /* Collapsed AI-note preview: render full Markdown, clamp visually to ~2 lines. */
+    .vact-note-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; max-height: 3.6em; }
+    .vact-note-preview :is(p, ul, ol, blockquote, h1, h2, h3, h4, pre, hr) { margin: 0; }
+    .vact-note-preview li { margin: 0; }
     .vact-autogrow-textarea {
       field-sizing: content;
       height: auto;
@@ -2211,7 +2215,7 @@
                   <h2 class="font-bold text-sm text-[#18181B] break-words prose-content vact-note-inline" x-html="renderRichText(note.expression)"></h2>
                   <span x-show="note.section" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#F3EFE6] text-[#52525B]" x-text="note.section"></span>
                 </div>
-                <p class="text-xs text-[#52525B] leading-relaxed" x-text="studyNotePreview(note)"></p>
+                <div class="text-xs text-[#52525B] leading-relaxed prose-content vact-note-markdown vact-note-preview" x-html="renderRichText(note.meaning_vi || '')"></div>
               </div>
               <button @click="toggleExpandStudyNote(note)"
                 class="shrink-0 px-3 py-1.5 rounded-lg border border-[#D0C8B8] bg-[#FBF9F5] hover:bg-[#F3EFE6] text-[#18181B] text-[11px] font-semibold transition"
@@ -6702,14 +6706,6 @@
           } finally {
             this.studyNotesLoading = false;
           }
-        },
-
-        studyNotePreview(note) {
-          const text = String(note.meaning_vi || '')
-            .replace(/[*_`>#~]+/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-          return text.length > 150 ? text.slice(0, 150).trimEnd() + '…' : text;
         },
 
         renderStudyNoteField(raw) {
