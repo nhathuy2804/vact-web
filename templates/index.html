@@ -3087,7 +3087,7 @@
            floating tutor button, while the footer stays flush with the page bottom. -->
       <div aria-hidden="true" class="h-20 shrink-0"></div>
 
-      <footer x-show="activeTab !== 'exam_room'" class="border-t border-[#E5E0D5]">
+      <footer id="site-footer" x-show="activeTab !== 'exam_room'" class="border-t border-[#E5E0D5]">
         <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-[#71717A]">
           <span class="font-mono">V-ACT Private Practice · Chuẩn ĐGNL ĐHQG TP.HCM 2026</span>
           <a href="https://github.com/nhathuy2804/vact-web" target="_blank" rel="noopener noreferrer"
@@ -3139,7 +3139,7 @@
     <!-- =================================================================== -->
     <!-- BONG BÓNG CHAT AI TRỢ GIÚP (FLOATING AI TUTOR)                      -->
     <!-- =================================================================== -->
-    <div x-show="gateUnlocked && currentUser" x-cloak class="fixed right-5 z-40" style="bottom: calc(4rem + env(safe-area-inset-bottom, 0px))">
+    <div id="tutor-fab-wrap" x-show="gateUnlocked && currentUser" x-cloak class="fixed right-5 z-40" style="bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px))">
       <!-- Nút mở bong bóng -->
       <button x-show="!aiChatOpen" @click="openAiChat()"
         class="vact-tutor-fab flex items-center gap-2 px-4 py-3 rounded-full font-semibold text-sm shadow-lg">
@@ -4055,6 +4055,30 @@
       </div>
     </div>
   </div>
+
+  <!-- Tutor FAB sits at the bottom-right corner; as the footer scrolls into
+       view it rises by exactly the footer's visible height, never covering it. -->
+  <script>
+    (function () {
+      var wrap = document.getElementById('tutor-fab-wrap');
+      var footer = document.getElementById('site-footer');
+      if (!wrap || !footer) return;
+      var ticking = false;
+      function update() {
+        ticking = false;
+        var rect = footer.getBoundingClientRect();
+        var visible = Math.max(0, Math.min(rect.height, window.innerHeight - rect.top));
+        wrap.style.transform = visible > 0 ? 'translateY(-' + visible + 'px)' : '';
+      }
+      function requestUpdate() {
+        if (!ticking) { ticking = true; requestAnimationFrame(update); }
+      }
+      window.addEventListener('scroll', requestUpdate, { passive: true });
+      window.addEventListener('resize', requestUpdate);
+      if ('ResizeObserver' in window) new ResizeObserver(requestUpdate).observe(footer);
+      update();
+    })();
+  </script>
 
   <!-- ===================================================================== -->
   <!-- LOGIC ỨNG DỤNG (ALPINE.JS + PDF.JS AUTO-CROP + KATEX)                 -->

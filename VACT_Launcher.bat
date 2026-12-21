@@ -156,6 +156,7 @@ function Get-ConfigRemoteType([string]$Remote) {
     if (-not (Test-Path $RcloneConf)) { return "" }
     $txt = Get-Content -LiteralPath $RcloneConf -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
     if (-not $txt) { return "" }
+    $txt = $txt.TrimStart([char[]]@([char]0xFEFF))
     $pattern = '(?ms)^\[' + [regex]::Escape($Remote) + '\]\s*\r?\n(.*?)(?=^\[|\z)'
     $match = [regex]::Match($txt, $pattern)
     if (-not $match.Success) { return "" }
@@ -1872,16 +1873,38 @@ function Stop-ServerAndPush {
     if ($null -ne $script:ServerProc -and (-not $script:ServerProc.HasExited)) {
         $lblStatus.Text = "Đang dừng máy chủ Web..."
         [System.Windows.Forms.Application]::DoEvents()
+        $stopped = $false
         try {
             Start-Process -FilePath "taskkill.exe" -ArgumentList "/PID $($script:ServerProc.Id) /T /F" -WindowStyle Hidden -Wait | Out-Null
-            $null = $script:ServerProc.WaitForExit(3000)
+            $stopped = $script:ServerProc.WaitForExit(5000)
         } catch {}
+        if (-not $stopped -and -not $script:ServerProc.HasExited) {
+            # Still running: pushing now would upload a stale/inconsistent DB.
+            $lblStatus.Text = "Chưa dừng được máy chủ Web, chưa đẩy dữ liệu lên Cloud."
+            [System.Windows.Forms.MessageBox]::Show("Chưa dừng được máy chủ Web nên chưa đẩy vact.db lên Cloud.`r`n`r`nHãy bấm 'Tắt Web' lại để thử tiếp. Dữ liệu vẫn còn trên máy này.", "Chưa tắt được Web", "OK", "Warning") | Out-Null
+            Refresh-UI
+            return
+        }
         $script:ServerProc = $null
     }
 
-    $hasCloud = Test-DriveReady
-    if ($hasCloud -and (Test-Path $DbFile)) {
-        $label = Get-StorageLabel $script:StorageMode
+    $label = Get-StorageLabel $script:StorageMode
+    if ($script:StorageMode -eq 'local') {
+        $progress.Style = "Continuous"
+        $progress.Value = 0
+        $lblStatus.Text = "Đã tắt máy chủ Web."
+    } elseif (-not (Test-DriveReady)) {
+        # Never silently skip the upload: say so, and how to push afterwards.
+        $progress.Style = "Continuous"
+        $progress.Value = 0
+        $lblStatus.Text = "Đã tắt máy chủ Web nhưng CHƯA đẩy lên Cloud (chưa đăng nhập $label)."
+        [System.Windows.Forms.MessageBox]::Show("Đã tắt Web nhưng chưa đẩy vact.db lên $label vì chưa đăng nhập Cloud.`r`n`r`nHãy đăng nhập ở bước 2 rồi bấm 'Đẩy vact.db lên Cloud'. Dữ liệu vẫn còn trên máy này.", "Chưa đẩy lên Cloud", "OK", "Warning") | Out-Null
+    } elseif (-not (Test-Path -LiteralPath $DbFile)) {
+        $progress.Style = "Continuous"
+        $progress.Value = 0
+        $lblStatus.Text = "Đã tắt máy chủ Web nhưng không tìm thấy vact.db để đẩy lên Cloud."
+        [System.Windows.Forms.MessageBox]::Show("Đã tắt Web nhưng không tìm thấy file:`r`n$DbFile`r`n`r`nNên chưa đẩy được lên $label. Hãy kiểm tra lại thư mục cài đặt.", "Không tìm thấy vact.db", "OK", "Error") | Out-Null
+    } else {
         $remoteDb = Get-CloudRemotePath 'vact.db'
         $progress.Style = "Marquee"
         $lblStatus.Text = "Đang gộp dữ liệu (SQLite WAL) trước khi tải lên $label..."
@@ -1893,23 +1916,31 @@ function Stop-ServerAndPush {
 
         $lblStatus.Text = "Đang đẩy vact.db lên $label..."
         [System.Windows.Forms.Application]::DoEvents()
-        $rc = Run-RcloneSync "copyto `"$DbFile`" `"$remoteDb`""
+        $res = Run-RcloneCapture "copyto `"$DbFile`" `"$remoteDb`""
         $progress.Style = "Continuous"
         $progress.Value = 0
 
-        if ($rc -ne 0) {
-            $lblStatus.Text = "Đã tắt máy chủ nhưng đồng bộ $label gặp lỗi (mã $rc). Dữ liệu vẫn còn trên máy."
-        } elseif ($walLeft) {
-            $lblStatus.Text = "Đã đẩy vact.db lên $label, nhưng WAL còn dữ liệu chưa gộp - nên kiểm tra lại."
-        } elseif (-not $checkpointOk) {
-            $lblStatus.Text = "Đã đẩy vact.db lên $label, nhưng không gộp được WAL - hãy kiểm tra lại dữ liệu."
+        if ($res.ExitCode -ne 0) {
+            $detail = ([string]$res.StdErr).Trim()
+            if (-not $detail) { $detail = ([string]$res.StdOut).Trim() }
+            if ($detail.Length -gt 600) { $detail = $detail.Substring(0, 600) + "..." }
+            $lblStatus.Text = "Đã tắt máy chủ nhưng đồng bộ $label gặp lỗi (mã $($res.ExitCode)). Dữ liệu vẫn còn trên máy."
+            [System.Windows.Forms.MessageBox]::Show("Không đẩy được vact.db lên $label (mã $($res.ExitCode)).`r`n`r`nChi tiết: $detail`r`n`r`nDữ liệu vẫn còn trên máy. Hãy kiểm tra đăng nhập Cloud rồi bấm 'Đẩy vact.db lên Cloud' để thử lại.", "Lỗi đẩy lên Cloud", "OK", "Error") | Out-Null
         } else {
-            $lblStatus.Text = "Đã tắt máy chủ và đồng bộ vact.db lên $label!"
+            $check = Test-RemoteFilePresent $remoteDb
+            if (-not $check.Exists) {
+                $detail = [string]$check.Detail
+                if ($detail.Length -gt 600) { $detail = $detail.Substring(0, 600) + "..." }
+                $lblStatus.Text = "Đã tắt máy chủ, rclone báo đã đẩy nhưng chưa xác minh được file trên $label."
+                [System.Windows.Forms.MessageBox]::Show("rclone báo đã tải vact.db lên $label nhưng chưa xác minh được file trên Cloud.`r`n`r`nChi tiết: $detail`r`n`r`nHãy kiểm tra lại trên $label trước khi dùng dữ liệu ở máy khác.", "Cần kiểm tra", "OK", "Warning") | Out-Null
+            } elseif ($walLeft) {
+                $lblStatus.Text = "Đã đẩy vact.db lên $label, nhưng WAL còn dữ liệu chưa gộp - nên kiểm tra lại."
+            } elseif (-not $checkpointOk) {
+                $lblStatus.Text = "Đã đẩy vact.db lên $label, nhưng không gộp được WAL - hãy kiểm tra lại dữ liệu."
+            } else {
+                $lblStatus.Text = "Đã tắt máy chủ và đồng bộ vact.db lên $label!"
+            }
         }
-    } else {
-        $progress.Style = "Continuous"
-        $progress.Value = 0
-        $lblStatus.Text = "Đã tắt máy chủ Web."
     }
     Update-AddressDisplay $false
     Refresh-UI

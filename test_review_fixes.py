@@ -392,10 +392,15 @@ class ReviewFixesTests(unittest.TestCase):
         self.assertIn("vact-tutor-fab", html)
         self.assertIn("scroll-padding-bottom", html)
         # Blank scroll room sits between content and footer (footer flush at the
-        # page bottom); tutor FAB is raised into that blank so it never covers it.
+        # page bottom). Tutor FAB rests at the bottom-right corner as before and
+        # rises by the footer's visible height as it scrolls in, never covering it.
         self.assertNotIn("#main-view-container { padding-bottom:", html)
         self.assertIn('aria-hidden="true" class="h-20 shrink-0"', html)
-        self.assertIn("bottom: calc(4rem + env(safe-area-inset-bottom, 0px))", html)
+        self.assertIn('id="site-footer"', html)
+        self.assertIn('id="tutor-fab-wrap"', html)
+        self.assertIn("bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px))", html)
+        self.assertIn("translateY(-' + visible + 'px)", html)
+        self.assertNotIn("bottom: calc(4rem + env(safe-area-inset-bottom, 0px))", html)
         self.assertIn("md:ml-[264px]", html)
         self.assertNotIn("md:sticky", html)
         # GitHub repo links: topbar, gate page, sidebar footer, login page, page footer.
