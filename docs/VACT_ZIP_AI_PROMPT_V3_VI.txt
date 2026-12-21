@@ -60,7 +60,7 @@ Với mọi lời giải có toán học:
 3. Viết lại công thức bằng LaTeX, không dùng ký tự font lỗi.
 4. So sánh công thức LaTeX đã viết với hình trang gốc lần cuối: giữ đúng dấu, thứ tự, điều kiện và đơn vị.
 5. Giữ giải thích bằng tiếng Việt rõ ràng, xuống dòng hợp lý; không nối các dòng công thức thành một chuỗi khó đọc.
-6. Nếu không đọc chắc một ký hiệu, không đoán. Ghi rõ `NEEDS_REVIEW` trong báo cáo và không đưa lời giải đó vào gói chính thức cho đến khi xác minh.
+6. Nếu không đọc chắc một ký hiệu, không đoán. Đặt `needs_review: true` kèm `quality_note` cụ thể cho câu đó ngay trong questions.json (nếu chỉ lời giải chưa chắc: `explanation_needs_review: true`), đồng thời ghi rõ `NEEDS_REVIEW` trong báo cáo; không đưa lời giải đó vào gói chính thức cho đến khi xác minh.
 
 Định dạng:
 - Công thức inline: `\( ... \)` hoặc `$...$`.
@@ -127,11 +127,13 @@ questions.json:
       "explanation": "Lời giải đã được đọc lại từ ảnh trang gốc và chuẩn hóa LaTeX",
       "image_file": "images/question_061.webp",
       "explanation_source": "solution_pdf_visual_reconstruction",
-      "explanation_needs_review": false
+      "explanation_needs_review": false,
+      "needs_review": false,
+      "quality_note": ""
     }
   ]
 }
-Trường image_file, explanation_source và explanation_needs_review là tùy chọn theo nội dung. Không khai báo file ảnh không tồn tại.
+Trường image_file, explanation_source và explanation_needs_review là tùy chọn theo nội dung. Không khai báo file ảnh không tồn tại. Hai trường "needs_review" (bool) và "quality_note" (chuỗi) dùng cho câu chưa xác minh: BẮT BUỘC đặt "needs_review": true ngay trong questions.json kèm "quality_note" ghi rõ phần chưa chắc và trang nguồn mỗi khi một câu chưa xác minh được (ký hiệu/công thức chưa đọc chắc, ảnh chưa chắc thuộc câu, đáp án chưa có căn cứ, lời giải dựng lại chưa đối chiếu đủ thì đặt riêng "explanation_needs_review": true). Đây là tín hiệu máy mà importer trên web đọc để gắn cờ NEEDS_REVIEW và lọc các câu cần rà soát; ghi trong QUALITY_REPORT.txt/NEEDS_REVIEW.md chỉ là bổ sung, không thay thế. Câu còn needs_review không được xuất như câu đã xác minh.
 
 IMAGE_AUDIT.csv tối thiểu có các cột:
 question_numbers,filename,source_pdf,source_page,bbox_normalized,region_type,status,notes
@@ -178,7 +180,7 @@ I. CHUẨN HÓA CÔNG THỨC VÀ CHỐNG LỖI HIỂN THỊ (BỔ SUNG V3)
    - stem: `Một màng cảm biến có diện tích \(S=2{,}0\,\mathrm{cm}^2\) chịu tác dụng của lực \(F=10\,\mathrm{N}\). Tính áp suất tác dụng lên màng cảm biến.`
    - explanation: `Đổi diện tích: \[S=2{,}0\,\mathrm{cm}^2=2{,}0\times10^{-4}\,\mathrm{m}^2.\] Áp suất: \[p=\frac{F}{S}=\frac{10}{2{,}0\times10^{-4}}=5{,}0\times10^4\,\mathrm{Pa}.\] Chọn B.`
 5. Phải kiểm tra ít nhất một lần bằng cách render chính chuỗi stem/explanation thành HTML/KaTeX/MathJax hoặc kiểm tra tương đương bằng validator. Nếu chỉ kiểm tra chuỗi JSON mà chưa render, báo cáo phải ghi `RENDER_NOT_VISUALLY_TESTED`.
-6. Không tự sửa biểu thức mà không đối chiếu ảnh trang. Với ký hiệu không đọc được, gắn `NEEDS_REVIEW` và không xuất như câu đã xác minh.
+6. Không tự sửa biểu thức mà không đối chiếu ảnh trang. Với ký hiệu không đọc được, đặt `needs_review: true` + `quality_note` trong questions.json và không xuất như câu đã xác minh.
 
 J. LƯU Ý VỀ CÔNG CỤ VÀ KHẢ NĂNG NỀN TẢNG
 1. Một mô hình có thể đọc ảnh nhưng không có runtime để lưu file/crop/zip. Không được đánh đồng Vision với khả năng thao tác filesystem.

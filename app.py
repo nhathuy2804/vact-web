@@ -1265,6 +1265,14 @@ def parse_vact_exam_package(zip_bytes: bytes) -> dict:
             question["explanation"] = str(question.get("explanation") or "")
 
             issues = audit_question_quality(question, source_mode="combined")
+            # Honor review flags the package itself declares: the audit above only
+            # sees structural/formatting defects, so an unverified-but-complete
+            # question would otherwise lose its NEEDS_REVIEW marking here.
+            declared_note = str(question.get("quality_note") or "").strip()[:300]
+            if question.get("needs_review") is True:
+                issues.append(f"Gói tự khai cần rà soát (needs_review)" + (f": {declared_note}" if declared_note else ""))
+            if question.get("explanation_needs_review") is True:
+                issues.append("Gói tự khai lời giải cần rà soát (explanation_needs_review)")
             question["quality_issues"] = issues
             question["needs_review"] = bool(issues)
             preview_questions.append(question)

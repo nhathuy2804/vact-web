@@ -315,6 +315,36 @@ class ZipImportAndRankingTests(unittest.TestCase):
         self.assertEqual(vact_app._converted_score_300(0, 134), 0)
         self.assertEqual(vact_app._converted_score_300(10, 0), 0)
 
+    def test_preview_honors_package_declared_needs_review_flags(self):
+        # Structurally clean questions whose package declares review flags must
+        # stay flagged in preview so the NEEDS_REVIEW filter can find them.
+        q_declared = _make_question(1, "Tiếng Việt")
+        q_declared["needs_review"] = True
+        q_declared["quality_note"] = "Công thức trên ảnh gốc chưa đọc chắc"
+        q_expl = _make_question(2, "Tiếng Việt")
+        q_expl["explanation_needs_review"] = True
+        q_clean = _make_question(3, "Tiếng Việt")
+        q_note_only = _make_question(4, "Tiếng Việt")
+        q_note_only["quality_note"] = "Ghi chú định dạng thông thường"
+        zip_bytes = _make_zip_bytes(
+            {"format": "vact-exam-package", "version": 1, "title": "Đề khai cờ rà soát", "total_questions": 4},
+            [q_declared, q_expl, q_clean, q_note_only],
+        )
+        prev = self.client.post(
+            "/api/admin/exams/import-package/preview",
+            headers={**self.admin_headers, "Content-Type": "application/zip"},
+            content=zip_bytes,
+        )
+        self.assertEqual(prev.status_code, 200, prev.text)
+        pdata = prev.json()
+        by_number = {q["number"]: q for q in pdata["exam"]["questions"]}
+        self.assertTrue(by_number[1]["needs_review"])
+        self.assertTrue(any("needs_review" in i or "Công thức" in i for i in by_number[1]["quality_issues"]))
+        self.assertTrue(by_number[2]["needs_review"])
+        self.assertFalse(by_number[3]["needs_review"])
+        self.assertFalse(by_number[4]["needs_review"])  # quality_note alone is not a review flag
+        self.assertTrue(any("Câu 1" in w and "Câu 2" in w for w in pdata["confirmation_warnings"]))
+
     def test_plugin_validator_accepts_standalone_section_zip(self):
         validator = Path(
             os.environ.get(
