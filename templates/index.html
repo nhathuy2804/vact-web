@@ -332,6 +332,7 @@
     @media (min-width: 1024px) {
       .exam-palette-groups { display: block !important; }
       .exam-palette-grid { display: grid !important; }
+      .exam-palette-legend { display: grid !important; }
     }
     @media (max-width: 640px) {
       input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px; }
@@ -1613,8 +1614,72 @@
     <!-- TAB 2: PHÒNG LÀM BÀI & XEM ĐÁP ÁN CHI TIẾT                          -->
     <!-- =================================================================== -->
     <div x-show="activeTab === 'exam_room'" class="flex-1 flex flex-col bg-[#F3EFE6]">
+      <!-- Start / Pause Overlay (khóa nền, không áp dụng cho Coop & Review) -->
+      <div id="exam-start-pause-overlay" x-show="examOverlayActive()" x-cloak
+        x-effect="document.documentElement.classList.toggle('overflow-hidden', examOverlayActive()); document.body.classList.toggle('overflow-hidden', examOverlayActive())"
+        @wheel.prevent @touchmove.prevent
+        class="fixed inset-0 z-[65] flex items-center justify-center p-4 bg-[#18181B]/55 backdrop-blur-sm">
+        <div role="dialog" aria-modal="true" aria-labelledby="exam-overlay-title"
+          class="bg-[#FBF9F5] border border-[#E5E0D5] rounded-2xl max-w-lg w-full p-6 sm:p-8 text-center">
+          <div class="w-12 h-12 mx-auto rounded-xl bg-[#18181B] text-[#FBF9F5] flex items-center justify-center mb-4">
+            <svg x-show="!examStarted" class="w-6 h-6 text-[#C83228]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            <svg x-show="examStarted" class="w-6 h-6 text-[#B48327]" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M6 4a1 1 0 011 1v10a1 1 0 11-2 0V5a1 1 0 011-1zm8 0a1 1 0 011 1v10a1 1 0 11-2 0V5a1 1 0 011-1z" clip-rule="evenodd"/></svg>
+          </div>
+          <h2 id="exam-overlay-title" class="text-xl sm:text-2xl font-bold text-[#18181B] leading-snug"
+            x-text="examStarted ? 'Đã tạm dừng làm bài' : (currentExam?.title || 'Sẵn sàng làm bài')"></h2>
+          <p class="text-xs sm:text-sm text-[#52525B] mt-1.5"
+            x-text="examStarted ? 'Đồng hồ đang dừng. Bấm tiếp tục để quay lại bài thi.' : ((examMode === 'countdown' ? 'Đếm ngược chuẩn phòng thi' : 'Đếm lên tự luyện') + (practiceScope !== 'full' ? ' · ' + practiceScope : ''))"></p>
+
+          <!-- Chế độ Bắt đầu -->
+          <div x-show="!examStarted" class="mt-5 space-y-3">
+            <div class="grid grid-cols-3 gap-2 text-center">
+              <div class="bg-white border border-[#E5E0D5] rounded-xl p-3">
+                <div class="text-[11px] font-semibold text-[#52525B]">Số câu</div>
+                <div class="text-base font-bold font-mono tabular-nums text-[#18181B] mt-0.5" x-text="currentExam?.questions?.length || 0"></div>
+              </div>
+              <div class="bg-white border border-[#E5E0D5] rounded-xl p-3">
+                <div class="text-[11px] font-semibold text-[#52525B]" x-text="examMode === 'countdown' ? 'Thời gian' : 'Đã làm'"></div>
+                <div class="text-base font-bold font-mono tabular-nums text-[#18181B] mt-0.5" x-text="examMode === 'countdown' ? formatTime(timerSeconds) : (examAnsweredCount() + '/' + (currentExam?.questions?.length || 0))"></div>
+              </div>
+              <div class="bg-white border border-[#E5E0D5] rounded-xl p-3">
+                <div class="text-[11px] font-semibold text-[#52525B]">Phân vân</div>
+                <div class="text-base font-bold font-mono tabular-nums text-[#8E6518] mt-0.5" x-text="bookmarkedQuestions.length"></div>
+              </div>
+            </div>
+            <p class="text-xs text-[#52525B] bg-white border border-[#E5E0D5] rounded-xl px-3.5 py-2.5 text-left leading-relaxed">
+              Đồng hồ chỉ bắt đầu chạy khi bạn bấm <strong>Bắt đầu làm bài</strong>. Bạn có thể tạm dừng bất cứ lúc nào hoặc đánh dấu <strong>Phân vân</strong> để lọc xem lại.
+            </p>
+          </div>
+
+          <!-- Chế độ Tạm dừng -->
+          <div x-show="examStarted" class="mt-5 grid grid-cols-3 gap-2 text-center">
+            <div class="bg-white border border-[#E5E0D5] rounded-xl p-3">
+              <div class="text-[11px] font-semibold text-[#52525B]" x-text="examMode === 'countdown' ? 'Còn lại' : 'Đã trôi qua'"></div>
+              <div class="text-base font-bold font-mono tabular-nums text-[#18181B] mt-0.5" x-text="formatTime(timerSeconds)"></div>
+            </div>
+            <div class="bg-white border border-[#E5E0D5] rounded-xl p-3">
+              <div class="text-[11px] font-semibold text-[#52525B]">Đã trả lời</div>
+              <div class="text-base font-bold font-mono tabular-nums text-[#1F7A5C] mt-0.5" x-text="examAnsweredCount() + '/' + (currentExam?.questions?.length || 0)"></div>
+            </div>
+            <div class="bg-white border border-[#E5E0D5] rounded-xl p-3">
+              <div class="text-[11px] font-semibold text-[#52525B]">Phân vân</div>
+              <div class="text-base font-bold font-mono tabular-nums text-[#8E6518] mt-0.5" x-text="bookmarkedQuestions.length"></div>
+            </div>
+          </div>
+
+          <div class="mt-6 flex flex-col gap-2">
+            <button type="button" @click="startOrResumeExam()"
+              class="w-full py-3 px-5 rounded-xl bg-[#C83228] hover:bg-[#A8261E] text-[#FBF9F5] font-semibold text-sm sm:text-base transition"
+              x-text="examStarted ? 'Tiếp tục làm bài' : (examAnsweredCount() > 0 ? 'Tiếp tục bài làm' : 'Bắt đầu làm bài')"></button>
+            <button type="button" @click="exitExamRoom()"
+              class="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-[#F3EFE6] text-[#52525B] border border-[#D0C8B8] font-semibold text-xs sm:text-sm transition"
+              x-text="examStarted ? 'Lưu nháp & Rời phòng thi' : 'Quay lại thư viện'"></button>
+          </div>
+        </div>
+      </div>
+
       <!-- Sticky Top Wrapper: Review Banner + Top Bar stacked cleanly without overlapping -->
-      <div class="sticky top-0 z-30">
+      <div class="sticky top-0 z-30" :inert="examOverlayActive()" :aria-hidden="examOverlayActive() ? 'true' : null">
         <!-- Review Banner khi xem lại bài từ Lịch sử -->
         <div x-show="reviewMode" x-cloak class="bg-[#18181B] text-[#FBF9F5] border-b border-[#27272A] px-3 sm:px-4 py-2 shadow-sm">
           <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
@@ -1644,7 +1709,7 @@
                   <p class="text-[11px] sm:text-xs text-[#71717A] flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <span class="hidden sm:inline" x-text="examMode === 'countdown' ? 'Đếm ngược chuẩn phòng thi' : 'Đếm lên tự luyện'"></span>
                     <span x-show="practiceScope !== 'full'" class="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#FDF2F1] text-[#C83228] border border-[#F3C5C0] font-semibold text-[10px]" x-text="practiceScope"></span>
-                    <span>Đã chọn: <strong class="font-mono tabular-nums text-[#C83228]" x-text="Object.keys(userAnswers).length + '/' + (currentExam?.questions?.length || 0)"></strong></span>
+                    <span>Đã chọn: <strong class="font-mono tabular-nums text-[#C83228]" x-text="examAnsweredCount() + '/' + (currentExam?.questions?.length || 0)"></strong></span>
                   </p>
                 </div>
               </div>
@@ -1654,6 +1719,11 @@
                   :class="examSubmitted ? 'bg-[#EDF7F2] text-[#1F7A5C] border-[#BBE2CF]' : (examMode === 'countdown' && timerSeconds < 300 ? 'bg-[#FDF2F1] text-[#C83228] border-[#C83228] animate-pulse' : 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]')"
                   x-text="formatTime(timerSeconds)">
                 </div>
+                <button x-show="!examSubmitted && !reviewMode && examStarted" type="button" @click="pauseExam()"
+                  class="px-2 py-1.5 rounded-lg bg-[#FBF6E9] hover:bg-[#F3EFE6] text-[#8E6518] border border-[#D9B873] text-xs font-semibold transition inline-flex items-center justify-center shrink-0"
+                  title="Tạm dừng làm bài" aria-label="Tạm dừng làm bài">
+                  <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M6 4a1 1 0 011 1v10a1 1 0 11-2 0V5a1 1 0 011-1zm8 0a1 1 0 011 1v10a1 1 0 11-2 0V5a1 1 0 011-1z" clip-rule="evenodd"/></svg>
+                </button>
                 <button x-show="!examSubmitted" @click="submitExam()"
                   class="px-2.5 py-1.5 rounded-lg bg-[#1F7A5C] hover:bg-[#176148] text-white text-xs font-semibold transition whitespace-nowrap">
                   Nộp bài
@@ -1675,6 +1745,10 @@
               <button @click="sectionFilter = 'SCI'"
                 :class="sectionFilter === 'SCI' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
                 class="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border transition whitespace-nowrap">P3: Tư duy KH</button>
+              <button x-show="!reviewMode" @click="showBookmarkedOnly = !showBookmarkedOnly" :aria-pressed="showBookmarkedOnly"
+                :class="showBookmarkedOnly ? 'bg-[#FBF6E9] text-[#8E6518] border-[#D9B873]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
+                class="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border transition whitespace-nowrap"
+                title="Chỉ hiện các câu đã đánh dấu Phân vân">Chỉ câu phân vân (<span class="font-mono tabular-nums" x-text="bookmarkedQuestions.length"></span>)</button>
             </div>
 
             <!-- Desktop Đồng hồ & Nút nộp bài -->
@@ -1689,6 +1763,12 @@
                 :class="examSubmitted ? 'bg-[#EDF7F2] text-[#1F7A5C] border-[#BBE2CF]' : (examMode === 'countdown' && timerSeconds < 300 ? 'bg-[#FDF2F1] text-[#C83228] border-[#C83228] animate-pulse' : 'bg-[#18181B] text-[#FBF9F5] border-[#18181B]')"
                 x-text="formatTime(timerSeconds)">
               </div>
+              <button x-show="!examSubmitted && !reviewMode && examStarted" type="button" @click="pauseExam()"
+                class="px-3 py-1.5 rounded-xl bg-[#FBF6E9] hover:bg-[#F3EFE6] text-[#8E6518] border border-[#D9B873] text-xs font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                title="Tạm dừng làm bài">
+                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M6 4a1 1 0 011 1v10a1 1 0 11-2 0V5a1 1 0 011-1zm8 0a1 1 0 011 1v10a1 1 0 11-2 0V5a1 1 0 011-1z" clip-rule="evenodd"/></svg>
+                <span>Tạm dừng</span>
+              </button>
               <button x-show="!examSubmitted" @click="submitExam()"
                 class="px-4 py-2 rounded-xl bg-[#1F7A5C] hover:bg-[#176148] text-white text-sm font-semibold transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
@@ -1701,6 +1781,14 @@
               </button>
             </div>
           </div>
+        </div>
+        <!-- Tiến độ làm bài (dưới thanh điều khiển dính) -->
+        <div class="h-1 bg-[#E5E0D5]">
+          <div role="progressbar" aria-label="Tiến độ làm bài" aria-valuemin="0" aria-valuemax="100"
+            :aria-valuenow="examProgressPercent()"
+            :class="examSubmitted ? 'bg-[#1F7A5C]' : 'bg-[#C83228]'"
+            class="h-full transition-all duration-300"
+            :style="`width: ${examProgressPercent()}%`"></div>
         </div>
       </div>
 
@@ -1734,15 +1822,20 @@
             </template>
           </div>
         </div>
+        <div x-show="!reviewMode && bookmarkedQuestions.length > 0" class="mt-3 bg-[#FBF6E9] border border-[#D9B873] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          <p class="text-sm text-[#8E6518]">Bạn đã đánh dấu phân vân: <strong class="font-mono tabular-nums" x-text="bookmarkedQuestions.length"></strong> câu</p>
+          <button type="button" @click="showBookmarkedOnly = !showBookmarkedOnly" class="px-3 py-1.5 rounded-xl border border-[#D9B873] bg-white hover:bg-[#F3EFE6] text-[#8E6518] text-xs font-semibold transition whitespace-nowrap shrink-0" x-text="showBookmarkedOnly ? 'Hiện tất cả câu hỏi' : 'Chỉ hiện câu phân vân'"></button>
+        </div>
       </div>
 
-      <!-- Bố cục 2 cột: Danh sách Câu hỏi (Trái) + Bảng Palette 120 câu (Phải) -->
-      <div class="exam-layout max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 flex-1">
-        <!-- Cột Câu hỏi (8/12) -->
-        <div class="lg:col-span-8 space-y-5" id="exam-questions-container"
+      <!-- Bố cục 2 cột: Danh sách Câu hỏi (Trái, 9/12) + Bảng Palette (Phải, 3/12) -->
+      <div class="exam-layout max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 flex-1"
+        :inert="examOverlayActive()" :aria-hidden="examOverlayActive() ? 'true' : null">
+        <!-- Cột Câu hỏi (9/12) -->
+        <div class="lg:col-span-9 space-y-5" id="exam-questions-container"
           @mouseup="captureStudyTextSelection()" @touchend="captureStudyTextSelection()">
           <template x-for="(q, idx) in filteredExamQuestions()" :key="q.number">
-            <div :id="'q-card-' + q.number" class="bg-white rounded-2xl p-4 sm:p-6 border border-[#E5E0D5] space-y-4">
+            <div :id="'q-card-' + q.number" :class="bookmarkedQuestions.includes(q.number) ? 'border-[#D9B873] ring-1 ring-[#D9B873]' : ''" class="bg-white rounded-2xl p-4 sm:p-6 border border-[#E5E0D5] space-y-4">
 
               <!-- Đoạn thông tin / Đọc hiểu dùng chung (nếu có) -->
               <div x-show="q.passage && shouldShowPassage(q, idx)"
@@ -1833,10 +1926,14 @@
 
             </div>
           </template>
+          <div x-show="currentExam && filteredExamQuestions().length === 0" class="bg-white rounded-2xl border border-[#E5E0D5] p-6 text-center space-y-3">
+            <p class="text-sm font-semibold text-[#52525B]" x-text="showBookmarkedOnly ? 'Không có câu phân vân nào trong bộ lọc hiện tại.' : 'Không có câu hỏi trong bộ lọc này.'"></p>
+            <button type="button" x-show="showBookmarkedOnly" @click="showBookmarkedOnly = false" class="px-3 py-1.5 rounded-lg bg-[#FBF6E9] hover:bg-[#F3EFE6] text-[#8E6518] border border-[#D9B873] text-xs font-semibold transition">Hiện tất cả câu hỏi</button>
+          </div>
         </div>
 
-        <!-- Cột Bảng câu hỏi (Palette 4/12) -->
-        <div class="lg:col-span-4 exam-palette-wrapper">
+        <!-- Cột Bảng câu hỏi (Palette 3/12) -->
+        <div class="lg:col-span-3 exam-palette-wrapper">
           <div class="bg-white rounded-2xl p-3.5 sm:p-5 border border-[#E5E0D5] sticky top-20">
             <div class="flex items-center justify-between gap-2 mb-3">
               <h3 class="font-bold text-xs sm:text-sm text-[#18181B]">Phiếu trả lời (<span class="font-mono tabular-nums" x-text="currentExam?.questions?.length || 0"></span> câu)</h3>
@@ -1853,7 +1950,7 @@
                     <h4 class="text-[11px] font-bold uppercase tracking-wider text-[#71717A]" x-text="group.name"></h4>
                     <span class="text-[11px] font-mono tabular-nums text-[#71717A]" x-text="Object.keys(userAnswers).filter(n => group.questions.some(q => String(q.number) === String(n))).length + '/' + group.questions.length"></span>
                   </div>
-                  <div class="exam-palette-grid grid grid-cols-8 sm:grid-cols-10 lg:grid-cols-6 gap-1.5">
+                  <div class="exam-palette-grid grid grid-cols-8 sm:grid-cols-10 lg:grid-cols-5 gap-1.5">
                     <template x-for="q in group.questions" :key="q.number">
                       <button @click="scrollToQuestion(q.number)" :class="getPaletteButtonStyle(q)" class="h-8 sm:h-9 rounded-lg text-[11px] sm:text-xs font-mono tabular-nums font-bold border transition flex items-center justify-center relative">
                         <span x-text="q.number"></span>
@@ -1863,6 +1960,13 @@
                   </div>
                 </section>
               </template>
+            </div>
+            <div x-show="examPaletteExpanded" class="exam-palette-legend mt-4 pt-3 border-t border-[#E5E0D5] grid grid-cols-2 gap-1.5 text-[11px] text-[#52525B]">
+              <div class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-[#FBF9F5] border border-[#E5E0D5] shrink-0"></span> Chưa làm</div>
+              <div x-show="!examSubmitted" class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-[#C83228] shrink-0"></span> Đã chọn</div>
+              <div x-show="examSubmitted" class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-[#1F7A5C] shrink-0"></span> Đúng</div>
+              <div x-show="examSubmitted" class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-[#C83228] shrink-0"></span> Sai / bỏ trống</div>
+              <div class="flex items-center gap-1.5 col-span-2"><span class="relative w-3 h-3 rounded bg-[#FBF9F5] border border-[#E5E0D5] shrink-0"><span class="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#B48327] ring-1 ring-white"></span></span> Phân vân (<span class="font-mono tabular-nums font-bold text-[#8E6518]" x-text="bookmarkedQuestions.length"></span>)</div>
             </div>
           </div>
         </div>
@@ -4200,6 +4304,7 @@
         currentExam: null,
         examMode: 'countdown',
         sectionFilter: 'ALL',
+        showBookmarkedOnly: false,
         examPaletteExpanded: false,
         userAnswers: {},
         bookmarkedQuestions: [],
@@ -4215,6 +4320,8 @@
         reauthForm: { gate_password: '', username: '', password: '' },
         pendingSubmitAuto: false,
         examSubmitted: false,
+        examStarted: false,
+        examPaused: false,
         isSubmitting: false,
         autoSubmitFailed: false,
         submissionResult: null,
@@ -4501,7 +4608,7 @@
               }
             });
             window.addEventListener('pageshow', (event) => {
-              if (event.persisted && this.currentExam && !this.examSubmitted && this.activeTab === 'exam_room') {
+              if (event.persisted && this.currentExam && !this.examSubmitted && !this.reviewMode && this.examStarted && !this.examPaused && this.activeTab === 'exam_room') {
                 this.startTimerLoop();
               }
             });
@@ -5588,6 +5695,35 @@
           this.startExam(Number(this.practiceExamId), 'countup', section);
         },
 
+        examAnsweredCount() {
+          return Object.keys(this.userAnswers || {}).length;
+        },
+
+        examProgressPercent() {
+          const total = this.currentExam?.questions?.length || 0;
+          return total ? Math.round(this.examAnsweredCount() / total * 100) : 0;
+        },
+
+        examOverlayActive() {
+          return this.activeTab === 'exam_room' && !this.examSubmitted && !this.reviewMode && (!this.examStarted || this.examPaused);
+        },
+
+        startOrResumeExam() {
+          if (!this.currentExam || this.examSubmitted || this.reviewMode) return;
+          this.examStarted = true;
+          this.examPaused = false;
+          this.startTimerLoop();
+        },
+
+        pauseExam() {
+          if (!this.examStarted || this.examSubmitted || this.reviewMode) return;
+          this.examPaused = true;
+          if (this.timerInterval) {
+            clearInterval(this.timerInterval);
+            this.timerInterval = null;
+          }
+        },
+
         paletteSections() {
           if (!this.currentExam?.questions) return [];
           const order = ['Tiếng Việt', 'Tiếng Anh', 'Toán học', 'Tư duy khoa học'];
@@ -5633,8 +5769,11 @@
           this.aiActiveSection = '';
           this.aiActiveLabel = `Đang làm: ${this.currentExam.title} • nhập “giải câu 61” để tra câu`;
           this.sectionFilter = 'ALL';
+          this.showBookmarkedOnly = false;
           this.examPaletteExpanded = false;
           this.examSubmitted = false;
+          this.examStarted = false;
+          this.examPaused = false;
           this.isSubmitting = false;
           this.autoSubmitFailed = false;
           this.submissionResult = null;
@@ -5723,7 +5862,10 @@
           this.timerSeconds = restoredTimer !== null
             ? restoredTimer
             : (selectedMode === 'countdown' ? (this.currentExam.duration_minutes * 60) : 0);
-          this.startTimerLoop();
+          if (this.timerInterval) {
+            clearInterval(this.timerInterval);
+            this.timerInterval = null;
+          }
           this.saveExamDraft({ syncServer: restoredFromLocal, immediate: restoredFromLocal });
 
           this.activeTab = 'exam_room';
@@ -5740,7 +5882,7 @@
         startTimerLoop() {
           if (this.timerInterval) clearInterval(this.timerInterval);
           this.timerInterval = setInterval(() => {
-            if (this.examSubmitted || this.isSubmitting) return;
+            if (this.examSubmitted || this.isSubmitting || !this.examStarted || this.examPaused) return;
             if (this.examMode === 'countdown') {
               if (this.timerSeconds > 0) {
                 this.timerSeconds--;
@@ -5764,6 +5906,7 @@
         filteredExamQuestions() {
           if (!this.currentExam || !this.currentExam.questions) return [];
           return this.currentExam.questions.filter(q => {
+            if (this.showBookmarkedOnly && !this.bookmarkedQuestions.includes(q.number)) return false;
             if (this.sectionFilter === 'ALL') return true;
             if (this.sectionFilter === 'LANG') return q.section === 'Tiếng Việt' || q.section === 'Tiếng Anh';
             if (this.sectionFilter === 'MATH') return q.section === 'Toán học';
@@ -6009,6 +6152,8 @@
               }
             }
             this.examSubmitted = true;
+            this.examStarted = true;
+            this.examPaused = false;
             if (this.draftSyncTimer) {
               clearTimeout(this.draftSyncTimer);
               this.draftSyncTimer = null;
@@ -6036,7 +6181,7 @@
             this.exitReviewMode();
             return;
           }
-          if (!this.examSubmitted) {
+          if (!this.examSubmitted && this.examStarted) {
             const ok = await this.confirmAction({
               title: 'Rời phòng thi?',
               message: 'Bài làm sẽ được lưu nháp và đồng hồ sẽ tạm dừng. Bạn có thể tiếp tục sau.\nBạn có muốn rời phòng thi?',
@@ -6049,6 +6194,8 @@
           if (!this.examSubmitted) await this.saveExamDraft({ syncServer: true, immediate: true });
           if (this.timerInterval) clearInterval(this.timerInterval);
           this.timerInterval = null;
+          this.examStarted = false;
+          this.examPaused = false;
           this.practiceScope = 'full';
           if (/^\/exam\/\d+$/.test(this.currentPath())) {
             this.navProgrammaticBack = true;
@@ -6067,6 +6214,7 @@
 
         scrollToQuestion(qNum) {
           this.sectionFilter = 'ALL';
+          this.showBookmarkedOnly = false;
           this.$nextTick(() => {
             const el = document.getElementById('q-card-' + qNum);
             if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -7680,6 +7828,8 @@
 
             this.reviewMode = true;
             this.examSubmitted = true;
+            this.examStarted = true;
+            this.examPaused = false;
             this.isSubmitting = false;
             this.autoSubmitFailed = false;
 
@@ -7697,6 +7847,7 @@
             this.userAnswers = data.answers || {};
             this.bookmarkedQuestions = [];
             this.sectionFilter = 'ALL';
+            this.showBookmarkedOnly = false;
             this.examPaletteExpanded = false;
 
             this.submissionResult = {
