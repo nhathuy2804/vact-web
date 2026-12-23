@@ -1741,13 +1741,13 @@
               <button @click="sectionFilter = 'ALL'"
                 :class="sectionFilter === 'ALL' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
                 class="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border transition whitespace-nowrap">Tất cả</button>
-              <button @click="sectionFilter = 'LANG'"
+              <button x-show="currentExam?.subject !== 'Khác'" @click="sectionFilter = 'LANG'"
                 :class="sectionFilter === 'LANG' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
                 class="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border transition whitespace-nowrap">P1: Ngôn ngữ</button>
-              <button @click="sectionFilter = 'MATH'"
+              <button x-show="currentExam?.subject !== 'Khác'" @click="sectionFilter = 'MATH'"
                 :class="sectionFilter === 'MATH' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
                 class="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border transition whitespace-nowrap">P2: Toán học</button>
-              <button @click="sectionFilter = 'SCI'"
+              <button x-show="currentExam?.subject !== 'Khác'" @click="sectionFilter = 'SCI'"
                 :class="sectionFilter === 'SCI' ? 'bg-white text-[#18181B] border-[#D0C8B8]' : 'border-transparent text-[#71717A] hover:text-[#18181B]'"
                 class="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg border transition whitespace-nowrap">P3: Tư duy KH</button>
               <button x-show="!reviewMode" @click="showBookmarkedOnly = !showBookmarkedOnly" :aria-pressed="showBookmarkedOnly"
@@ -2578,6 +2578,18 @@
               <option value="Tư duy khoa học">Tư duy khoa học</option>
               <option value="Khác">Khác (ngoài V-ACT — chỉ lưu trong Sách luyện tập, không tính dashboard/BXH)</option>
             </select>
+            <datalist id="other-section-suggestions">
+              <option value="Toán"></option>
+              <option value="Lý"></option>
+              <option value="Hóa"></option>
+              <option value="Sinh"></option>
+              <option value="Ngữ văn"></option>
+              <option value="Tiếng Anh"></option>
+              <option value="Lịch sử"></option>
+              <option value="Địa lý"></option>
+              <option value="Giáo dục công dân"></option>
+              <option value="Tin học"></option>
+            </datalist>
             <p class="text-[11px] text-[#52525B] mt-1 leading-relaxed" x-show="editorExam.subject === 'Khác'">
               Đề “Khác” (ví dụ Toán/Lý/Hóa thi tốt nghiệp) chỉ hiện trong Sách luyện tập đã chọn bên dưới, không nằm ở Thư viện đề và không tính vào dashboard/Bảng xếp hạng.
             </p>
@@ -2755,13 +2767,20 @@
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="text-xs font-semibold text-[#52525B]">Câu số:</span>
                   <input type="number" x-model.number="q.number" class="vact-input w-20 px-2.5 py-1 font-mono font-bold text-sm" />
-                  <select x-model="q.section" class="vact-input px-3 py-1 text-xs font-semibold">
-                    <option value="">Chưa xác định phân môn</option>
-                    <option value="Tiếng Việt">Tiếng Việt</option>
-                    <option value="Tiếng Anh">Tiếng Anh</option>
-                    <option value="Toán học">Toán học</option>
-                    <option value="Tư duy khoa học">Tư duy khoa học</option>
-                  </select>
+                  <template x-if="editorExam.subject === 'Khác'">
+                    <input type="text" x-model="q.section" maxlength="50" list="other-section-suggestions"
+                      placeholder="Phân môn tự do (vd Toán, Lý, Hóa)"
+                      class="vact-input px-3 py-1 text-xs font-semibold w-44" />
+                  </template>
+                  <template x-if="editorExam.subject !== 'Khác'">
+                    <select x-model="q.section" class="vact-input px-3 py-1 text-xs font-semibold">
+                      <option value="">Chưa xác định phân môn</option>
+                      <option value="Tiếng Việt">Tiếng Việt</option>
+                      <option value="Tiếng Anh">Tiếng Anh</option>
+                      <option value="Toán học">Toán học</option>
+                      <option value="Tư duy khoa học">Tư duy khoa học</option>
+                    </select>
+                  </template>
                   <span class="text-xs font-semibold text-[#1F7A5C] ml-1">Đáp án đúng:</span>
                   <select x-model="q.correct_answer" class="px-2.5 py-1 rounded-xl border border-[#BBE2CF] bg-[#EDF7F2] text-[#144E3B] font-mono font-bold text-xs">
                     <option value="">Chưa xác định</option>
@@ -5748,10 +5767,25 @@
 
         paletteSections() {
           if (!this.currentExam?.questions) return [];
-          const order = ['Tiếng Việt', 'Tiếng Anh', 'Toán học', 'Tư duy khoa học'];
-          return order.map((name, index) => ({
-            name: ['PHẦN 1A • TIẾNG VIỆT', 'PHẦN 1B • TIẾNG ANH', 'PHẦN 2 • TOÁN HỌC', 'PHẦN 3 • TƯ DUY KHOA HỌC'][index],
-            questions: this.currentExam.questions.filter(q => q.section === name)
+          const canonical = ['Tiếng Việt', 'Tiếng Anh', 'Toán học', 'Tư duy khoa học'];
+          const labels = {
+            'Tiếng Việt': 'PHẦN 1A • TIẾNG VIỆT',
+            'Tiếng Anh': 'PHẦN 1B • TIẾNG ANH',
+            'Toán học': 'PHẦN 2 • TOÁN HỌC',
+            'Tư duy khoa học': 'PHẦN 3 • TƯ DUY KHOA HỌC',
+          };
+          const seen = [];
+          for (const q of this.currentExam.questions) {
+            const sec = String(q.section || '').trim();
+            if (!seen.includes(sec)) seen.push(sec);
+          }
+          const ordered = [
+            ...canonical.filter(name => seen.includes(name)),
+            ...seen.filter(name => !canonical.includes(name)),
+          ];
+          return ordered.map(name => ({
+            name: labels[name] || (name ? name.toUpperCase() : 'CHƯA XÁC ĐỊNH'),
+            questions: this.currentExam.questions.filter(q => String(q.section || '').trim() === name)
           })).filter(group => group.questions.length > 0);
         },
 
@@ -9176,6 +9210,13 @@
           if (!this.editorExam.title.trim()) return alert('Vui lòng nhập tên đề thi.');
           if (this.editorExam.questions.length === 0) return alert('Đề thi cần có ít nhất 1 câu hỏi.');
           if (this.editorExam.questions.length > 300) return alert('Một đề thi không được vượt quá 300 câu.');
+          if (this.editorExam.subject === 'Khác') {
+            const emptySection = this.editorExam.questions.find(q => !String(q.section || '').trim());
+            if (emptySection) return alert(`Câu ${emptySection.number || '?'} chưa có phân môn. Đề “Khác” cần nhập phân môn tự do cho mọi câu (vd Toán, Lý, Hóa).`);
+          } else if (['Tiếng Việt', 'Tiếng Anh', 'Toán học', 'Tư duy khoa học'].includes(this.editorExam.subject)) {
+            const mismatched = this.editorExam.questions.filter(q => q.section !== this.editorExam.subject);
+            if (mismatched.length) return alert(`Đề đã khai môn “${this.editorExam.subject}” nhưng ${mismatched.length} câu thuộc phân môn khác (vd câu ${mismatched[0].number || '?'}). Mọi câu phải thuộc “${this.editorExam.subject}”.`);
+          }
           const isPractice = this.importKind === 'practice' || this.editorExam.subject === 'Khác';
           if (isPractice) {
             if (!this.editorExam.book_id) return alert('Hãy chọn sách luyện tập chứa đề này (hoặc bấm “Tạo sách mới”).');

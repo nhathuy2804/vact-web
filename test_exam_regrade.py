@@ -301,5 +301,72 @@ class ExamRegradeTests(unittest.TestCase):
             self.assertEqual(db.query(vact_app.Mistake).filter_by(question_number=3).count(), 1)
 
 
+    def test_other_subject_accepts_custom_sections(self):
+        book_id, toc_id = self._create_book_with_toc()
+        qs = [copy.deepcopy(QUESTIONS[0]), copy.deepcopy(QUESTIONS[1])]
+        qs[0]["section"] = "Toán"
+        qs[1]["section"] = "Lý"
+        r = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "title": "Đề TN tự do", "duration_minutes": 30, "book_id": book_id, "toc_id": toc_id,
+            "subject": "Khác", "questions": qs})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json().get("subject"), "Khác")
+
+    def test_normal_exam_rejects_custom_section(self):
+        qs = [copy.deepcopy(QUESTIONS[0])]
+        qs[0]["section"] = "Lý"
+        r = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "title": "Đề thường", "duration_minutes": 30, "questions": qs})
+        self.assertEqual(r.status_code, 400, r.text)
+
+    def test_other_subject_rejects_empty_custom_section(self):
+        book_id, toc_id = self._create_book_with_toc()
+        qs = [copy.deepcopy(QUESTIONS[0])]
+        qs[0]["section"] = "   "
+        r = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "title": "Đề TN trống phân môn", "duration_minutes": 30, "book_id": book_id, "toc_id": toc_id,
+            "subject": "Khác", "questions": qs})
+        self.assertEqual(r.status_code, 400, r.text)
+
+    def test_declared_subject_requires_all_questions_in_subject(self):
+        book_id, toc_id = self._create_book_with_toc()
+        mixed = [copy.deepcopy(QUESTIONS[0]), copy.deepcopy(QUESTIONS[2])]  # Tiếng Việt + Toán học
+        r = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "title": "Đề luyện lệch môn", "duration_minutes": 30, "book_id": book_id, "toc_id": toc_id,
+            "subject": "Tiếng Việt", "questions": mixed})
+        self.assertEqual(r.status_code, 400, r.text)
+        pure = [copy.deepcopy(QUESTIONS[0]), copy.deepcopy(QUESTIONS[1])]
+        r2 = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "title": "Đề luyện Tiếng Việt", "duration_minutes": 30, "book_id": book_id, "toc_id": toc_id,
+            "subject": "Tiếng Việt", "questions": pure})
+        self.assertEqual(r2.status_code, 200, r2.text)
+
+    def test_section_migration_rewrites_other_and_declared_subject_exams(self):
+        # Đề thường 3 câu (TV, TV, Toán) nộp đủ, rồi gán subject Khác như dữ liệu cũ.
+        self._submit({"1": "A", "2": "B", "3": "A"}, "regrade-migrate-1")
+        with vact_app.SessionLocal() as db:
+            ex = db.query(vact_app.Exam).filter_by(id=self.exam_id).one()
+            ex.subject = "Khác"
+            ex.book_id = None
+            db.commit()
+        vact_app._migrate_exam_section_rules()
+        with vact_app.SessionLocal() as db:
+            ex = db.query(vact_app.Exam).filter_by(id=self.exam_id).one()
+            sections = [q["section"] for q in json.loads(ex.questions_json)]
+            self.assertEqual(sections, ["Khác", "Khác", "Khác"])
+            sub = db.query(vact_app.Submission).one()
+            stats = json.loads(sub.section_scores_json)
+            self.assertEqual(stats["Khác"]["total"], 3)
+            self.assertEqual(stats["Khác"]["correct"], 2)
+            m = db.query(vact_app.Mistake).filter_by(question_number=2).first()
+            self.assertIsNotNone(m)
+            self.assertEqual(m.section, "Khác")
+        # Chạy lại: idempotent, không đổi nữa.
+        vact_app._migrate_exam_section_rules()
+        with vact_app.SessionLocal() as db:
+            ex = db.query(vact_app.Exam).filter_by(id=self.exam_id).one()
+            self.assertEqual([q["section"] for q in json.loads(ex.questions_json)], ["Khác"] * 3)
+
+
 if __name__ == "__main__":
     unittest.main()

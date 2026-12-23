@@ -994,7 +994,7 @@ def _check_balanced_latex_delimiters(field_value: str, number: int, field_name: 
         )
 
 
-def validate_exam_questions(questions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def validate_exam_questions(questions: List[Dict[str, Any]], exam_subject: Optional[str] = None) -> List[Dict[str, Any]]:
     if not questions:
         raise HTTPException(status_code=400, detail="Đề thi cần có ít nhất một câu hỏi.")
     if len(questions) > MAX_QUESTIONS_PER_EXAM:
@@ -1014,8 +1014,23 @@ def validate_exam_questions(questions: List[Dict[str, Any]]) -> List[Dict[str, A
             )
         seen.add(number)
 
-        section = normalize_section_name(item.get("section"))
-        if section not in _VALID_SECTION_SET:
+        raw_section = str(item.get("section") or "").strip()
+        section = normalize_section_name(raw_section)
+        if exam_subject == "Khác":
+            # Đề Khác: phân môn tự do (vd Toán, Lý, Hóa...), chỉ cấm rỗng/quá dài.
+            if not raw_section or len(raw_section) > 50:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Câu {number} cần phân môn không rỗng và tối đa 50 ký tự (đề Khác nhập tự do theo môn thi)."
+                )
+            section = section if section in _VALID_SECTION_SET else raw_section
+        elif exam_subject in VALID_SECTIONS:
+            if section != exam_subject:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Câu {number} thuộc phân môn '{raw_section or section}' nhưng đề đã khai môn '{exam_subject}'. Mọi câu trong đề này phải thuộc '{exam_subject}'."
+                )
+        elif section not in _VALID_SECTION_SET:
             raise HTTPException(
                 status_code=400,
                 detail=f"Câu {number} có phân môn '{section}' không hợp lệ. Phải thuộc 1 trong 4 phần: {', '.join(VALID_SECTIONS)}."
@@ -1380,6 +1395,16 @@ def parse_vact_exam_package(zip_bytes: bytes) -> dict:
                    "không tính dashboard/Bảng xếp hạng. Hệ thống đã tắt cờ tính BXH.")
             warnings.append(msg)
             confirmation_warnings.append(msg)
+        elif manifest_subject in VALID_SECTIONS:
+            mismatched = [
+                q.get("number") for q in preview_questions
+                if normalize_section_name(q.get("section")) != manifest_subject
+            ]
+            if mismatched:
+                msg = (f"Đề khai subject '{manifest_subject}' nhưng {len(mismatched)} câu thuộc phân môn khác "
+                       f"(câu: {', '.join(str(n) for n in mismatched[:10])}). Lưu đề sẽ bị từ chối cho đến khi mọi câu đều là '{manifest_subject}'.")
+                warnings.append(msg)
+                confirmation_warnings.append(msg)
 
         present_sections = [s for s in VALID_SECTIONS if any(q.get("section") == s for q in preview_questions)]
         if not standard_shaped:
@@ -5218,6 +5243,56 @@ def _regrade_exam_mistakes(db: Session, exam: Exam, questions_by_number: Dict[in
         ))
 
 
+def _migrate_exam_section_rules() -> int:
+    """Một lần: đề Khác -> mọi câu 'Khác'; đề khai môn 4 môn -> mọi câu về đúng môn.
+
+    Kèm chấm lại bài cũ + lỗi sai của các đề bị đổi. Idempotent: đề đã đúng
+    quy tắc (hoặc không khai subject) thì bỏ qua.
+    """
+    db = SessionLocal()
+    changed = 0
+    try:
+        for ex in db.query(Exam).all():
+            subject = getattr(ex, "subject", None)
+            if subject == "Khác":
+                target = "Khác"
+            elif subject in VALID_SECTIONS:
+                target = subject
+            else:
+                continue
+            try:
+                questions = json.loads(ex.questions_json or "[]")
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(questions, list) or not questions:
+                continue
+            if all(
+                isinstance(q, dict) and normalize_section_name(q.get("section")) == target
+                for q in questions
+            ):
+                continue
+            for q in questions:
+                if isinstance(q, dict):
+                    q["section"] = target
+            ex.questions_json = json.dumps(questions, ensure_ascii=False)
+            ex.total_questions = len(questions)
+            db.flush()
+            _regrade_exam_submissions(db, ex)
+            _regrade_exam_mistakes(db, ex, _exam_questions_by_number(ex))
+            _EXAM_SECTION_COUNTS_CACHE.pop(ex.id, None)
+            changed += 1
+        db.commit()
+        return changed
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+_migrate_exam_section_rules()
+
+
 @app.post("/api/admin/exams")
 def api_admin_save_exam(
     req: SaveExamRequest,
@@ -5247,7 +5322,7 @@ def api_admin_save_exam(
         raise HTTPException(status_code=400, detail="Môn của đề không hợp lệ. Hãy chọn một trong 4 môn V-ACT, 'Khác', hoặc để trống.")
     if exam_subject == "Khác" and req.book_id is None:
         raise HTTPException(status_code=400, detail="Đề 'Khác' chỉ được lưu trong Sách luyện tập. Hãy chọn sách và mục lục chứa đề này.")
-    sorted_q = validate_exam_questions(req.questions)
+    sorted_q = validate_exam_questions(req.questions, exam_subject=exam_subject)
     if exam_subject == "Khác":
         counts_for_ranking = False
     elif isinstance(req.counts_for_ranking, bool):
