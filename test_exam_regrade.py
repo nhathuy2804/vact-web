@@ -184,5 +184,93 @@ class ExamRegradeTests(unittest.TestCase):
         self.assertNotIn("regrade_student", [row["display_name"] for row in after["leaderboard"]])
 
 
+    def test_regrade_selective_scope_ignores_mistakes_from_other_attempts(self):
+        # Bài full bỏ trống q1 -> có mistake q1. Bài chọn lọc chỉ gồm q2,q3.
+        self._submit({"2": "A", "3": "A"}, "regrade-full-blank-q1")
+        d2 = self._submit({"2": "A", "3": "A"}, "regrade-selective-23", question_numbers=[2, 3])
+        self.assertEqual((d2["correct_count"], d2["total_questions"]), (2, 2))
+        self._edit(copy.deepcopy(QUESTIONS))  # sửa tiêu đề/dữ liệu như cũ, không đổi đáp án
+        with vact_app.SessionLocal() as db:
+            rows = db.query(vact_app.Submission).order_by(vact_app.Submission.id).all()
+            selective = [s for s in rows if (s.scope_name or "") != "full"]
+            self.assertEqual(len(selective), 1)
+            self.assertEqual((selective[0].total_score, selective[0].total_questions), (20, 2))
+
+    def test_regrade_section_scope_keeps_original_question_set(self):
+        # Luyện riêng section Tiếng Việt gồm q1,q2. Sau đó q2 đổi sang Toán học.
+        d = self._submit({"1": "A", "2": "B"}, "regrade-section-tv", question_numbers=[1, 2])
+        self.assertEqual(d["correct_count"], 1)
+        edited = copy.deepcopy(QUESTIONS)
+        edited[1]["section"] = "Toán học"
+        self._edit(edited)
+        with vact_app.SessionLocal() as db:
+            sub = db.query(vact_app.Submission).one()
+            self.assertEqual((sub.total_score, sub.total_questions), (10, 2))
+            sections = json.loads(sub.section_scores_json)
+            self.assertEqual(sections["Tiếng Việt"]["total"], 1)
+            self.assertEqual(sections["Toán học"]["total"], 1)
+            self.assertEqual(sections["Toán học"]["correct"], 0)
+
+    def test_regrade_broken_answers_json_scores_zero_without_crashing(self):
+        self._submit({"1": "A", "2": "A", "3": "A"}, "regrade-broken-1")
+        with vact_app.SessionLocal() as db:
+            sub = db.query(vact_app.Submission).one()
+            sub.answers_json = "{broken-json"
+            db.commit()
+        self._edit(copy.deepcopy(QUESTIONS))
+        score, correct, total, _sections = self._only_submission()
+        self.assertEqual((score, correct, total), (0, 0, 3))
+
+    def test_regrade_bookmarked_now_correct_mistake_is_kept(self):
+        self._submit({"1": "A", "2": "B", "3": "A"}, "regrade-bookmark-1")
+        with vact_app.SessionLocal() as db:
+            m = db.query(vact_app.Mistake).filter_by(question_number=2).first()
+            m.is_bookmarked = True
+            db.commit()
+        edited = copy.deepcopy(QUESTIONS)
+        edited[1]["correct_answer"] = "B"  # q2 giờ đúng
+        self._edit(edited)
+        with vact_app.SessionLocal() as db:
+            m = db.query(vact_app.Mistake).filter_by(question_number=2).first()
+            self.assertIsNotNone(m)
+            self.assertTrue(m.is_mastered)
+
+    def test_regrade_preserves_manual_mastered_on_still_wrong_mistake(self):
+        self._submit({"1": "A", "2": "B", "3": "A"}, "regrade-mastered-1")
+        with vact_app.SessionLocal() as db:
+            m = db.query(vact_app.Mistake).filter_by(question_number=2).first()
+            m.is_mastered = True  # học viên tự đánh dấu đã thuộc
+            db.commit()
+        self._edit(copy.deepcopy(QUESTIONS))  # sửa không liên quan q2
+        with vact_app.SessionLocal() as db:
+            m = db.query(vact_app.Mistake).filter_by(question_number=2).first()
+            self.assertIsNotNone(m)
+            self.assertTrue(m.is_mastered)
+
+    def test_other_to_normal_without_subject_field_keeps_book_or_400(self):
+        book_id, toc_id = self._create_book_with_toc()
+        r = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "title": "Đề TN", "duration_minutes": 30, "book_id": book_id, "toc_id": toc_id,
+            "subject": "Khác", "questions": copy.deepcopy(QUESTIONS)})
+        self.assertEqual(r.status_code, 200, r.text)
+        other_id = r.json()["exam_id"]
+        # Payload cũ (thiếu hẳn subject + book) không được âm thầm tháo sách/đổi môn.
+        r2 = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "id": other_id, "title": "Đề TN", "duration_minutes": 30,
+            "questions": copy.deepcopy(QUESTIONS)})
+        self.assertEqual(r2.status_code, 400, r2.text)
+        with vact_app.SessionLocal() as db:
+            ex = db.query(vact_app.Exam).filter_by(id=other_id).one()
+            self.assertEqual(ex.subject, "Khác")
+            self.assertEqual(ex.book_id, book_id)
+        # Chuyển đổi chủ ý (gửi tường minh subject rỗng) vẫn được phép.
+        r3 = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "id": other_id, "title": "Đề TN", "duration_minutes": 30,
+            "subject": "", "book_id": None, "toc_id": None,
+            "questions": copy.deepcopy(QUESTIONS)})
+        self.assertEqual(r3.status_code, 200, r3.text)
+        self.assertIsNone(r3.json().get("subject"))
+
+
 if __name__ == "__main__":
     unittest.main()

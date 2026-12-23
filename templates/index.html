@@ -2480,7 +2480,7 @@
           <span class="text-xs text-[#52525B]" x-show="importKind === 'practice'">Đề vào sách ở tab Luyện tập; mặc định không tick Tính BXH.</span>
         </div>
 
-        <div x-show="importKind === 'practice'" class="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-xl bg-[#FDF2F1] border border-[#F2CECB]">
+        <div x-show="importKind === 'practice' || editorExam.subject === 'Khác'" class="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-xl bg-[#FDF2F1] border border-[#F2CECB]">
           <div>
             <label class="block text-xs font-bold uppercase tracking-wider text-[#A8261E] mb-1" for="import-practice-book">Sách luyện tập</label>
             <select id="import-practice-book" x-model="editorExam.book_id" @change="editorExam.toc_id = ''" class="vact-input w-full px-3 py-2.5 text-sm">
@@ -6216,7 +6216,9 @@
           // Chặn overlay tạm dừng/bắt đầu hiện lại trong lúc lưu + chuyển trang async.
           this.examExiting = true;
           try {
-            if (!this.examSubmitted) await this.saveExamDraft({ syncServer: true, immediate: true });
+            // Không chờ flush lên server: localStorage đã ghi đồng bộ trong saveExamDraft,
+            // flush bắt thân request đồng bộ rồi tự bắt lỗi mạng (xem flushExamDraftToServer).
+            if (!this.examSubmitted) Promise.resolve(this.saveExamDraft({ syncServer: true, immediate: true })).catch(() => {});
             if (this.timerInterval) clearInterval(this.timerInterval);
             this.timerInterval = null;
             this.examStarted = false;

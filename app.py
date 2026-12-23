@@ -265,6 +265,7 @@ class Submission(Base):
     section_scores_json = Column(Text, default="{}")
     answers_json = Column(Text, default="{}")       # {"1": "C", "2": "B", ...}
     scope_name = Column(String(80), nullable=False, default="full", index=True)
+    scope_question_numbers_json = Column(Text, default="[]")  # Tập câu của bài nộp này, để chấm lại đúng phạm vi sau khi sửa đề
     attempt_uuid = Column(String(64), nullable=True, unique=True, index=True)
     highlights_json = Column(Text, default="{}")
     whiteboard_data_json = Column(Text, default="{}")
@@ -446,6 +447,11 @@ def migrate_schema():
             with engine.begin() as connection:
                 connection.execute(text(
                     "ALTER TABLE submissions ADD COLUMN attempt_uuid VARCHAR(64) NULL"
+                ))
+        if "scope_question_numbers_json" not in submission_columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE submissions ADD COLUMN scope_question_numbers_json TEXT NOT NULL DEFAULT '[]'"
                 ))
         with engine.begin() as connection:
             connection.execute(text(
@@ -3494,6 +3500,7 @@ def api_submit_exam(
         section_scores_json=json.dumps(section_stats, ensure_ascii=False),
         answers_json=json.dumps(normalized_answers, ensure_ascii=False),
         scope_name=scope_name,
+        scope_question_numbers_json=json.dumps([int(q.get("number", 1)) for q in questions]),
         attempt_uuid=clean_attempt_uuid,
         highlights_json=json.dumps(req.highlights or {}, ensure_ascii=False),
         whiteboard_data_json=json.dumps(req.whiteboard or {}, ensure_ascii=False)
@@ -5052,8 +5059,24 @@ def _regrade_exam_submissions(db: Session, exam: Exam) -> int:
         if not isinstance(answers, dict):
             answers = {}
         scope_name = str(getattr(sub, "scope_name", "full") or "full")
+        try:
+            stored_numbers = json.loads(getattr(sub, "scope_question_numbers_json", None) or "[]")
+        except (TypeError, json.JSONDecodeError):
+            stored_numbers = []
+        if not isinstance(stored_numbers, list):
+            stored_numbers = []
         if scope_name == "full":
             scoped = list(questions_by_number.values())
+        elif stored_numbers:
+            # Bài đã lưu tập câu lúc nộp: giữ đúng phạm vi đó, chỉ loại câu đã bị xóa khỏi đề.
+            scoped = []
+            for raw_num in stored_numbers:
+                try:
+                    q = questions_by_number.get(int(raw_num))
+                except (TypeError, ValueError):
+                    continue
+                if q is not None:
+                    scoped.append(q)
         elif scope_name in VALID_SECTIONS:
             scoped = [q for q in questions_by_number.values() if _normalized_question_section(q) == scope_name]
         else:
@@ -5106,14 +5129,16 @@ def _regrade_exam_mistakes(db: Session, exam: Exam, questions_by_number: Dict[in
         correct_ans = str(q.get("correct_answer") or "").strip().upper()
         user_ans = str(m.user_answer or "").strip().upper()
         now_correct = user_ans in {"A", "B", "C", "D"} and user_ans == correct_ans
-        if now_correct and not has_note:
+        if now_correct and not has_note and not m.is_bookmarked:
             db.delete(m)
             continue
         m.correct_answer = correct_ans
         m.section = _normalized_question_section(q)
         m.question_data_json = json.dumps(q, ensure_ascii=False)
         m.exam_title = exam.title
-        m.is_mastered = True if now_correct else False
+        if now_correct:
+            m.is_mastered = True
+        # Vẫn sai: giữ nguyên cờ mastered học viên tự đặt, không reset khi sửa đề.
 
 
 @app.post("/api/admin/exams")
@@ -5165,6 +5190,9 @@ def api_admin_save_exam(
         ex = db.query(Exam).filter(Exam.id == req.id).first()
         if not ex:
             raise HTTPException(status_code=404, detail="Không tìm thấy đề để cập nhật.")
+        if (getattr(ex, "subject", None) == "Khác" and ex.book_id is not None
+                and req.book_id is None and "subject" not in req.model_fields_set):
+            raise HTTPException(status_code=400, detail="Đề 'Khác' đang nằm trong Sách luyện tập. Hãy giữ sách chứa đề, hoặc gửi tường minh subject khi muốn chuyển đề về môn thường.")
         ex.title = req.title.strip()
         ex.description = req.description
         ex.duration_minutes = req.duration_minutes
