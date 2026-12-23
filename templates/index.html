@@ -2562,9 +2562,25 @@
             </div>
           </div>
 
+          <div>
+            <label class="block text-xs font-semibold uppercase tracking-wider text-[#52525B] mb-1">Môn của đề</label>
+            <select x-model="editorExam.subject" @change="if (editorExam.subject === 'Khác') { editorExam.counts_for_ranking = false; countsForRankingTouched = true; }"
+              class="vact-input w-full px-3.5 py-2.5 text-sm">
+              <option value="">Không chọn (đề thường như hiện tại)</option>
+              <option value="Tiếng Việt">Tiếng Việt</option>
+              <option value="Tiếng Anh">Tiếng Anh</option>
+              <option value="Toán học">Toán học</option>
+              <option value="Tư duy khoa học">Tư duy khoa học</option>
+              <option value="Khác">Khác (ngoài V-ACT — chỉ lưu trong Sách luyện tập, không tính dashboard/BXH)</option>
+            </select>
+            <p class="text-[11px] text-[#52525B] mt-1 leading-relaxed" x-show="editorExam.subject === 'Khác'">
+              Đề “Khác” (ví dụ Toán/Lý/Hóa thi tốt nghiệp) chỉ hiện trong Sách luyện tập đã chọn bên dưới, không nằm ở Thư viện đề và không tính vào dashboard/Bảng xếp hạng.
+            </p>
+          </div>
+
           <label class="flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition"
             :class="editorExam.counts_for_ranking ? 'bg-[#FDF2F1] border-[#F2CECB]' : 'bg-[#FBF9F5] border-[#E5E0D5]'">
-            <input type="checkbox" x-model="editorExam.counts_for_ranking" @change="countsForRankingTouched = true"
+            <input type="checkbox" x-model="editorExam.counts_for_ranking" :disabled="editorExam.subject === 'Khác'" @change="countsForRankingTouched = true"
               class="mt-0.5 w-4 h-4 rounded accent-[#C83228] shrink-0" />
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2">
@@ -4502,7 +4518,7 @@
         ],
 
         // Admin Importer & PDF.js
-        editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, source_id: '', book_id: '', toc_id: '', counts_for_ranking: true, questions: [] },
+        editorExam: { id: null, title: '', description: 'Đề chuẩn cấu trúc V-ACT ĐHQG TP.HCM', duration_minutes: 150, source_id: '', book_id: '', toc_id: '', counts_for_ranking: true, subject: '', questions: [] },
         countsForRankingTouched: false,
         pdfSourceMode: 'combined',
         pdfSlots: {
@@ -5261,7 +5277,7 @@
 
         // Đề ở Thư viện đề (full + từng phần): mọi đề chưa nằm trong sách luyện tập.
         libraryExams() {
-          return this.exams.filter(ex => !ex.book_id);
+          return this.exams.filter(ex => !ex.book_id && ex.subject !== 'Khác');
         },
 
         filteredExams() {
@@ -8513,6 +8529,7 @@
             book_id: '',
             toc_id: '',
             counts_for_ranking: this.importKind === 'standard',
+            subject: '',
             questions: []
           };
           this.countsForRankingTouched = false;
@@ -8546,6 +8563,7 @@
             book_id: data.book_id ? String(data.book_id) : '',
             toc_id: data.toc_id ? String(data.toc_id) : '',
             counts_for_ranking: Boolean(data.counts_for_ranking),
+            subject: data.subject || '',
             questions: data.questions || []
           };
           this.countsForRankingTouched = true;
@@ -8629,7 +8647,8 @@
               book_id: this.importKind === 'practice' ? (this.editorExam.book_id || '') : '',
               toc_id: this.importKind === 'practice' ? (this.editorExam.toc_id || '') : '',
               // Không còn tự nhận diện theo cấu trúc đề: mặc định theo tab nhập hiện tại.
-              counts_for_ranking: this.importKind === 'standard',
+              counts_for_ranking: data.exam.subject === 'Khác' ? false : this.importKind === 'standard',
+              subject: data.exam.subject || '',
               questions: data.exam.questions
             };
             this.countsForRankingTouched = false;
@@ -9154,7 +9173,7 @@
           if (!this.editorExam.title.trim()) return alert('Vui lòng nhập tên đề thi.');
           if (this.editorExam.questions.length === 0) return alert('Đề thi cần có ít nhất 1 câu hỏi.');
           if (this.editorExam.questions.length > 300) return alert('Một đề thi không được vượt quá 300 câu.');
-          const isPractice = this.importKind === 'practice';
+          const isPractice = this.importKind === 'practice' || this.editorExam.subject === 'Khác';
           if (isPractice) {
             if (!this.editorExam.book_id) return alert('Hãy chọn sách luyện tập chứa đề này (hoặc bấm “Tạo sách mới”).');
             if (!this.editorExam.toc_id) return alert('Hãy chọn mục lục trong sách cho đề luyện riêng.');
@@ -9182,6 +9201,7 @@
             book_id: isPractice && this.editorExam.book_id ? Number(this.editorExam.book_id) : null,
             toc_id: isPractice && this.editorExam.toc_id ? Number(this.editorExam.toc_id) : null,
             counts_for_ranking: Boolean(this.editorExam.counts_for_ranking),
+            subject: this.editorExam.subject || null,
             source_id: !isPractice && this.editorExam.source_id ? Number(this.editorExam.source_id) : null
           };
           const resp = await fetch('/api/admin/exams', {
