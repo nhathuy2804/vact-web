@@ -392,5 +392,55 @@ class ZipImportAndRankingTests(unittest.TestCase):
         self.assertNotEqual(full_proc.returncode, 0)
 
 
+    def test_preview_other_subject_forces_ranking_off(self):
+        zip_bytes = _make_zip_bytes(
+            {
+                "format": "vact-exam-package",
+                "version": 1,
+                "title": "Đề Toán TN nhập ZIP",
+                "total_questions": 2,
+                "subject": "Khác",
+                "counts_for_ranking": True,
+            },
+            [_make_question(1, "Toán học"), _make_question(2, "Toán học")],
+        )
+        prev = self.client.post(
+            "/api/admin/exams/import-package/preview",
+            headers={**self.admin_headers, "Content-Type": "application/zip"},
+            content=zip_bytes,
+        )
+        self.assertEqual(prev.status_code, 200, prev.text)
+        pdata = prev.json()
+        self.assertEqual(pdata["exam"]["subject"], "Khác")
+        self.assertFalse(pdata["exam"]["counts_for_ranking"])
+        self.assertTrue(pdata["requires_confirmation"])
+        self.assertIn("Khác", " ".join(pdata["warnings"] + pdata["confirmation_warnings"]))
+
+    def test_plugin_validator_other_subject_rules(self):
+        candidates = [
+            Path(os.environ.get("VACT_PLUGIN_VALIDATOR", "")),
+            Path(r"C:\Users\HuyNhat\.config\opencode\skills\vact-exam-package\scripts\validate_vact_package.py"),
+            Path(r"C:\Users\HuyNhat\.gemini\config\plugins\vact-exam-package-builder\skills\vact-exam-package\scripts\validate_vact_package.py"),
+        ]
+        validator = next((p for p in candidates if str(p) and p.is_file()), None)
+        if validator is None:
+            self.skipTest("plugin validator not found (set VACT_PLUGIN_VALIDATOR)")
+        questions = [_make_question(1, "Tiếng Việt"), _make_question(2, "Tiếng Việt")]
+
+        def run(manifest, name):
+            path = Path(_TMP_DIR.name) / name
+            path.write_bytes(_make_zip_bytes(manifest, questions))
+            return subprocess.run([sys.executable, str(validator), str(path)],
+                                  capture_output=True, text=True, encoding="utf-8")
+
+        base = {"format": "vact-exam-package", "version": 1, "title": "Đề TN", "total_questions": 2}
+        bad = run({**base, "subject": "Khác", "counts_for_ranking": True}, "other_true.zip")
+        self.assertNotEqual(bad.returncode, 0, bad.stdout + bad.stderr)
+        good = run({**base, "subject": "Khác", "counts_for_ranking": False}, "other_false.zip")
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        invalid = run({**base, "subject": "Sinh học", "counts_for_ranking": False}, "other_invalid.zip")
+        self.assertNotEqual(invalid.returncode, 0, invalid.stdout + invalid.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
