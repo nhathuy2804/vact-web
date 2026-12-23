@@ -4967,6 +4967,109 @@ async def api_admin_preview_exam_package(
     return parse_vact_exam_package(package_bytes)
 
 
+def _exam_questions_by_number(exam: Exam) -> Dict[int, Dict[str, Any]]:
+    try:
+        q_list = json.loads(exam.questions_json or "[]")
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    by_number: Dict[int, Dict[str, Any]] = {}
+    if isinstance(q_list, list):
+        for q in q_list:
+            if not isinstance(q, dict):
+                continue
+            try:
+                by_number[int(q.get("number", 0))] = q
+            except (TypeError, ValueError):
+                continue
+    return by_number
+
+
+def _normalized_question_section(q: Dict[str, Any]) -> str:
+    return normalize_section_name(q.get("section")) or "Tư duy khoa học"
+
+
+def _regrade_exam_submissions(db: Session, exam: Exam) -> int:
+    """Chấm lại mọi submission của đề theo đáp án/section hiện tại sau khi sửa đề."""
+    questions_by_number = _exam_questions_by_number(exam)
+    mistake_numbers_by_user: Dict[int, set] = {}
+    for m in db.query(Mistake.user_id, Mistake.question_number).filter(Mistake.exam_id == exam.id).all():
+        try:
+            mistake_numbers_by_user.setdefault(int(m.user_id), set()).add(int(m.question_number))
+        except (TypeError, ValueError):
+            continue
+    submissions = db.query(Submission).filter(Submission.exam_id == exam.id).all()
+    for sub in submissions:
+        try:
+            answers = json.loads(sub.answers_json or "{}")
+        except (TypeError, json.JSONDecodeError):
+            answers = {}
+        if not isinstance(answers, dict):
+            answers = {}
+        scope_name = str(getattr(sub, "scope_name", "full") or "full")
+        if scope_name == "full":
+            scoped = list(questions_by_number.values())
+        elif scope_name in VALID_SECTIONS:
+            scoped = [q for q in questions_by_number.values() if _normalized_question_section(q) == scope_name]
+        else:
+            numbers = set(answers.keys()) | {str(n) for n in mistake_numbers_by_user.get(int(sub.user_id), set())}
+            scoped = []
+            for raw_num in numbers:
+                try:
+                    q = questions_by_number.get(int(raw_num))
+                except (TypeError, ValueError):
+                    continue
+                if q is not None:
+                    scoped.append(q)
+        section_stats = {name: {"correct": 0, "total": 0} for name in VALID_SECTIONS}
+        correct_count = 0
+        for q in scoped:
+            sec = _normalized_question_section(q)
+            if sec not in section_stats:
+                section_stats[sec] = {"correct": 0, "total": 0}
+            section_stats[sec]["total"] += 1
+            user_ans = str(answers.get(str(q.get("number"))) or answers.get(q.get("number")) or "").strip().upper()
+            if user_ans not in {"A", "B", "C", "D"}:
+                user_ans = ""
+            correct_ans = str(q.get("correct_answer") or "").strip().upper()
+            if user_ans and user_ans == correct_ans:
+                correct_count += 1
+                section_stats[sec]["correct"] += 1
+        for section_stat in section_stats.values():
+            section_stat["score"] = section_stat["correct"] * 10
+            section_stat["max_score"] = section_stat["total"] * 10
+        sub.correct_count = correct_count
+        sub.total_score = correct_count * 10
+        sub.total_questions = max(len(scoped), 1)
+        sub.section_scores_json = json.dumps(section_stats, ensure_ascii=False)
+    return len(submissions)
+
+
+def _regrade_exam_mistakes(db: Session, exam: Exam, questions_by_number: Dict[int, Dict[str, Any]]) -> None:
+    """Cập nhật/bỏ mistake theo đáp án đúng và section hiện tại của đề."""
+    for m in db.query(Mistake).filter(Mistake.exam_id == exam.id).all():
+        try:
+            q_num = int(m.question_number)
+        except (TypeError, ValueError):
+            continue
+        has_note = bool((m.user_note or "").strip())
+        q = questions_by_number.get(q_num)
+        if q is None:
+            if not m.is_bookmarked and not has_note:
+                db.delete(m)
+            continue
+        correct_ans = str(q.get("correct_answer") or "").strip().upper()
+        user_ans = str(m.user_answer or "").strip().upper()
+        now_correct = user_ans in {"A", "B", "C", "D"} and user_ans == correct_ans
+        if now_correct and not has_note:
+            db.delete(m)
+            continue
+        m.correct_answer = correct_ans
+        m.section = _normalized_question_section(q)
+        m.question_data_json = json.dumps(q, ensure_ascii=False)
+        m.exam_title = exam.title
+        m.is_mastered = True if now_correct else False
+
+
 @app.post("/api/admin/exams")
 def api_admin_save_exam(
     req: SaveExamRequest,
@@ -5031,6 +5134,10 @@ def api_admin_save_exam(
             counts_for_ranking=counts_for_ranking,
         )
         db.add(ex)
+    if req.id:
+        # Sửa đề: chấm lại bài cũ + lỗi sai theo đáp án/section hiện tại (cùng transaction).
+        _regrade_exam_submissions(db, ex)
+        _regrade_exam_mistakes(db, ex, _exam_questions_by_number(ex))
     db.commit()
     db.refresh(ex)
     _EXAM_SECTION_COUNTS_CACHE.pop(ex.id, None)
