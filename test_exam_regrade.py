@@ -272,5 +272,34 @@ class ExamRegradeTests(unittest.TestCase):
         self.assertIsNone(r3.json().get("subject"))
 
 
+    def test_regrade_creates_mistake_for_newly_wrong_question(self):
+        # Làm đúng cả 3 câu -> không có mistake nào. Sửa key q1 thành B -> q1 thành sai.
+        self._submit({"1": "A", "2": "A", "3": "A"}, "regrade-newly-wrong-1")
+        with vact_app.SessionLocal() as db:
+            self.assertEqual(db.query(vact_app.Mistake).count(), 0)
+        edited = copy.deepcopy(QUESTIONS)
+        edited[0]["correct_answer"] = "B"
+        self._edit(edited)
+        with vact_app.SessionLocal() as db:
+            m = db.query(vact_app.Mistake).filter_by(question_number=1).first()
+            self.assertIsNotNone(m)
+            self.assertEqual(m.user_answer, "A")
+            self.assertEqual(m.correct_answer, "B")
+            self.assertEqual(m.section, "Tiếng Việt")
+
+    def test_regrade_no_new_mistake_when_latest_attempt_still_correct(self):
+        # Sai q1 ở bài 1, đúng q1 ở bài 2 (mistake bị xóa lúc nộp bài 2).
+        # Sửa không liên quan (key q3) -> q1 vẫn đúng theo bài mới nhất, không tạo mistake.
+        self._submit({"1": "B", "2": "A", "3": "A"}, "regrade-latest-1")
+        self._submit({"1": "A", "2": "A", "3": "A"}, "regrade-latest-2")
+        edited = copy.deepcopy(QUESTIONS)
+        edited[2]["correct_answer"] = "B"
+        self._edit(edited)
+        with vact_app.SessionLocal() as db:
+            self.assertEqual(db.query(vact_app.Mistake).filter_by(question_number=1).count(), 0)
+            # q3 vừa thành sai -> có mistake mới cho q3
+            self.assertEqual(db.query(vact_app.Mistake).filter_by(question_number=3).count(), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

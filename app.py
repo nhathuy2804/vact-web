@@ -1372,6 +1372,7 @@ def parse_vact_exam_package(zip_bytes: bytes) -> dict:
         if manifest_subject not in VALID_EXAM_SUBJECTS:
             msg = "manifest.subject không hợp lệ; hệ thống bỏ qua (coi như đề thường)."
             warnings.append(msg)
+            confirmation_warnings.append(msg)
             manifest_subject = None
         if manifest_subject == "Khác":
             counts_for_ranking = False
@@ -5139,6 +5140,82 @@ def _regrade_exam_mistakes(db: Session, exam: Exam, questions_by_number: Dict[in
         if now_correct:
             m.is_mastered = True
         # Vẫn sai: giữ nguyên cờ mastered học viên tự đặt, không reset khi sửa đề.
+
+    # Câu vừa thành sai (trước đây đúng nên chưa có dòng mistake): tạo dòng mới
+    # theo bài nộp mới nhất của từng học viên bao phủ câu đó.
+    db.flush()
+    existing_keys = {
+        (int(m.user_id), int(m.question_number))
+        for m in db.query(Mistake.user_id, Mistake.question_number).filter(Mistake.exam_id == exam.id).all()
+    }
+    latest_answers: Dict[Tuple[int, int], str] = {}
+    submissions = (
+        db.query(Submission)
+        .filter(Submission.exam_id == exam.id)
+        .order_by(Submission.created_at.asc(), Submission.id.asc())
+        .all()
+    )
+    for sub in submissions:
+        try:
+            answers = json.loads(sub.answers_json or "{}")
+        except (TypeError, json.JSONDecodeError):
+            answers = {}
+        if not isinstance(answers, dict):
+            answers = {}
+        scope_name = str(getattr(sub, "scope_name", "full") or "full")
+        try:
+            stored_numbers = json.loads(getattr(sub, "scope_question_numbers_json", None) or "[]")
+        except (TypeError, json.JSONDecodeError):
+            stored_numbers = []
+        if scope_name == "full":
+            scoped_numbers = list(questions_by_number.keys())
+        elif isinstance(stored_numbers, list) and stored_numbers:
+            scoped_numbers = []
+            for raw_num in stored_numbers:
+                try:
+                    scoped_numbers.append(int(raw_num))
+                except (TypeError, ValueError):
+                    continue
+        elif scope_name in VALID_SECTIONS:
+            scoped_numbers = [
+                int(q.get("number"))
+                for q in questions_by_number.values()
+                if _normalized_question_section(q) == scope_name
+            ]
+        else:
+            scoped_numbers = []
+            for raw_num in answers.keys():
+                try:
+                    scoped_numbers.append(int(raw_num))
+                except (TypeError, ValueError):
+                    continue
+        for q_num in scoped_numbers:
+            if q_num not in questions_by_number:
+                continue
+            user_ans = str(answers.get(str(q_num)) or answers.get(q_num) or "").strip().upper()
+            latest_answers[(int(sub.user_id), q_num)] = user_ans if user_ans in {"A", "B", "C", "D"} else ""
+    for (user_id, q_num), user_ans in latest_answers.items():
+        if (user_id, q_num) in existing_keys:
+            continue
+        q = questions_by_number.get(q_num)
+        if q is None:
+            continue
+        correct_ans = str(q.get("correct_answer") or "").strip().upper()
+        if user_ans and user_ans == correct_ans:
+            continue
+        db.add(Mistake(
+            user_id=user_id,
+            exam_id=exam.id,
+            exam_title=exam.title,
+            question_number=q_num,
+            section=_normalized_question_section(q),
+            question_data_json=json.dumps(q, ensure_ascii=False),
+            user_answer=user_ans or "Bỏ trống",
+            correct_answer=correct_ans,
+            user_note="",
+            is_mastered=False,
+            is_bookmarked=False,
+        ))
 
 
 @app.post("/api/admin/exams")

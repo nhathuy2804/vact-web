@@ -442,5 +442,29 @@ class ZipImportAndRankingTests(unittest.TestCase):
         self.assertNotEqual(invalid.returncode, 0, invalid.stdout + invalid.stderr)
 
 
+    def test_preview_invalid_subject_requires_confirmation(self):
+        zip_bytes = _make_zip_bytes(
+            {
+                "format": "vact-exam-package",
+                "version": 1,
+                "title": "Đề khai subject sai",
+                "total_questions": 2,
+                "subject": "Sinh học",
+                "counts_for_ranking": False,
+            },
+            [_make_question(1, "Tiếng Việt"), _make_question(2, "Tiếng Việt")],
+        )
+        prev = self.client.post(
+            "/api/admin/exams/import-package/preview",
+            headers={**self.admin_headers, "Content-Type": "application/zip"},
+            content=zip_bytes,
+        )
+        self.assertEqual(prev.status_code, 200, prev.text)
+        pdata = prev.json()
+        self.assertIsNone(pdata["exam"]["subject"])
+        self.assertTrue(pdata["requires_confirmation"])
+        self.assertIn("subject", " ".join(pdata["confirmation_warnings"]))
+
+
 if __name__ == "__main__":
     unittest.main()
