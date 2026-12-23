@@ -753,7 +753,7 @@
                 <div class="flex flex-wrap items-center gap-1.5 mb-2.5 min-w-0">
                   <span x-show="ex.is_fully_completed"
                     class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#EDF7F2] text-[#1F7A5C] border border-[#CBE7D8] tabular-nums"
-                    x-text="ex.best_score !== null && ex.best_score !== undefined ? ('Đã làm · ' + ex.best_score + '/' + ex.max_score + 'đ' + (!ex.counts_for_ranking && ex.best_score_300 !== null ? ' (~' + ex.best_score_300 + '/300)' : '')) : 'Đã làm (' + (ex.completed_section_count || 4) + '/' + (ex.total_section_count || 4) + ' phần)'"></span>
+                    x-text="ex.best_score !== null && ex.best_score !== undefined ? ('Đã làm · ' + ex.best_score + '/' + ex.max_score + 'đ' + (!ex.counts_for_ranking ? (ex.subject === 'Khác' ? (ex.best_score_10 !== null && ex.best_score_10 !== undefined ? ' (~' + ex.best_score_10 + '/10)' : '') : (ex.best_score_300 !== null ? ' (~' + ex.best_score_300 + '/300)' : '')) : '')) : 'Đã làm (' + (ex.completed_section_count || 4) + '/' + (ex.total_section_count || 4) + ' phần)'"></span>
                   <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) > 0"
                     class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] max-w-full truncate"
                     :title="ex.completion_tag"
@@ -785,7 +785,7 @@
 
                 <div x-show="ex.attempt_count > 0" class="font-mono text-[11px] text-[#52525B] flex justify-between gap-2 tabular-nums">
                   <span x-text="'Đã thi: ' + ex.attempt_count + ' lần'"></span>
-                  <span class="font-semibold text-[#18181B]" x-text="'Gần nhất: ' + ex.last_score + '/' + ex.max_score + 'đ' + (!ex.counts_for_ranking && ex.last_score_300 !== null ? ' (~' + ex.last_score_300 + '/300)' : '')"></span>
+                  <span class="font-semibold text-[#18181B]" x-text="'Gần nhất: ' + ex.last_score + '/' + ex.max_score + 'đ' + (!ex.counts_for_ranking ? (ex.subject === 'Khác' ? (ex.last_score_10 !== null && ex.last_score_10 !== undefined ? ' (~' + ex.last_score_10 + '/10)' : '') : (ex.last_score_300 !== null ? ' (~' + ex.last_score_300 + '/300)' : '')) : '')"></span>
                 </div>
 
                 <div class="grid grid-cols-2 gap-2">
@@ -995,7 +995,7 @@
                     <div class="flex flex-wrap items-center gap-1.5 mt-2.5 min-w-0">
                       <span x-show="ex.is_fully_completed"
                         class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#EDF7F2] text-[#1F7A5C] border border-[#CBE7D8] tabular-nums"
-                        x-text="ex.best_score !== null && ex.best_score !== undefined ? ('Đã làm · ' + ex.best_score + '/' + ex.max_score + 'đ' + (!ex.counts_for_ranking && ex.best_score_300 !== null ? ' (~' + ex.best_score_300 + '/300)' : '')) : 'Đã làm (' + (ex.completed_section_count || 4) + '/' + (ex.total_section_count || 4) + ' phần)'"></span>
+                        x-text="ex.best_score !== null && ex.best_score !== undefined ? ('Đã làm · ' + ex.best_score + '/' + ex.max_score + 'đ' + (!ex.counts_for_ranking ? (ex.subject === 'Khác' ? (ex.best_score_10 !== null && ex.best_score_10 !== undefined ? ' (~' + ex.best_score_10 + '/10)' : '') : (ex.best_score_300 !== null ? ' (~' + ex.best_score_300 + '/300)' : '')) : '')) : 'Đã làm (' + (ex.completed_section_count || 4) + '/' + (ex.total_section_count || 4) + ' phần)'"></span>
                       <span x-show="!ex.is_fully_completed && (ex.completed_section_count || 0) > 0"
                         class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-[#FBF6E9] text-[#8F6518] border border-[#EAD9B0] max-w-full truncate"
                         :title="ex.completion_tag"
@@ -1588,7 +1588,7 @@
                     <div class="font-mono text-2xl font-bold text-[#C83228] tabular-nums" x-text="attempt.total_score + ' / ' + attempt.max_score"></div>
                     <div x-show="(!attempt.counts_for_ranking || (attempt.scope_name && attempt.scope_name !== 'full')) && attempt.converted_score_300 !== undefined"
                       class="font-mono text-xs font-semibold text-[#B48327] tabular-nums"
-                      x-text="'Quy đổi tam suất: ' + attempt.converted_score_300 + '/300đ'"></div>
+                      x-text="attempt.subject === 'Khác' ? ('Quy đổi tam suất: ' + attempt.converted_score_10 + '/10đ') : ('Quy đổi tam suất: ' + attempt.converted_score_300 + '/300đ')"></div>
                     <div class="font-mono text-xs text-[#52525B] tabular-nums" x-text="attempt.correct_count + '/' + attempt.total_questions + ' câu đúng'"></div>
                   </div>
                   <button @click="reviewSubmission(attempt.id)"
@@ -1811,7 +1811,7 @@
             <h3 class="text-3xl font-extrabold mt-2.5 font-mono tabular-nums tracking-tight text-white" x-text="submissionResult?.total_score + ' / ' + submissionResult?.max_score + ' điểm'"></h3>
             <p x-show="submissionResult && (!submissionResult.counts_for_ranking || practiceScope !== 'full') && submissionResult?.converted_score_300 !== undefined"
               class="text-sm font-mono font-bold text-[#FCD34D] mt-1 tabular-nums"
-              x-text="'Quy đổi thang 300 (tam suất): ' + submissionResult?.converted_score_300 + ' / 300 điểm'"></p>
+              x-text="submissionResult?.subject === 'Khác' ? ('Quy đổi thang 10 (tam suất): ' + submissionResult?.converted_score_10 + ' / 10 điểm') : ('Quy đổi thang 300 (tam suất): ' + submissionResult?.converted_score_300 + ' / 300 điểm')"></p>
             <p class="text-sm text-[#A1A1AA] mt-1.5">
               Số câu đúng: <strong class="text-white font-mono tabular-nums" x-text="submissionResult?.correct_count + '/' + submissionResult?.total_questions"></strong>
               • Câu sai, bỏ trống và câu phân vân đã được lưu vào <strong class="text-[#FBF9F5]">Sổ tay lỗi sai</strong>.
@@ -7916,6 +7916,8 @@
               total_score: data.total_score,
               max_score: data.max_score,
               converted_score_300: data.converted_score_300,
+              converted_score_10: data.converted_score_10,
+              subject: data.subject || null,
               counts_for_ranking: Boolean(data.counts_for_ranking),
               correct_count: data.correct_count,
               total_questions: data.total_questions,

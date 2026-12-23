@@ -960,6 +960,11 @@ def _converted_score_300(correct_count: int, total_questions: int) -> int:
     return _scale_score_half_up(correct_count, total_questions, 300)
 
 
+def _converted_score_10(correct_count: int, total_questions: int) -> float:
+    """Quy đổi tam suất sang thang 10 (2 chữ số thập phân) cho đề Khác."""
+    return _scale_score_half_up(correct_count, total_questions, 1000) / 100
+
+
 def _validate_base64_image_field(value: Any, label: str) -> Optional[str]:
     if not value:
         return None
@@ -2243,6 +2248,9 @@ def api_list_exams(current_user: User = Depends(get_current_user), db: Session =
         max_score = max(ex.total_questions, 1) * 10
         best_score_300 = _scale_score_half_up(best_score, max_score, 300) if best_score is not None else None
         last_score_300 = _scale_score_half_up(last_score, max_score, 300) if last_score is not None else None
+        is_other_subject = ex.subject == "Khác"
+        best_score_10 = (_scale_score_half_up(best_score, max_score, 1000) / 100) if (is_other_subject and best_score is not None) else None
+        last_score_10 = (_scale_score_half_up(last_score, max_score, 1000) / 100) if (is_other_subject and last_score is not None) else None
         result.append({
             "id": ex.id,
             "title": ex.title,
@@ -2264,6 +2272,8 @@ def api_list_exams(current_user: User = Depends(get_current_user), db: Session =
             "last_score": last_score,
             "best_score_300": best_score_300,
             "last_score_300": last_score_300,
+            "best_score_10": best_score_10,
+            "last_score_10": last_score_10,
             "completed_sections": ordered_completed_sections,
             "completed_section_count": completed_count,
             "total_section_count": total_sections_target,
@@ -2910,8 +2920,8 @@ def api_list_submissions(
     ).order_by(Submission.created_at.desc(), Submission.id.desc()).limit(100).all()
     exam_ids = {row.exam_id for row in rows}
     exam_meta = {
-        ex.id: {"title": ex.title, "counts_for_ranking": bool(ex.counts_for_ranking)}
-        for ex in db.query(Exam.id, Exam.title, Exam.counts_for_ranking).filter(Exam.id.in_(exam_ids)).all()
+        ex.id: {"title": ex.title, "counts_for_ranking": bool(ex.counts_for_ranking), "subject": ex.subject}
+        for ex in db.query(Exam.id, Exam.title, Exam.counts_for_ranking, Exam.subject).filter(Exam.id.in_(exam_ids)).all()
     } if exam_ids else {}
     return {
         "submissions": [
@@ -2920,11 +2930,13 @@ def api_list_submissions(
                 "exam_id": row.exam_id,
                 "exam_title": exam_meta.get(row.exam_id, {}).get("title", "Đề thi đã bị xóa"),
                 "counts_for_ranking": exam_meta.get(row.exam_id, {}).get("counts_for_ranking", False),
+                "subject": exam_meta.get(row.exam_id, {}).get("subject"),
                 "mode": row.mode,
                 "time_spent_seconds": row.time_spent_seconds,
                 "total_score": row.total_score,
                 "max_score": row.total_questions * 10,
                 "converted_score_300": _converted_score_300(row.correct_count, row.total_questions),
+                "converted_score_10": _converted_score_10(row.correct_count, row.total_questions) if exam_meta.get(row.exam_id, {}).get("subject") == "Khác" else None,
                 "correct_count": row.correct_count,
                 "total_questions": row.total_questions,
                 "scope_name": getattr(row, "scope_name", "full") or "full",
@@ -3307,11 +3319,13 @@ def api_get_submission_detail(
         "exam_id": sub.exam_id,
         "exam_title": exam_title,
         "counts_for_ranking": bool(ex.counts_for_ranking) if ex else False,
+        "subject": ex.subject if ex else None,
         "mode": sub.mode,
         "time_spent_seconds": sub.time_spent_seconds,
         "total_score": sub.total_score,
         "max_score": max_score,
         "converted_score_300": _converted_score_300(sub.correct_count, sub.total_questions or len(questions)),
+        "converted_score_10": _converted_score_10(sub.correct_count, sub.total_questions or len(questions)) if (ex and ex.subject == "Khác") else None,
         "correct_count": sub.correct_count,
         "total_questions": sub.total_questions,
         "scope_name": scope,
@@ -3342,7 +3356,7 @@ def api_delete_one_submission(
     return {"ok": True, "deleted_id": submission_id}
 
 
-def _build_submission_response(sub: Submission, all_questions: List[dict], counts_for_ranking: bool = False) -> dict:
+def _build_submission_response(sub: Submission, all_questions: List[dict], counts_for_ranking: bool = False, subject: Optional[str] = None) -> dict:
     q_by_num = {int(q.get("number", -1)): q for q in all_questions}
     answers = json.loads(sub.answers_json or "{}")
     section_stats = json.loads(sub.section_scores_json or "{}")
@@ -3364,6 +3378,8 @@ def _build_submission_response(sub: Submission, all_questions: List[dict], count
         "total_score": sub.total_score,
         "max_score": sub.total_questions * 10,
         "converted_score_300": _converted_score_300(sub.correct_count, sub.total_questions),
+        "converted_score_10": _converted_score_10(sub.correct_count, sub.total_questions) if subject == "Khác" else None,
+        "subject": subject,
         "counts_for_ranking": counts_for_ranking,
         "correct_count": sub.correct_count,
         "total_questions": sub.total_questions,
@@ -3392,7 +3408,7 @@ def api_submit_exam(
         ).first()
         if existing_sub:
             all_questions = json.loads(ex.questions_json)
-            return _build_submission_response(existing_sub, all_questions, bool(ex.counts_for_ranking))
+            return _build_submission_response(existing_sub, all_questions, bool(ex.counts_for_ranking), subject=getattr(ex, "subject", None))
 
     if req.mode not in {"countdown", "countup"}:
         raise HTTPException(status_code=400, detail="Chế độ làm bài không hợp lệ.")
@@ -3547,7 +3563,7 @@ def api_submit_exam(
                 Submission.user_id == current_user.id,
             ).first()
             if existing_sub:
-                return _build_submission_response(existing_sub, all_questions, bool(ex.counts_for_ranking))
+                return _build_submission_response(existing_sub, all_questions, bool(ex.counts_for_ranking), subject=getattr(ex, "subject", None))
         raise
     db.refresh(sub)
 
@@ -3556,6 +3572,8 @@ def api_submit_exam(
         "total_score": total_score,
         "max_score": total_q * 10,
         "converted_score_300": _converted_score_300(correct_count, total_q),
+        "converted_score_10": _converted_score_10(correct_count, total_q) if getattr(ex, "subject", None) == "Khác" else None,
+        "subject": getattr(ex, "subject", None),
         "counts_for_ranking": bool(ex.counts_for_ranking),
         "scope_name": scope_name,
         "correct_count": correct_count,

@@ -368,5 +368,48 @@ class ExamRegradeTests(unittest.TestCase):
             self.assertEqual([q["section"] for q in json.loads(ex.questions_json)], ["Khác"] * 3)
 
 
+    def test_converted_score_10_half_up_two_decimals(self):
+        self.assertEqual(vact_app._converted_score_10(27, 40), 6.75)
+        self.assertEqual(vact_app._converted_score_10(1, 3), 3.33)
+        self.assertEqual(vact_app._converted_score_10(2, 3), 6.67)
+        self.assertEqual(vact_app._converted_score_10(0, 10), 0.0)
+        self.assertEqual(vact_app._converted_score_10(5, 0), 0.0)
+
+    def test_other_exam_submit_uses_score_10(self):
+        book_id, toc_id = self._create_book_with_toc()
+        qs = [copy.deepcopy(QUESTIONS[0]), copy.deepcopy(QUESTIONS[1]), copy.deepcopy(QUESTIONS[2])]
+        qs[0]["section"] = "Toán"
+        qs[1]["section"] = "Lý"
+        qs[2]["section"] = "Hóa"
+        r = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "title": "Đề TN thang 10", "duration_minutes": 30, "book_id": book_id, "toc_id": toc_id,
+            "subject": "Khác", "questions": qs})
+        self.assertEqual(r.status_code, 200, r.text)
+        exam_id = r.json()["exam_id"]
+        # 2/3 đúng -> thang 10 = 6,67
+        r = self.client.post(f"/api/exams/{exam_id}/submit", headers=self.student_headers, json={
+            "mode": "countdown", "time_spent_seconds": 60,
+            "answers": {"1": "A", "2": "B", "3": "A"}, "attempt_uuid": "other-score10-1"})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body.get("subject"), "Khác")
+        self.assertEqual(body.get("converted_score_10"), 6.67)
+        # Danh sách đề (thẻ trong sách) cũng có best_score_10
+        lst = self.client.get("/api/exams", headers=self.student_headers).json()["exams"]
+        row = next(e for e in lst if e["id"] == exam_id)
+        self.assertEqual(row.get("best_score_10"), 6.67)
+        self.assertEqual(row.get("last_score_10"), 6.67)
+        # Lịch sử làm bài cũng có converted_score_10 + subject
+        hist = self.client.get("/api/submissions", headers=self.student_headers).json()["submissions"]
+        hrow = next(s for s in hist if s["exam_id"] == exam_id)
+        self.assertEqual(hrow.get("converted_score_10"), 6.67)
+        self.assertEqual(hrow.get("subject"), "Khác")
+
+    def test_normal_exam_submit_has_no_score_10(self):
+        d = self._submit({"1": "A", "2": "A", "3": "A"}, "normal-score10-1")
+        self.assertIsNone(d.get("converted_score_10"))
+        self.assertEqual(d.get("converted_score_300"), 300)
+
+
 if __name__ == "__main__":
     unittest.main()
