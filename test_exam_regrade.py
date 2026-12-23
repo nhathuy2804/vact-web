@@ -60,6 +60,8 @@ class ExamRegradeTests(unittest.TestCase):
             db.query(vact_app.Mistake).delete()
             db.query(vact_app.Submission).delete()
             db.query(vact_app.Exam).delete()
+            db.query(vact_app.PracticeTocEntry).delete()
+            db.query(vact_app.PracticeBook).delete()
             db.commit()
         r = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
             "title": "Đề chấm lại", "duration_minutes": 30, "questions": copy.deepcopy(QUESTIONS)})
@@ -133,6 +135,53 @@ class ExamRegradeTests(unittest.TestCase):
             m = db.query(vact_app.Mistake).filter_by(question_number=2).first()
             self.assertIsNotNone(m)
             self.assertEqual(m.section, "Toán học")  # mistake chuyển theo môn mới
+
+
+    def _create_book_with_toc(self):
+        r = self.client.post("/api/admin/practice-books", headers=self.admin_headers,
+                             json={"name": "Sách tốt nghiệp", "description": ""})
+        self.assertEqual(r.status_code, 200, r.text)
+        book_id = r.json()["book"]["id"]
+        r = self.client.post(f"/api/admin/practice-books/{book_id}/toc", headers=self.admin_headers,
+                             json={"title": "Đề TN"})
+        self.assertEqual(r.status_code, 200, r.text)
+        return book_id, r.json()["entry"]["id"]
+
+    def test_other_subject_requires_practice_book(self):
+        r = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "title": "Đề TN không sách", "duration_minutes": 30,
+            "subject": "Khác", "questions": copy.deepcopy(QUESTIONS)})
+        self.assertEqual(r.status_code, 400, r.text)
+
+    def test_invalid_subject_rejected(self):
+        r = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "title": "Đề môn lạ", "duration_minutes": 30,
+            "subject": "Sinh học", "questions": copy.deepcopy(QUESTIONS)})
+        self.assertEqual(r.status_code, 400, r.text)
+
+    def test_other_subject_forces_no_ranking_and_skips_dashboard(self):
+        book_id, toc_id = self._create_book_with_toc()
+        r = self.client.post("/api/admin/exams", headers=self.admin_headers, json={
+            "title": "Đề Toán TN", "duration_minutes": 30, "book_id": book_id, "toc_id": toc_id,
+            "subject": "Khác", "counts_for_ranking": True, "questions": copy.deepcopy(QUESTIONS)})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body.get("subject"), "Khác")
+        self.assertFalse(body["counts_for_ranking"])
+        exam_id = body["exam_id"]
+        before = self.client.get("/api/dashboard", headers=self.student_headers).json()
+        self.assertEqual(before["personal"]["total_attempt_count"], 0)
+        r = self.client.post(f"/api/exams/{exam_id}/submit", headers=self.student_headers, json={
+            "mode": "countdown", "time_spent_seconds": 60,
+            "answers": {"1": "A", "2": "A", "3": "A"}, "attempt_uuid": "other-subject-attempt-1"})
+        self.assertEqual(r.status_code, 200, r.text)
+        with vact_app.SessionLocal() as db:
+            self.assertEqual(db.query(vact_app.Submission).count(), 1)  # lịch sử vẫn có
+        after = self.client.get("/api/dashboard", headers=self.student_headers).json()
+        self.assertEqual(after["personal"]["total_attempt_count"], 0)
+        self.assertEqual(after["personal"]["answered_questions"], 0)
+        self.assertEqual(after["personal"]["sections"][0]["total"], 0)
+        self.assertNotIn("regrade_student", [row["display_name"] for row in after["leaderboard"]])
 
 
 if __name__ == "__main__":

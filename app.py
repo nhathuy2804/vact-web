@@ -36,7 +36,7 @@ from slowapi.errors import RateLimitExceeded
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import (
     create_engine, Column, Integer, String, Text, Boolean, DateTime, ForeignKey,
-    inspect, text, func, UniqueConstraint, event
+    inspect, text, func, UniqueConstraint, event, or_
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base, sessionmaker, Session, relationship
@@ -144,6 +144,24 @@ from services.pdf_normalizer import (
     section_for_number,
 )
 
+# Môn của cả đề (nhãn ở mức đề). None/rỗng = đề thường như cũ; "Khác" = đề ngoài
+# V-ACT (vd thi tốt nghiệp), chỉ lưu trong Sách luyện tập, không tính dashboard/BXH.
+VALID_EXAM_SUBJECTS = (None, "Tiếng Việt", "Tiếng Anh", "Toán học", "Tư duy khoa học", "Khác")
+
+
+def _normalize_exam_subject(raw: Any) -> Optional[str]:
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    canonical = normalize_section_name(text)
+    if canonical in VALID_SECTIONS:
+        return canonical
+    if text.casefold() == "Khác".casefold():
+        return "Khác"
+    return text
+
 MAX_ZIP_MEMBERS = 800
 MAX_PACKAGE_UPLOAD_BYTES = 35_000_000
 MAX_PACKAGE_UNCOMPRESSED_BYTES = 50_000_000
@@ -230,6 +248,7 @@ class Exam(Base):
     book_id = Column(Integer, ForeignKey("practice_books.id", ondelete="SET NULL"), nullable=True, index=True)
     toc_id = Column(Integer, ForeignKey("practice_toc_entries.id", ondelete="SET NULL"), nullable=True, index=True)
     counts_for_ranking = Column(Boolean, nullable=False, default=False)
+    subject = Column(String(50), nullable=True)  # NULL = đề thường; "Khác" = đề ngoài V-ACT trong sách luyện tập
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -540,6 +559,11 @@ def migrate_schema():
                             text("UPDATE exams SET counts_for_ranking = TRUE WHERE id = :exam_id"),
                             {"exam_id": row.id},
                         )
+        if "subject" not in exam_columns:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    "ALTER TABLE exams ADD COLUMN subject VARCHAR(50)"
+                ))
 
 
 migrate_schema()
@@ -1338,6 +1362,18 @@ def parse_vact_exam_package(zip_bytes: bytes) -> dict:
             declared_ranking = manifest.get("is_ranked")
         counts_for_ranking = declared_ranking if isinstance(declared_ranking, bool) else standard_shaped
 
+        manifest_subject = _normalize_exam_subject(manifest.get("subject"))
+        if manifest_subject not in VALID_EXAM_SUBJECTS:
+            msg = "manifest.subject không hợp lệ; hệ thống bỏ qua (coi như đề thường)."
+            warnings.append(msg)
+            manifest_subject = None
+        if manifest_subject == "Khác":
+            counts_for_ranking = False
+            msg = ("Đề khai subject 'Khác': chỉ lưu được trong Sách luyện tập, không vào Thư viện đề, "
+                   "không tính dashboard/Bảng xếp hạng. Hệ thống đã tắt cờ tính BXH.")
+            warnings.append(msg)
+            confirmation_warnings.append(msg)
+
         present_sections = [s for s in VALID_SECTIONS if any(q.get("section") == s for q in preview_questions)]
         if not standard_shaped:
             sec_label = ", ".join(present_sections) if present_sections else "chưa rõ phân môn"
@@ -1363,6 +1399,7 @@ def parse_vact_exam_package(zip_bytes: bytes) -> dict:
                 "description": description,
                 "duration_minutes": duration,
                 "counts_for_ranking": counts_for_ranking,
+                "subject": manifest_subject,
                 "questions": preview_questions,
             },
         }
@@ -1848,6 +1885,7 @@ class SaveExamRequest(BaseModel):
     book_id: Optional[int] = None
     toc_id: Optional[int] = None
     counts_for_ranking: Optional[bool] = None
+    subject: Optional[str] = None
     questions: List[Dict[str, Any]]
 
 
@@ -2051,6 +2089,7 @@ def api_list_exams(current_user: User = Depends(get_current_user), db: Session =
         Exam.book_id,
         Exam.toc_id,
         Exam.counts_for_ranking,
+        Exam.subject,
         Exam.created_at
     ).order_by(Exam.id.desc()).all()
 
@@ -2180,6 +2219,7 @@ def api_list_exams(current_user: User = Depends(get_current_user), db: Session =
             "total_questions": ex.total_questions,
             "max_score": ex.total_questions * 10,
             "counts_for_ranking": bool(ex.counts_for_ranking),
+            "subject": ex.subject,
             "created_at": format_datetime_vn(ex.created_at),
             "source_id": ex.source_id,
             "book_id": ex.book_id,
@@ -2393,6 +2433,7 @@ def api_get_exam(exam_id: int, current_user: User = Depends(get_current_user), d
         "duration_minutes": ex.duration_minutes,
         "total_questions": len(public_questions),
         "counts_for_ranking": bool(ex.counts_for_ranking),
+        "subject": ex.subject,
         "book_id": ex.book_id,
         "toc_id": ex.toc_id,
         "questions": public_questions
@@ -2419,6 +2460,7 @@ def api_admin_get_exam(
         "book_id": ex.book_id,
         "toc_id": ex.toc_id,
         "counts_for_ranking": bool(ex.counts_for_ranking),
+        "subject": ex.subject,
         "questions": questions
     }
 
@@ -2678,6 +2720,7 @@ def api_dashboard(
         Submission.user_id == current_user.id
     ).order_by(Submission.created_at.asc(), Submission.id.asc()).all()
     exam_rank_map = dict(db.query(Exam.id, Exam.counts_for_ranking).all())
+    exam_subject_map = dict(db.query(Exam.id, Exam.subject).all())
 
     def _empty_section_totals():
         return {name: {"correct": 0, "total": 0} for name in section_names}
@@ -2713,7 +2756,9 @@ def api_dashboard(
     ranked_attempt_count = 0
     best_pct = 0.0
 
-    for row in my_rows:
+    # Đề "Khác" không tính vào bất kỳ con số dashboard nào (vẫn hiện ở lịch sử/thư viện).
+    counted_rows = [row for row in my_rows if exam_subject_map.get(row.exam_id) != "Khác"]
+    for row in counted_rows:
         maximum = max(int(row.total_questions or 0) * 10, 1)
         pct = max(0.0, min(100.0, float(row.total_score or 0) / maximum * 100.0))
         is_ranked_attempt = (
@@ -2740,7 +2785,7 @@ def api_dashboard(
     my_avg_pct = sum(normalized_attempt_percentages) / len(normalized_attempt_percentages) if normalized_attempt_percentages else 0.0
     my_total_questions = sum(section_totals_all[name]["total"] for name in section_names)
     my_total_correct = sum(section_totals_all[name]["correct"] for name in section_names)
-    non_ranked_attempts = max(0, len(my_rows) - ranked_attempt_count)
+    non_ranked_attempts = max(0, len(counted_rows) - ranked_attempt_count)
 
     # Aggregate by account in SQL; only full submissions on exams marked counts_for_ranking
     # enter the public-group leaderboard.
@@ -2762,6 +2807,7 @@ def api_dashboard(
     ).filter(
         Submission.scope_name == "full",
         Exam.counts_for_ranking.is_(True),
+        or_(Exam.subject.is_(None), Exam.subject != "Khác"),
     ).group_by(
         User.id, User.full_name, User.username
     ).all()
@@ -2788,7 +2834,7 @@ def api_dashboard(
         "personal": {
             "display_name": current_user.full_name,
             "attempt_count": ranked_attempt_count,
-            "total_attempt_count": len(my_rows),
+            "total_attempt_count": len(counted_rows),
             "section_practice_attempts": non_ranked_attempts,
             "non_ranked_attempts": non_ranked_attempts,
             "average_percent": round(my_avg_pct, 1),
@@ -5094,8 +5140,15 @@ def api_admin_save_exam(
             raise HTTPException(status_code=400, detail="Mục lục được chọn không thuộc sách đã chọn.")
     elif req.toc_id is not None:
         raise HTTPException(status_code=400, detail="Hãy chọn sách trước khi chọn mục lục.")
+    exam_subject = _normalize_exam_subject(req.subject)
+    if exam_subject not in VALID_EXAM_SUBJECTS:
+        raise HTTPException(status_code=400, detail="Môn của đề không hợp lệ. Hãy chọn một trong 4 môn V-ACT, 'Khác', hoặc để trống.")
+    if exam_subject == "Khác" and req.book_id is None:
+        raise HTTPException(status_code=400, detail="Đề 'Khác' chỉ được lưu trong Sách luyện tập. Hãy chọn sách và mục lục chứa đề này.")
     sorted_q = validate_exam_questions(req.questions)
-    if isinstance(req.counts_for_ranking, bool):
+    if exam_subject == "Khác":
+        counts_for_ranking = False
+    elif isinstance(req.counts_for_ranking, bool):
         counts_for_ranking = bool(req.counts_for_ranking)
     else:
         # Mặc định theo loại tab nhập: đề chuẩn tick BXH, đề luyện riêng trong sách thì không.
@@ -5121,6 +5174,7 @@ def api_admin_save_exam(
         ex.book_id = req.book_id
         ex.toc_id = req.toc_id
         ex.counts_for_ranking = counts_for_ranking
+        ex.subject = exam_subject
     else:
         ex = Exam(
             title=req.title.strip(),
@@ -5132,6 +5186,7 @@ def api_admin_save_exam(
             book_id=req.book_id,
             toc_id=req.toc_id,
             counts_for_ranking=counts_for_ranking,
+            subject=exam_subject,
         )
         db.add(ex)
     if req.id:
@@ -5149,6 +5204,7 @@ def api_admin_save_exam(
         "ok": True,
         "exam_id": ex.id,
         "counts_for_ranking": bool(ex.counts_for_ranking),
+        "subject": ex.subject,
         "book_id": ex.book_id,
         "toc_id": ex.toc_id,
         "source_id": ex.source_id,
