@@ -1671,7 +1671,7 @@
             <button type="button" @click="startOrResumeExam()"
               class="w-full py-3 px-5 rounded-xl bg-[#C83228] hover:bg-[#A8261E] text-[#FBF9F5] font-semibold text-sm sm:text-base transition"
               x-text="examStarted ? 'Tiếp tục làm bài' : (examAnsweredCount() > 0 ? 'Tiếp tục bài làm' : 'Bắt đầu làm bài')"></button>
-            <button type="button" @click="exitExamRoom()"
+            <button type="button" @click="exitExamRoom({ fromSaveDraft: true })"
               class="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-[#F3EFE6] text-[#52525B] border border-[#D0C8B8] font-semibold text-xs sm:text-sm transition"
               x-text="examStarted ? 'Lưu nháp & Rời phòng thi' : 'Quay lại thư viện'"></button>
           </div>
@@ -4338,6 +4338,7 @@
         examSubmitted: false,
         examStarted: false,
         examPaused: false,
+        examExiting: false,
         isSubmitting: false,
         autoSubmitFailed: false,
         submissionResult: null,
@@ -5721,7 +5722,7 @@
         },
 
         examOverlayActive() {
-          return this.activeTab === 'exam_room' && !this.examSubmitted && !this.reviewMode && (!this.examStarted || this.examPaused);
+          return this.activeTab === 'exam_room' && !this.examSubmitted && !this.reviewMode && !this.examExiting && (!this.examStarted || this.examPaused);
         },
 
         startOrResumeExam() {
@@ -6192,12 +6193,12 @@
           }
         },
 
-        async exitExamRoom() {
+        async exitExamRoom({ fromSaveDraft = false } = {}) {
           if (this.reviewMode) {
             this.exitReviewMode();
             return;
           }
-          if (!this.examSubmitted && this.examStarted) {
+          if (!fromSaveDraft && !this.examSubmitted && this.examStarted) {
             const ok = await this.confirmAction({
               title: 'Rời phòng thi?',
               message: 'Bài làm sẽ được lưu nháp và đồng hồ sẽ tạm dừng. Bạn có thể tiếp tục sau.\nBạn có muốn rời phòng thi?',
@@ -6207,24 +6208,19 @@
             });
             if (!ok) return;
           }
-          if (!this.examSubmitted) await this.saveExamDraft({ syncServer: true, immediate: true });
-          if (this.timerInterval) clearInterval(this.timerInterval);
-          this.timerInterval = null;
-          this.examStarted = false;
-          this.examPaused = false;
-          this.practiceScope = 'full';
-          if (/^\/exam\/\d+$/.test(this.currentPath())) {
-            this.navProgrammaticBack = true;
-            history.back();
-            setTimeout(() => {
-              if (this.navProgrammaticBack) {
-                this.navProgrammaticBack = false;
-                this.currentExam = null;
-                this.switchTab('library');
-              }
-            }, 350);
-          } else {
-            this.switchTab('library');
+          // Chặn overlay tạm dừng/bắt đầu hiện lại trong lúc lưu + chuyển trang async.
+          this.examExiting = true;
+          try {
+            if (!this.examSubmitted) await this.saveExamDraft({ syncServer: true, immediate: true });
+            if (this.timerInterval) clearInterval(this.timerInterval);
+            this.timerInterval = null;
+            this.examStarted = false;
+            this.examPaused = false;
+            this.practiceScope = 'full';
+            this.currentExam = null;
+            await this.switchTab('library');
+          } finally {
+            this.examExiting = false;
           }
         },
 
