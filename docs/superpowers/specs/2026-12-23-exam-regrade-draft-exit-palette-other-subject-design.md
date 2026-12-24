@@ -10,7 +10,7 @@ Ngày: 2026-12-23. Trạng thái: chờ duyệt (grilling vòng 1–2 đã chố
 - Lỗi lưu nháp: `exitExamRoom()` đặt `examStarted=false` trước khi điều hướng async xong (`templates/index.html:6197`), mà overlay hiện khi `!examStarted` (`index.html:5707-5709`) → popup tạm dừng/bắt đầu hiện lại và có thể kẹt.
 - Phiếu trả lời: chỉ vùng cuộn bị cap `38vh` mobile / `65vh` desktop (`index.html:1946`); legend nằm ngoài vùng cuộn nên tổng chiều cao tràn đáy màn hình thấp.
 - Môn hiện chỉ có 4 section hợp lệ (`services/pdf_normalizer.py:16-21`, validator `app.py:987-992`); "Khác" mới chỉ có ở ghi chú học tập. `Exam` chưa có cột môn, chỉ có `counts_for_ranking` (`app.py:232`) với mẫu migration sẵn (`app.py:521-540`).
-- Skill đóng gói đề: `~/.config/opencode/skills/vact-exam-package/SKILL.md`.
+- Skill đóng gói đề (canonical, chỉ sửa ở đây): `C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-exam-package-builder-chinh-thuc\vact-exam-package-builder\skills\vact-exam-package\SKILL.md` (GitHub: https://github.com/nhathuy2804/vact-exam-package).
 
 ## Quyết định đã chốt
 

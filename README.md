@@ -132,8 +132,7 @@ vact-web/
 ├── static/
 │   ├── favicon.*, apple-touch-icon.png, og-image.png, site.webmanifest
 │   ├── mathjax/                # Bundle MathJax dự phòng khi CDN KaTeX lỗi
-│   ├── vact-logo-1024.png
-│   └── vact-exam-package-builder-chinh-thuc.zip
+│   └── vact-logo-1024.png
 └── docs/
     ├── VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md
     ├── VACT_ZIP_AI_PROMPT_V2_VI.txt
@@ -332,7 +331,7 @@ Tên model và quota có thể thay đổi theo nhà cung cấp. Có thể ghi �
 
 ### 8.2. Nhập đề từ ZIP không cần AI API
 
-Trong **Quản trị → Nhập / Chỉnh sửa đề**, khu vực “Nhập đề từ ZIP — không gọi AI API” nhận một gói ZIP đã chuẩn hóa. Website chỉ kiểm tra và nạp **bản xem trước** vào trình biên tập; không lưu database cho đến khi Admin rà soát và nhấn **Lưu Đề Thi Vào Thư Viện**. Bộ công cụ tạo gói (plugin agent, prompt V3 và script đóng ZIP) nằm tại `/static/vact-exam-package-builder-chinh-thuc.zip`.
+Trong **Quản trị → Nhập / Chỉnh sửa đề**, khu vực “Nhập đề từ ZIP — không gọi AI API” nhận một gói ZIP đã chuẩn hóa. Website chỉ kiểm tra và nạp **bản xem trước** vào trình biên tập; không lưu database cho đến khi Admin rà soát và nhấn **Lưu Đề Thi Vào Thư Viện**. Bộ công cụ tạo gói (plugin agent, prompt V3 và script đóng ZIP) nằm ở repo GitHub [nhathuy2804/vact-exam-package](https://github.com/nhathuy2804/vact-exam-package) — tải ZIP tại `https://github.com/nhathuy2804/vact-exam-package/archive/refs/heads/master.zip` (web không còn tự lưu bản ZIP).
 
 Cấu trúc tối thiểu:
 
@@ -382,7 +381,7 @@ Các lỗi này bị chặn trước khi ghi vào PostgreSQL.
 Prompt hỗ trợ tạo gói ZIP:
 
 - [`docs/VACT_ZIP_AI_PROMPT_V2_VI.txt`](docs/VACT_ZIP_AI_PROMPT_V2_VI.txt) — bắt AI dựng lại lời giải Toán từ ảnh trang PDF, tách riêng nguồn PDF đề và PDF đáp án, tạo `IMAGE_AUDIT.csv`, contact sheet và kiểm tra OCR trước khi đóng gói.
-- [`docs/VACT_ZIP_AI_PROMPT_V3_VI.txt`](docs/VACT_ZIP_AI_PROMPT_V3_VI.txt) — phiên bản mới hơn, cũng nằm trong `static/vact-exam-package-builder-chinh-thuc.zip`.
+- [`docs/VACT_ZIP_AI_PROMPT_V3_VI.txt`](docs/VACT_ZIP_AI_PROMPT_V3_VI.txt) — phiên bản mới hơn, cũng có trong repo [nhathuy2804/vact-exam-package](https://github.com/nhathuy2804/vact-exam-package).
 
 ### 8.4. Quy trình chuẩn hóa từ PDF
 
@@ -517,7 +516,7 @@ Quy trình kiểm thử đã áp dụng qua các phiên bản:
 ### V17 — Nhập PDF chuẩn hóa và Launcher Portable
 - `services/pdf_normalizer.py` + `test_pdf_normalizer.py`: làm sạch tiền tố câu, HTML entity, underline → LaTeX, gắn `quality_issues`/`needs_review`; trình nhập có bộ lọc **Chỉ câu cần sửa**.
 - Chọn nguồn PDF `combined` / `question` / `solution` để audit đúng trường có trong file.
-- Bộ builder ZIP chính thức `static/vact-exam-package-builder-chinh-thuc.zip` kèm prompt V3.
+- Bộ builder ZIP chính thức ở repo [nhathuy2804/vact-exam-package](https://github.com/nhathuy2804/vact-exam-package) kèm prompt V3.
 - `VACT_Launcher.bat`: bốn chế độ lưu `Local` / `Dropbox` / `OneDrive` / `Google Drive`, tự tải Python Embeddable + rclone, kéo/đẩy `vact.db`, tạo shortcut Desktop và nút **Ngắt (Esc)**.
 - Dọn `models/` và `routes/`, đưa model/route về `app.py`; thêm `LICENSE`.
 
@@ -579,5 +578,5 @@ Lần đầu cần mạng để `curl`/`wget` tải `uv`, sau đó launcher tự
 - [`docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md`](docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md) — quy trình chuẩn hóa PDF và prompt.
 - [`docs/VACT_ZIP_AI_PROMPT_V2_VI.txt`](docs/VACT_ZIP_AI_PROMPT_V2_VI.txt) — prompt tạo gói ZIP từ PDF đề/lời giải.
 - [`docs/VACT_ZIP_AI_PROMPT_V3_VI.txt`](docs/VACT_ZIP_AI_PROMPT_V3_VI.txt) — prompt ZIP mới hơn.
-- [`static/vact-exam-package-builder-chinh-thuc.zip`](static/vact-exam-package-builder-chinh-thuc.zip) — bộ builder ZIP chính thức (plugin agent, prompt V3 và script đóng gói).
+- [Bộ builder ZIP chính thức](https://github.com/nhathuy2804/vact-exam-package) — repo GitHub `nhathuy2804/vact-exam-package` (plugin agent, prompt V3 và script đóng gói); tải ZIP: https://github.com/nhathuy2804/vact-exam-package/archive/refs/heads/master.zip
 - [`LICENSE`](LICENSE) — MIT License.

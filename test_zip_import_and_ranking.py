@@ -349,7 +349,7 @@ class ZipImportAndRankingTests(unittest.TestCase):
         validator = Path(
             os.environ.get(
                 "VACT_PLUGIN_VALIDATOR",
-                r"C:\Users\HuyNhat\.gemini\config\plugins\vact-exam-package-builder\skills\vact-exam-package\scripts\validate_vact_package.py",
+                r"C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-exam-package-builder-chinh-thuc\vact-exam-package-builder\skills\vact-exam-package\scripts\validate_vact_package.py",
             )
         )
         if not validator.is_file():
@@ -419,8 +419,7 @@ class ZipImportAndRankingTests(unittest.TestCase):
     def test_plugin_validator_other_subject_rules(self):
         candidates = [
             Path(os.environ.get("VACT_PLUGIN_VALIDATOR", "")),
-            Path(r"C:\Users\HuyNhat\.config\opencode\skills\vact-exam-package\scripts\validate_vact_package.py"),
-            Path(r"C:\Users\HuyNhat\.gemini\config\plugins\vact-exam-package-builder\skills\vact-exam-package\scripts\validate_vact_package.py"),
+            Path(r"C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-exam-package-builder-chinh-thuc\vact-exam-package-builder\skills\vact-exam-package\scripts\validate_vact_package.py"),
         ]
         validator = next((p for p in candidates if str(p) and p.is_file()), None)
         if validator is None:

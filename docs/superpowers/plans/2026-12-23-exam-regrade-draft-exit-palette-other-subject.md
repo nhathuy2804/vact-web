@@ -154,7 +154,7 @@ Dùng khóa số bài hiện có trong response dashboard thực tế tại th�
 ### Task 6: Skill `vact-exam-package` — thêm lựa chọn môn "Khác"
 
 **Files:**
-- Modify: `C:\Users\HuyNhat\.config\opencode\skills\vact-exam-package\SKILL.md` (mục `## Required workflow` bước 7 "Build package" và ghi chú `counts_for_ranking` quanh dòng 153/159/181-187/200-201 theo bản hiện tại — đọc file trước khi sửa để bám số dòng thực tế); nếu skill có script validator (mục `## References and scripts`) thì sửa cùng chỗ validate `counts_for_ranking`/standard-shape.
+- Modify: `C:\Users\HuyNhat\Documents\V-ACT\web\vact-web-kết nối github\vact-exam-package-builder-chinh-thuc\vact-exam-package-builder\skills\vact-exam-package\SKILL.md` (canonical; `~/.config/opencode/skills/vact-exam-package` là junction trỏ về đây) (mục `## Required workflow` bước 7 "Build package" và ghi chú `counts_for_ranking` quanh dòng 153/159/181-187/200-201 theo bản hiện tại — đọc file trước khi sửa để bám số dòng thực tế); nếu skill có script validator (mục `## References and scripts`) thì sửa cùng chỗ validate `counts_for_ranking`/standard-shape.
 - Test: chạy validator của skill trên một package mẫu Khác tự tạo; chạy `test_zip_import_and_ranking.py`.
 
 **Interfaces:**
