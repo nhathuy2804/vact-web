@@ -230,6 +230,49 @@ class ReviewFixesTests(unittest.TestCase):
             self.assertEqual(len(subs), 1)
             self.assertEqual(subs[0].user_id, self.student.id)
 
+    def test_coop_full_room_on_ranked_exam_counts_dashboard_and_leaderboard(self):
+        with vact_app.SessionLocal() as db:
+            ex = db.query(vact_app.Exam).filter_by(id=self.exam.id).one()
+            ex.counts_for_ranking = True
+            db.commit()
+        create_r = self.client.post(
+            "/api/coop/rooms", headers=self.student_headers,
+            json={"exam_id": self.exam.id, "max_members": 4},
+        )
+        self.assertEqual(create_r.status_code, 200, create_r.text)
+        room_id = create_r.json()["room_id"]
+        code = create_r.json()["code"]
+        self.assertEqual(
+            self.client.post("/api/coop/rooms/join", headers=self.peer_headers, json={"code": code}).status_code, 200,
+        )
+        self.assertEqual(
+            self.client.post(f"/api/coop/rooms/{room_id}/start", headers=self.student_headers).status_code, 200,
+        )
+        for num, ans in ((1, "A"), (61, "B")):
+            self.assertEqual(
+                self.client.post(
+                    f"/api/coop/rooms/{room_id}/answers", headers=self.student_headers,
+                    json={"question_number": num, "answer": ans},
+                ).status_code,
+                200,
+            )
+        finish_r = self.client.post(f"/api/coop/rooms/{room_id}/finish", headers=self.student_headers)
+        self.assertEqual(finish_r.status_code, 200, finish_r.text)
+        self.assertEqual(finish_r.json()["members_graded"], 2)
+
+        with vact_app.SessionLocal() as db:
+            subs = db.query(vact_app.Submission).all()
+            self.assertEqual(len(subs), 2)
+            for sub in subs:
+                self.assertEqual((sub.scope_name or "full"), "full")
+                self.assertEqual(json.loads(sub.scope_question_numbers_json or "[]"), [1, 61])
+
+        dash = self.client.get("/api/dashboard", headers=self.student_headers).json()
+        self.assertEqual(dash["personal"]["attempt_count"], 1)
+        self.assertEqual(dash["personal"]["average_score_1200"], 1200)
+        names = [row["display_name"] for row in dash["leaderboard"]]
+        self.assertIn(self.student.full_name, names)
+
     def test_coop_end_without_submit_saves_drafts_and_submit_clears_solo_draft(self):
         with vact_app.SessionLocal() as db:
             db.query(vact_app.ExamDraft).delete()

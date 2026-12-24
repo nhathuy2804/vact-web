@@ -3925,7 +3925,8 @@ def _grade_coop_room(db: Session, room: CoopRoom) -> dict:
             time_spent_seconds=elapsed_seconds, total_score=correct_count * 10,
             correct_count=correct_count, total_questions=max(1, len(questions)),
             section_scores_json=json.dumps(section_stats, ensure_ascii=False),
-            answers_json=json.dumps(normalized_answers, ensure_ascii=False), scope_name=scope_name
+            answers_json=json.dumps(normalized_answers, ensure_ascii=False), scope_name=scope_name,
+            scope_question_numbers_json=json.dumps([int(q.get("number", 1)) for q in questions])
         ))
     # Submitting the room consumes the shared sheet: drop each graded member's
     # matching solo draft so the resume prompt does not resurrect stale answers.
