@@ -508,7 +508,7 @@ class ReviewFixesTests(unittest.TestCase):
 
         # Raw migration DDL must stay PostgreSQL-compatible (Render), not just SQLite:
         # TIMESTAMP exists in both dialects, DATETIME does not exist in PostgreSQL.
-        app_source = app_path.read_text(encoding="utf-8")
+        app_source = (app_path.parent / "db.py").read_text(encoding="utf-8")
         self.assertIn("ADD COLUMN responded_at TIMESTAMP NULL", app_source)
         self.assertIn("ADD COLUMN student_seen_at TIMESTAMP NULL", app_source)
         self.assertNotIn("ADD COLUMN responded_at DATETIME", app_source)
