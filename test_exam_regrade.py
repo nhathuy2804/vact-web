@@ -53,7 +53,8 @@ class ExamRegradeTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         vact_app.engine.dispose()
-        _TMP_DIR.cleanup()
+        if not vact_app.engine.url.database or Path(vact_app.engine.url.database).parent != Path(_TMP_DIR.name):
+            _TMP_DIR.cleanup()
 
     def setUp(self):
         with vact_app.SessionLocal() as db:

@@ -81,7 +81,9 @@ class ExamDraftSyncTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         vact_app.engine.dispose()
-        _TMP_DIR.cleanup()
+        # Keep _TMP_DIR alive when unittest discover shares the cached `app` engine across modules.
+        if not vact_app.engine.url.database or Path(vact_app.engine.url.database).parent != Path(_TMP_DIR.name):
+            _TMP_DIR.cleanup()
 
     def setUp(self):
         with vact_app.SessionLocal() as db:

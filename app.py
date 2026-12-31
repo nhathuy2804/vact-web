@@ -43,12 +43,25 @@ from sqlalchemy.orm import declarative_base, sessionmaker, Session, relationship
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-def bounded_env_int(name: str, default: int, minimum: int, maximum: int) -> int:
-    try:
-        value = int(os.getenv(name, str(default)))
-    except (TypeError, ValueError):
-        value = default
-    return max(minimum, min(value, maximum))
+from services.ai_config import (
+    bounded_env_int,
+    GEMINI_CHAT_MODEL,
+    GEMINI_CHAT_FALLBACK_MODEL,
+    GEMINI_VISION_MODEL,
+    GEMINI_VISION_FALLBACK_MODEL,
+    GROQ_CHAT_MODEL,
+    GROQ_CHAT_FALLBACK_MODEL,
+    OPENROUTER_CHAT_MODEL,
+    OPENROUTER_VISION_MODEL,
+    AI_CHAT_SEMAPHORE,
+    AI_VISION_SEMAPHORE,
+    AI_CHAT_QUEUE_WAIT_SECONDS,
+    AI_VISION_QUEUE_WAIT_SECONDS,
+    VISION_MAX_OUTPUT_TOKENS,
+    VISION_TOTAL_BUDGET_SECONDS,
+    VISION_PROVIDER_TIMEOUT_SECONDS,
+    VISION_HTTP_TIMEOUT_SECONDS,
+)
 
 
 # ==============================================================================
@@ -112,30 +125,7 @@ if len(SECRET_KEY) < 32:
         "Hãy đặt SECRET_KEY trong biến môi trường trước khi chạy ứng dụng."
     )
 
-GEMINI_CHAT_MODEL = os.getenv("GEMINI_CHAT_MODEL", "gemini-3.8-flash")
-GEMINI_CHAT_FALLBACK_MODEL = os.getenv("GEMINI_CHAT_FALLBACK_MODEL", "gemini-3.6-flash")
-GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "gemini-3.8-flash")
-GEMINI_VISION_FALLBACK_MODEL = os.getenv("GEMINI_VISION_FALLBACK_MODEL", "gemini-3.6-flash")
-GROQ_CHAT_MODEL = os.getenv("GROQ_CHAT_MODEL", "openai/gpt-oss-120b")
-GROQ_CHAT_FALLBACK_MODEL = os.getenv("GROQ_CHAT_FALLBACK_MODEL", "qwen/qwen3.8-27b")
-OPENROUTER_CHAT_MODEL = os.getenv("OPENROUTER_CHAT_MODEL", "openai/gpt-oss-120b")
-OPENROUTER_VISION_MODEL = os.getenv("OPENROUTER_VISION_MODEL", "google/gemini-3.8-flash")
-
-
-# In-process admission control for the single Render web worker.
-# Chat can run a few requests concurrently; expensive PDF Vision runs one at a time.
-AI_CHAT_SEMAPHORE = asyncio.Semaphore(bounded_env_int("AI_CHAT_CONCURRENCY", 3, 1, 8))
-AI_VISION_SEMAPHORE = asyncio.Semaphore(bounded_env_int("AI_VISION_CONCURRENCY", 1, 1, 2))
-AI_CHAT_QUEUE_WAIT_SECONDS = bounded_env_int("AI_CHAT_QUEUE_WAIT_SECONDS", 12, 1, 30)
-AI_VISION_QUEUE_WAIT_SECONDS = bounded_env_int("AI_VISION_QUEUE_WAIT_SECONDS", 15, 1, 30)
-# Bound generated output so OpenRouter does not reserve a model-wide 65k token
-# allowance when the account has a much smaller credit balance.
-VISION_MAX_OUTPUT_TOKENS = bounded_env_int("VISION_MAX_OUTPUT_TOKENS", 8192, 1024, 12000)
-# A full provider round can exceed the previous 80-second ceiling. Render web
-# services support long-running HTTP responses; this budget remains bounded.
-VISION_TOTAL_BUDGET_SECONDS = bounded_env_int("VISION_TOTAL_BUDGET_SECONDS", 300, 90, 900)
-VISION_PROVIDER_TIMEOUT_SECONDS = bounded_env_int("VISION_PROVIDER_TIMEOUT_SECONDS", 60, 10, 180)
-VISION_HTTP_TIMEOUT_SECONDS = bounded_env_int("VISION_HTTP_TIMEOUT_SECONDS", 65, 10, 240)
+# (Các hằng số model & semaphore AI đã tách sang services/ai_config.py)
 from services.pdf_normalizer import (
     MAX_QUESTIONS_PER_EXAM,
     VALID_SECTIONS,
@@ -1620,8 +1610,7 @@ seed_initial_data()
 
 
 # ==============================================================================
-# ==============================================================================
-# 5. B? ?I?U PH?I AI ?A LU?NG & H?NG CH? D? PH?NG (?? t?ch v?o services/ai_router.py)
+# 5. BỘ ĐIỀU PHỐI AI ĐA LUỒNG & HÀNG CHỜ DỰ PHÒNG (đã tách vào services/ai_router.py)
 # ==============================================================================
 from services.ai_router import AIRouter
 
@@ -1638,17 +1627,17 @@ app = FastAPI(title="V-ACT Private Practice Platform")
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-# CORS — chỉ cho phép cùng origin (SPA cùng domain). Nếu sau này có custom domain,
-# thêm vào ALLOWED_ORIGINS qua biến môi trường PUBLIC_BASE_URL.
+# CORS — SPA chạy cùng origin nên chỉ bật khi CORS_ALLOWED_ORIGINS được cấu hình.
 _cors_origins_env = os.getenv("CORS_ALLOWED_ORIGINS", "")
 _configured_origins = [o.strip() for o in _cors_origins_env.split(",") if o.strip()]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_configured_origins or ["*"],
-    allow_credentials=bool(_configured_origins),
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
-)
+if _configured_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_configured_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+    )
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -1773,193 +1762,38 @@ def get_admin_user(current_user: User = Depends(get_current_user)) -> User:
 
 
 # ==============================================================================
-# 7. SCHEMAS DỮ LIỆU ĐẦU VÀO
+# 7. SCHEMAS DỮ LIỆU ĐẦU VÀO (đã tách sang schemas.py)
 # ==============================================================================
-class GateCheckRequest(BaseModel):
-    password: str
-
-
-class AuthRequest(BaseModel):
-    username: str
-    password: str
-    full_name: Optional[str] = ""
-
-
-class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password: str
-
-
-class SubmitExamRequest(BaseModel):
-    mode: str = "countdown"
-    time_spent_seconds: int = 0
-    answers: Dict[str, str] = Field(default_factory=dict)
-    bookmarked_numbers: List[int] = Field(default_factory=list)
-    question_numbers: Optional[List[int]] = None
-    highlights: Optional[Dict[str, Any]] = None
-    whiteboard: Optional[Dict[str, Any]] = None
-    attempt_uuid: Optional[str] = Field(default=None, max_length=64)
-
-
-class ExamDraftUpsertRequest(BaseModel):
-    scope_name: str = Field(default="full", max_length=80)
-    mode: str = Field(default="countdown", max_length=20)
-    timer_seconds: int = Field(default=0, ge=0, le=604_800)
-    answers: Dict[str, str] = Field(default_factory=dict)
-    bookmarks: List[int] = Field(default_factory=list)
-    highlights: Dict[str, Any] = Field(default_factory=dict)
-    whiteboard_strokes: List[Any] = Field(default_factory=list)
-
-
-class MistakeUpdateRequest(BaseModel):
-    user_note: Optional[str] = None
-    is_mastered: Optional[bool] = None
-
-
-class BatchDeleteIdsRequest(BaseModel):
-    ids: List[int] = Field(..., min_length=1, max_length=500)
-
-
-class AIStudyNoteGenerateRequest(BaseModel):
-    selected_text: str = Field(min_length=1, max_length=800)
-    section: str = Field(default="", max_length=80)
-    exam_title: str = Field(default="", max_length=255)
-    question_number: Optional[int] = Field(default=None, ge=1, le=MAX_QUESTIONS_PER_EXAM)
-    question_context: str = Field(default="", max_length=4000)
-
-
-class AIStudyNoteUpdateRequest(BaseModel):
-    expression: Optional[str] = Field(default=None, max_length=300)
-    meaning_vi: Optional[str] = Field(default=None, max_length=3000)
-    usage: Optional[str] = Field(default=None, max_length=4000)
-    example: Optional[str] = Field(default=None, max_length=3000)
-
-
-class AIStudyNoteCreateRequest(BaseModel):
-    expression: str = Field(min_length=1, max_length=300)
-    meaning_vi: Optional[str] = Field(default="", max_length=3000)
-    usage: Optional[str] = Field(default="", max_length=4000)
-    example: Optional[str] = Field(default="", max_length=3000)
-    section: Optional[str] = Field(default="Khác", max_length=80)
-    selected_text: Optional[str] = Field(default=None, max_length=800)
-    exam_title: Optional[str] = Field(default="", max_length=255)
-    question_number: Optional[int] = Field(default=None, ge=1, le=MAX_QUESTIONS_PER_EXAM)
-
-
-class AIStudyNotePreviewRequest(BaseModel):
-    term: str = Field(min_length=1, max_length=800)
-    section: Optional[str] = Field(default="Khác", max_length=80)
-    context: Optional[str] = Field(default="", max_length=1500)
-
-
-class ChatTutorRequest(BaseModel):
-    section: str = "Toán học"
-    question_context: str = ""
-    exam_id: Optional[int] = None
-    question_number: Optional[int] = None
-    user_message: str
-    images_b64: Optional[List[str]] = Field(default_factory=list)
-    include_images: bool = False
-
-
-class CreateFeedbackRequest(BaseModel):
-    rating: int = Field(ge=1, le=5)
-    category: str = Field(min_length=1, max_length=50)
-    content: str = Field(min_length=1, max_length=5000)
-    exam_id: Optional[int] = None
-    exam_title: Optional[str] = Field(default=None, max_length=255)
-    question_number: Optional[int] = Field(default=None, ge=1, le=MAX_QUESTIONS_PER_EXAM)
-
-
-class UpdateFeedbackStatusRequest(BaseModel):
-    status: str = Field(min_length=1, max_length=30)
-    admin_response: Optional[str] = Field(default=None, max_length=5000)
-
-
-class ParseChunkRequest(BaseModel):
-    raw_text: str = ""
-    page_images_b64: List[str] = Field(default_factory=list)
-    page_numbers: List[int] = Field(default_factory=list)
-    source_mode: Literal["combined", "question", "solution"] = "combined"
-
-
-class ExamSourceCreateRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-
-
-class ExamSourceUpdateRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-
-
-class PracticeBookCreateRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
-    description: str = Field(default="", max_length=5000)
-    cover_image: Optional[str] = None
-
-
-class PracticeBookUpdateRequest(BaseModel):
-    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
-    description: Optional[str] = Field(default=None, max_length=5000)
-    cover_image: Optional[str] = None
-
-
-class PracticeTocCreateRequest(BaseModel):
-    title: str = Field(min_length=1, max_length=255)
-    parent_id: Optional[int] = None
-
-
-class PracticeTocUpdateRequest(BaseModel):
-    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
-
-
-class SaveExamRequest(BaseModel):
-    id: Optional[int] = None
-    title: str
-    description: str = ""
-    duration_minutes: int = 150
-    source_id: Optional[int] = None
-    # Sách/mục lục của đề luyện riêng; trống = đề chuẩn ở Thư viện đề.
-    book_id: Optional[int] = None
-    toc_id: Optional[int] = None
-    counts_for_ranking: Optional[bool] = None
-    subject: Optional[str] = None
-    questions: List[Dict[str, Any]]
-
-
-class CoopCreateRoomRequest(BaseModel):
-    exam_id: int
-    max_members: int = Field(default=4, ge=2, le=10)
-    scope_name: str = Field(default="full", max_length=80)
-    duration_minutes: Optional[int] = Field(default=None, ge=1, le=300)
-    timer_mode: str = Field(default="countdown", max_length=20)
-
-
-class CoopFlagRequest(BaseModel):
-    question_number: int = Field(ge=1, le=MAX_QUESTIONS_PER_EXAM)
-    flagged: Optional[bool] = None
-
-
-class CoopJoinRoomRequest(BaseModel):
-    code: str = Field(min_length=6, max_length=12)
-
-
-class CoopAnswerRequest(BaseModel):
-    question_number: int = Field(ge=1, le=MAX_QUESTIONS_PER_EXAM)
-    answer: str = Field(pattern=r"^[ABCD]$")
-
-
-class CoopChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=1500)
-
-
-class AdminSettingsRequest(BaseModel):
-    site_password: Optional[str] = None
-    gemini_api_key: Optional[str] = None
-    groq_api_key: Optional[str] = None
-    openrouter_api_key: Optional[str] = None
-    xkiro_api_key: Optional[str] = None
-    xkiro_base_url: Optional[str] = None
-    xkiro_model: Optional[str] = None
+from schemas import (  # noqa: E402, F401
+    GateCheckRequest,
+    AuthRequest,
+    ChangePasswordRequest,
+    SubmitExamRequest,
+    ExamDraftUpsertRequest,
+    MistakeUpdateRequest,
+    BatchDeleteIdsRequest,
+    AIStudyNoteGenerateRequest,
+    AIStudyNoteUpdateRequest,
+    AIStudyNoteCreateRequest,
+    AIStudyNotePreviewRequest,
+    ChatTutorRequest,
+    CreateFeedbackRequest,
+    UpdateFeedbackStatusRequest,
+    ParseChunkRequest,
+    ExamSourceCreateRequest,
+    ExamSourceUpdateRequest,
+    PracticeBookCreateRequest,
+    PracticeBookUpdateRequest,
+    PracticeTocCreateRequest,
+    PracticeTocUpdateRequest,
+    SaveExamRequest,
+    CoopCreateRoomRequest,
+    CoopFlagRequest,
+    CoopJoinRoomRequest,
+    CoopAnswerRequest,
+    CoopChatRequest,
+    AdminSettingsRequest,
+)
 
 
 # ==============================================================================

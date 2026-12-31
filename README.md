@@ -207,10 +207,6 @@ vact-web/
 ├── VACT_Launcher_Linux.py              # Launcher GUI Linux (Python/Tkinter)
 ├── vact-exam-package/                  # Git submodule → nhathuy2804/vact-exam-package
 ├── docs/
-│   ├── VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md
-│   ├── VACT_ZIP_AI_PROMPT_V2_VI.txt
-│   ├── VACT_ZIP_AI_PROMPT_V3_VI.txt
-│   ├── crop_pdf_regions.py
 │   └── superpowers/
 │       ├── specs/                      # Spec thiết kế (Linux launcher, practice books, regrade & môn Khác)
 │       └── plans/                      # Kế hoạch triển khai chi tiết
@@ -424,7 +420,7 @@ Ví dụ `manifest.json`:
 - **Quy tắc dữ liệu:** đề chuẩn 120 câu chia 1–30 `Tiếng Việt`, 31–60 `Tiếng Anh`, 61–90 `Toán học`, 91–120 `Tư duy khoa học`. Đề luyện riêng tối đa 300 câu. Gói khai `subject: "Khác"` phải đặt `counts_for_ranking: false` và gắn vào Sách luyện tập khi lưu.
 - **Giới hạn bảo vệ server:** ZIP ≤ 25 MB, giải nén ≤ 35 MB, ≤ 300 file, mỗi ảnh ≤ 1,05 MB (tổng ảnh ≤ 16 MB), dữ liệu đề sau khi gắn Base64 ≤ 25 MB. Hỗ trợ WebP/PNG/JPEG (kiểm tra signature file); từ chối symlink, file mã hóa mật khẩu, tỷ lệ nén bất thường.
 - **Kiểm soát chất lượng OCR/LaTeX (`validate_exam_questions`):** từ chối ký tự Private Use Area, phương án dính lời giải/đoạn dẫn, lời giải dính câu sau, lời giải Toán thiếu delimiter LaTeX.
-- Prompt tham khảo: [`docs/VACT_ZIP_AI_PROMPT_V2_VI.txt`](docs/VACT_ZIP_AI_PROMPT_V2_VI.txt), [`docs/VACT_ZIP_AI_PROMPT_V3_VI.txt`](docs/VACT_ZIP_AI_PROMPT_V3_VI.txt) và [`docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md`](docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md).
+- Prompt tham khảo (bản chuẩn trong submodule): [`VACT_ZIP_AI_PROMPT_V3_VI.txt`](vact-exam-package/skills/vact-exam-package/prompts/VACT_ZIP_AI_PROMPT_V3_VI.txt) và [`VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md`](vact-exam-package/skills/vact-exam-package/references/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md).
 
 ---
 
@@ -517,8 +513,8 @@ python -m unittest discover -p "test_*.py" -v
 
 **Tài liệu liên quan:**
 - [`DESIGN.md`](DESIGN.md) — Design system *Sơn Mài & Triện Chu Sa*.
-- [`docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md`](docs/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md) — Quy trình chuẩn hóa đề từ 2 PDF.
-- [`docs/VACT_ZIP_AI_PROMPT_V2_VI.txt`](docs/VACT_ZIP_AI_PROMPT_V2_VI.txt) & [`docs/VACT_ZIP_AI_PROMPT_V3_VI.txt`](docs/VACT_ZIP_AI_PROMPT_V3_VI.txt) — Prompt tạo gói ZIP từ PDF.
+- [`vact-exam-package/skills/vact-exam-package/references/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md`](vact-exam-package/skills/vact-exam-package/references/VACT_TWO_PDF_WORKFLOW_AND_PROMPT_VI_V2.md) — Quy trình chuẩn hóa đề từ 2 PDF (bản chuẩn trong submodule).
+- [`vact-exam-package/skills/vact-exam-package/prompts/VACT_ZIP_AI_PROMPT_V3_VI.txt`](vact-exam-package/skills/vact-exam-package/prompts/VACT_ZIP_AI_PROMPT_V3_VI.txt) — Prompt tạo gói ZIP từ PDF V3 (bản chuẩn trong submodule).
 - [`docs/superpowers/specs/2026-12-09-linux-portable-launcher-design.md`](docs/superpowers/specs/2026-12-09-linux-portable-launcher-design.md) — Spec Linux Portable Launcher.
 - [`docs/superpowers/specs/2026-12-17-practice-books-design.md`](docs/superpowers/specs/2026-12-17-practice-books-design.md) — Spec Sách luyện tập & mục lục 3 cấp.
 - [`docs/superpowers/specs/2026-12-23-exam-regrade-draft-exit-palette-other-subject-design.md`](docs/superpowers/specs/2026-12-23-exam-regrade-draft-exit-palette-other-subject-design.md) — Spec Chấm lại bài, Lưu nháp rời đi, Phiếu trả lời `75dvh` & Môn "Khác".

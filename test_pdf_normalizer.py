@@ -17,6 +17,12 @@ from services.pdf_normalizer import normalize_and_audit_pdf_questions  # noqa: E
 
 
 class PdfNormalizerTests(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        vact_app.engine.dispose()
+        if not vact_app.engine.url.database or Path(vact_app.engine.url.database).parent != Path(_TMP_DIR.name):
+            _TMP_DIR.cleanup()
+
     def test_strip_prefixes_and_convert_underline_outside_math(self):
         questions = [
             {

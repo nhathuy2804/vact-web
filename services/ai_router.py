@@ -15,8 +15,7 @@ from sqlalchemy.orm import Session
 from services.latex_guard import sanitize_latex, validate_latex
 from services.pdf_normalizer import normalize_and_audit_pdf_questions
 
-# Re-export and import dependencies from app
-from app import (
+from services.ai_config import (
     GEMINI_CHAT_MODEL, GEMINI_CHAT_FALLBACK_MODEL,
     GEMINI_VISION_MODEL, GEMINI_VISION_FALLBACK_MODEL,
     GROQ_CHAT_MODEL, GROQ_CHAT_FALLBACK_MODEL,
@@ -25,9 +24,14 @@ from app import (
     AI_CHAT_QUEUE_WAIT_SECONDS, AI_VISION_QUEUE_WAIT_SECONDS,
     VISION_MAX_OUTPUT_TOKENS, VISION_TOTAL_BUDGET_SECONDS,
     VISION_PROVIDER_TIMEOUT_SECONDS, VISION_HTTP_TIMEOUT_SECONDS,
-    get_secret_setting, get_setting,
-    AICachedResponse
 )
+
+
+def _app_db_deps():
+    # Lazy import breaks the app.py <-> services/ai_router.py circular import at startup.
+    from app import AICachedResponse, get_secret_setting, get_setting
+    return AICachedResponse, get_secret_setting, get_setting
+
 
 class AIRouter:
     """
@@ -37,6 +41,7 @@ class AIRouter:
 
     @staticmethod
     def get_keys(db: Session) -> dict:
+        _, get_secret_setting, get_setting = _app_db_deps()
         return {
             "gemini": get_secret_setting(db, "gemini_api_key"),
             "groq": get_secret_setting(db, "groq_api_key"),
@@ -307,6 +312,7 @@ class AIRouter:
         # Kiểm tra Cache nếu db khả dụng và không đính kèm ảnh (để tiết kiệm quota & độ trễ)
         cache_key = None
         if db is not None and not images_b64:
+            AICachedResponse, _, _ = _app_db_deps()
             prompt_hash = hashlib.sha256(f"{section}::{prompt}".encode("utf-8")).hexdigest()
             cache_key = prompt_hash
             cached = db.query(AICachedResponse).filter(AICachedResponse.cache_key == cache_key).first()
@@ -425,6 +431,7 @@ class AIRouter:
                             on_chunk=on_chunk, on_reset=on_reset, chunks_sent=chunks_sent
                         )
                         if db is not None and cache_key:
+                            AICachedResponse, _, _ = _app_db_deps()
                             try:
                                 db.add(AICachedResponse(
                                     cache_key=cache_key,
@@ -458,6 +465,7 @@ class AIRouter:
                                         fallback_answer, prompt, normal_call, deadline, provider_timeout
                                     )
                                     if db is not None and cache_key:
+                                        AICachedResponse, _, _ = _app_db_deps()
                                         try:
                                             db.add(AICachedResponse(
                                                 cache_key=cache_key,

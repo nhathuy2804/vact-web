@@ -4,13 +4,17 @@
 .venv/
 venv/
 __pycache__/
+*.py[cod]
 *.db
 *.sqlite
 *.sqlite3
 .pytest_cache/
 .DS_Store
 *.bak*
+*.log
 VACT-Portable/
+graphify-out/
+.graphify_*
 **/oauth_client.json
 **/rclone.conf
 *.desktop
