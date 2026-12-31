@@ -9,7 +9,7 @@ from sqlalchemy import (
     Boolean, Column, DateTime, ForeignKey, Integer, String, Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import Session, relationship
 
 from db import PRACTICE_EXAM_SOURCE_NAME, Base, engine, migrate_schema  # noqa: F401
 
