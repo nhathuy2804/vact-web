@@ -9747,7 +9747,9 @@
             // Repair only a narrow, recognizable legacy case where TeX commands
             // survive but the \( and \) delimiters were removed by an old renderer.
             source = source.replace(/(^|[^A-Za-z\\])\(([^()\n]{2,240})\)(?=$|[\s,.;!?])/g, (whole, prefix, inner) => {
-              if (/\\(?:mathrm|text|frac|dfrac|tfrac|times|cdot|sqrt|log|sin|cos|tan|lim|theta|pi|Delta|alpha|beta|kg|mg|cm|gam|Pa|N|L)\b/.test(inner)) {
+              // A paren already holding $...$ is prose punctuation (e.g. "(... là $420...$)"),
+              // not a stripped \(...\) — wrapping it would swallow the prose into KaTeX.
+              if (!inner.includes('$') && /\\(?:mathrm|text|frac|dfrac|tfrac|times|cdot|sqrt|log|sin|cos|tan|lim|theta|pi|Delta|alpha|beta|kg|mg|cm|gam|Pa|N|L)\b/.test(inner)) {
                 return `${prefix}\\(${inner}\\)`;
               }
               return whole;
