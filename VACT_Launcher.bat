@@ -287,6 +287,11 @@ $form.BackColor = [System.Drawing.Color]::FromArgb(243, 247, 243)
 
 $uiFontName = "Segoe UI"
 $form.Font = New-Object System.Drawing.Font($uiFontName, 9)
+try {
+    $formIco = Join-Path $WebDir "static\favicon.ico"
+    if (-not (Test-Path $formIco)) { $formIco = Join-Path $SelfDir "static\favicon.ico" }
+    if (Test-Path $formIco) { $form.Icon = New-Object System.Drawing.Icon($formIco) }
+} catch {}
 
 # Header gradient (keo dan nhe, tach khoang cach ro rang, duong dan dai tu xuong hang)
 $header = New-Object System.Windows.Forms.Panel
@@ -890,6 +895,27 @@ function Copy-FolderClean([string]$Src, [string]$Dst, [string[]]$ExcludeNames) {
     }
 }
 
+function Ensure-DesktopShortcut {
+    # Shortcut tro thang powershell Hidden (khong qua cmd nen khong nhay man den),
+    # icon lay tu favicon.ico cua web.
+    try {
+        $batPath = Join-Path $AppRoot "VACT_Launcher.bat"
+        if (-not (Test-Path $batPath)) { return }
+        $psExe = Join-Path $PSHOME "powershell.exe"
+        if (-not (Test-Path $psExe)) { $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" }
+        $batLiteral = $batPath -replace "'", "''"
+        $ws = New-Object -ComObject WScript.Shell
+        $lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "V-ACT Web.lnk"))
+        $lnk.TargetPath = $psExe
+        $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"`$env:VACT_SELF='$batLiteral'; `$c=(Get-Content -LiteralPath `$env:VACT_SELF -Raw -Encoding UTF8) -split '(?m)^###PS_START###\r?\n',2; Invoke-Expression `$c[1]`""
+        $lnk.WorkingDirectory = $AppRoot
+        $lnk.Description = "V-ACT Web — Máy chủ & Đồng bộ Cloud"
+        $icoPath = Join-Path $WebDir "static\favicon.ico"
+        if (Test-Path $icoPath) { $lnk.IconLocation = "$icoPath,0" }
+        $lnk.Save()
+    } catch {}
+}
+
 function Install-FromZip([string]$RepoZip, [string]$RcloneZip) {
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("vact_setup_" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $tmp -Force | Out-Null
@@ -924,14 +950,7 @@ function Install-FromZip([string]$RepoZip, [string]$RcloneZip) {
         if ($SelfPath -ne $selfInRoot) {
             Copy-Item -LiteralPath $SelfPath -Destination $selfInRoot -Force
         }
-        try {
-            $ws = New-Object -ComObject WScript.Shell
-            $lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "V-ACT Web.lnk"))
-            $lnk.TargetPath = $selfInRoot
-            $lnk.WorkingDirectory = $AppRoot
-            $lnk.Description = "V-ACT Web — Máy chủ & Đồng bộ Cloud"
-            $lnk.Save()
-        } catch {}
+        Ensure-DesktopShortcut
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -1963,4 +1982,5 @@ $form.AutoScroll = $false
 
 Update-AddressDisplay $false
 Refresh-UI
+Ensure-DesktopShortcut
 [void]$form.ShowDialog()
