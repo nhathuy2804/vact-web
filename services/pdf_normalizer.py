@@ -60,6 +60,9 @@ _CAU_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 _UNDERLINE_DUNDER_RE = re.compile(r"__([^_\n]+?)__")
+# A pure-number option like "1." parses as an empty Markdown ordered list in
+# the frontend and vanishes; drop the trailing sentence dot at import time.
+_PURE_NUMBER_OPTION_RE = re.compile(r"^(-?\d+(?:[.,]\d+)?)\.$")
 
 
 def normalize_section_name(raw: Any) -> str:
@@ -119,6 +122,13 @@ def clean_field_text(text: Any, *, is_stem: bool = False) -> str:
     )
     value = sanitize_latex(value)
     return value.strip() if is_stem else value
+
+
+def strip_pure_number_option_dot(text: Any) -> str:
+    """Drop the trailing sentence dot from a pure-number option ("1." -> "1")."""
+    value = str(text or "").strip()
+    m = _PURE_NUMBER_OPTION_RE.match(value)
+    return m.group(1) if m else value
 
 
 def _check_underline_and_bold(text: str, field: str, issues: List[str]) -> None:
@@ -241,10 +251,9 @@ def normalize_and_audit_pdf_questions(
         item["explanation"] = clean_field_text(item.get("explanation") or "")
 
         raw_opts = item.get("options") if isinstance(item.get("options"), dict) else {}
-        item["options"] = {
-            k: clean_field_text(raw_opts.get(k) or "").strip()
-            for k in ("A", "B", "C", "D")
-        }
+        item["options"] = {}
+        for k in ("A", "B", "C", "D"):
+            item["options"][k] = strip_pure_number_option_dot(clean_field_text(raw_opts.get(k) or ""))
 
         ans = str(item.get("correct_answer") or "").strip().upper()
         item["correct_answer"] = ans if ans in {"A", "B", "C", "D"} else ""

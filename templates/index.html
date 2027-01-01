@@ -9780,7 +9780,10 @@
               if (window.marked.setOptions) {
                 window.marked.setOptions({ breaks: true, gfm: true });
               }
-              let html = window.marked.parse(protectedText, { breaks: true, gfm: true });
+              // A lone number line ("1.") parses as an empty ordered-list item and
+              // vanishes (Tailwind preflight hides the marker); escape its dot.
+              const markedText = protectedText.replace(/(^|\n)([ \t]*-?\d+(?:[.,]\d+)?)\.(?=[ \t]*(\n|$))/g, '$1$2\\.');
+              let html = window.marked.parse(markedText, { breaks: true, gfm: true });
               const sanitizeConfig = options?.strictChat
                 ? {
                     USE_PROFILES: { html: true },

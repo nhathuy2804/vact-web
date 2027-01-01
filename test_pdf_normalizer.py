@@ -100,6 +100,26 @@ class PdfNormalizerTests(unittest.TestCase):
         res = normalize_and_audit_pdf_questions(questions, source_mode="solution")
         self.assertFalse(res[0]["needs_review"], res[0]["quality_issues"])
 
+    def test_pure_number_option_trailing_dot_stripped(self):
+        # "1." alone becomes an empty Markdown <ol> in the frontend and vanishes;
+        # normalize pure-numeric options by dropping the trailing sentence dot.
+        questions = [
+            {
+                "number": 61,
+                "section": "Toán học",
+                "stem": "Phương trình có bao nhiêu nghiệm?",
+                "options": {"A": "0.", "B": "1.5.", "C": "$1.$", "D": "-3."},
+                "correct_answer": "A",
+                "explanation": "Vậy có $0$ nghiệm.",
+            }
+        ]
+        res = normalize_and_audit_pdf_questions(questions, source_mode="combined")
+        opts = res[0]["options"]
+        self.assertEqual(opts["A"], "0")
+        self.assertEqual(opts["B"], "1.5")
+        self.assertEqual(opts["C"], "$1.$")
+        self.assertEqual(opts["D"], "-3")
+
     def test_pua_spillover_and_unclosed_u_tag_flagged(self):
         questions = [
             {

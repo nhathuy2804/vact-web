@@ -80,6 +80,14 @@ class LatexGuardTests(unittest.TestCase):
         self.assertEqual(result, "Chuẩn: $x^2$.")
         self.assertEqual(events, ["reset", ("chunk", "Chuẩn: $x^2$.")])
 
+    def test_frontend_escapes_lone_number_dot_before_marked(self):
+        # "1." alone parses as an empty Markdown <ol><li></li></ol> and the
+        # number disappears (Tailwind preflight hides the list marker).
+        html = (Path(__file__).parent / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn(r"([ \t]*-?\d+(?:[.,]\d+)?)\.", html)
+        self.assertIn("'$1$2\\\\.'", html)
+        self.assertIn("marked.parse(markedText", html)
+
     def test_frontend_template_has_katex_safety_and_mhchem(self):
         html = (Path(__file__).parent / "templates" / "index.html").read_text(encoding="utf-8")
         self.assertIn("contrib/mhchem.min.js", html)

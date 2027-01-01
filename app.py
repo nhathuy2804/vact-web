@@ -83,6 +83,7 @@ from services.pdf_normalizer import (
     audit_question_quality,
     normalize_section_name,
     section_for_number,
+    strip_pure_number_option_dot,
 )
 
 # Môn của cả đề (nhãn ở mức đề). None/rỗng = đề thường như cũ; "Khác" = đề ngoài
@@ -644,7 +645,7 @@ def validate_exam_questions(questions: List[Dict[str, Any]], exam_subject: Optio
         normalized_item["number"] = number
         normalized_item["section"] = section
         normalized_item["correct_answer"] = answer
-        normalized_item["options"] = {key: str(options.get(key, "")).strip() for key in "ABCD"}
+        normalized_item["options"] = {key: strip_pure_number_option_dot(options.get(key, "")) for key in "ABCD"}
         normalized_item["image_data"] = image_data
         normalized_item["explanation_image_data"] = explanation_image_data
         normalized.append(normalized_item)
