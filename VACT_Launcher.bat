@@ -1,6 +1,6 @@
 ﻿@echo off
 set "VACT_SELF=%~f0"
-start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$c=(Get-Content -LiteralPath $env:VACT_SELF -Raw -Encoding UTF8) -split '(?m)^###PS_START###\r?\n',2; Invoke-Expression $c[1]"
+start "" conhost.exe --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$c=(Get-Content -LiteralPath $env:VACT_SELF -Raw -Encoding UTF8) -split '(?m)^###PS_START###\r?\n',2; Invoke-Expression $c[1]"
 exit /b
 ###PS_START###
 Add-Type -AssemblyName System.Windows.Forms
@@ -896,18 +896,20 @@ function Copy-FolderClean([string]$Src, [string]$Dst, [string[]]$ExcludeNames) {
 }
 
 function Ensure-DesktopShortcut {
-    # Shortcut tro thang powershell Hidden (khong qua cmd nen khong nhay man den),
-    # icon lay tu favicon.ico cua web.
+    # Shortcut qua conhost --headless (console khong co cua so, khong phu thuoc
+    # co -WindowStyle Hidden bi Windows Terminal bo qua), icon tu favicon.ico cua web.
     try {
         $batPath = Join-Path $AppRoot "VACT_Launcher.bat"
         if (-not (Test-Path $batPath)) { return }
         $psExe = Join-Path $PSHOME "powershell.exe"
         if (-not (Test-Path $psExe)) { $psExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" }
+        $conhostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
+        if (-not (Test-Path $conhostExe)) { return }
         $batLiteral = $batPath -replace "'", "''"
         $ws = New-Object -ComObject WScript.Shell
         $lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "V-ACT Web.lnk"))
-        $lnk.TargetPath = $psExe
-        $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"`$env:VACT_SELF='$batLiteral'; `$c=(Get-Content -LiteralPath `$env:VACT_SELF -Raw -Encoding UTF8) -split '(?m)^###PS_START###\r?\n',2; Invoke-Expression `$c[1]`""
+        $lnk.TargetPath = $conhostExe
+        $lnk.Arguments = "--headless `"$psExe`" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"`$env:VACT_SELF='$batLiteral'; `$c=(Get-Content -LiteralPath `$env:VACT_SELF -Raw -Encoding UTF8) -split '(?m)^###PS_START###\r?\n',2; Invoke-Expression `$c[1]`""
         $lnk.WorkingDirectory = $AppRoot
         $lnk.Description = "V-ACT Web — Máy chủ & Đồng bộ Cloud"
         $icoPath = Join-Path $WebDir "static\favicon.ico"
